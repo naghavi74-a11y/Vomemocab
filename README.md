@@ -8,7 +8,7 @@ Windows app, running in the browser and installable on an iPhone.
 
 ## Install on iPhone
 
-1. Open **https://naghavi74-a11y.github.io/vomemocab/** in Safari.
+1. Open **https://naghavi74-a11y.github.io/Vomemocab/** in Safari.
 2. Tap **Share**, then **Add to Home Screen**.
 3. Open Vomemocab from the Home Screen and choose your AI model in **Settings**.
 
