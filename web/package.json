@@ -1,0 +1,16 @@
+{
+  "name": "vomemocab-web",
+  "private": true,
+  "description": "Builds the phone app (PWA) from the same src/ as the PC app.",
+  "scripts": {
+    "build": "node build.mjs dist"
+  },
+  "devDependencies": {
+    "@anthropic-ai/sdk": "^0.112.1",
+    "buffer": "^6.0.3",
+    "esbuild": "^0.28.2",
+    "openai": "^6.48.0",
+    "path-browserify": "^1.0.1",
+    "sql.js": "^1.17.0"
+  }
+}

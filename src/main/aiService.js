@@ -1,0 +1,599 @@
+// Provider-agnostic AI layer.
+//
+// The app's own database is the single source of truth for the learner's
+// history, scores and weaknesses. Every request carries that profile in the
+// prompt, so any model — from any company, with no memory of past sessions —
+// answers with the full picture. Switching models never loses learning data.
+
+const registry = require("./providers/registry");
+const anthropicProvider = require("./providers/anthropicProvider");
+const openaiProvider = require("./providers/openaiProvider");
+const keyStorage = require("./keyStorage");
+const db = require("./db");
+const logger = require("./logger");
+const prompts = require("./prompts");
+const examConfig = require("./examConfig");
+
+let config = { providerId: null, modelId: null, baseUrl: null };
+
+function driverFor(provider) {
+  return provider.kind === "anthropic" ? anthropicProvider : openaiProvider;
+}
+
+function isConfigured() {
+  return !!(config.providerId && config.modelId && keyStorage.getKey(config.providerId));
+}
+
+function getConfig() {
+  const provider = config.providerId ? registry.getProvider(config.providerId) : null;
+  return {
+    providerId: config.providerId,
+    providerLabel: provider ? provider.shortLabel || provider.label : null,
+    modelId: config.modelId,
+    baseUrl: config.baseUrl,
+    configured: isConfigured(),
+  };
+}
+
+function loadFromStorage() {
+  const providerId = db.getSetting("provider_id");
+  const modelId = db.getSetting("model_id");
+  const baseUrl = db.getSetting("base_url");
+  if (providerId && modelId && keyStorage.getKey(providerId)) {
+    config = { providerId, modelId, baseUrl: baseUrl || null };
+    return true;
+  }
+  return false;
+}
+
+function setConfig({ providerId, modelId, baseUrl }) {
+  const provider = registry.getProvider(providerId);
+  if (!provider) throw new Error(`Unknown provider: ${providerId}`);
+  config = { providerId, modelId, baseUrl: baseUrl || provider.baseURL || null };
+  db.setSetting("provider_id", providerId);
+  db.setSetting("model_id", modelId);
+  db.setSetting("base_url", config.baseUrl || "");
+}
+
+function clearConfig() {
+  config = { providerId: null, modelId: null, baseUrl: null };
+  db.setSetting("provider_id", "");
+  db.setSetting("model_id", "");
+  db.setSetting("base_url", "");
+}
+
+function resolve(providerId, baseUrlOverride) {
+  const provider = registry.getProvider(providerId);
+  if (!provider) throw new Error(`Unknown provider: ${providerId}`);
+  const apiKey = keyStorage.getKey(providerId);
+  const baseURL = baseUrlOverride || config.baseUrl || provider.baseURL || undefined;
+  if (provider.needsBaseUrl && !baseURL) {
+    throw new Error("The server address is empty. Enter it in Settings → AI model (it usually ends in /v1).");
+  }
+  return { provider, driver: driverFor(provider), apiKey, baseURL };
+}
+
+// Google's model list carries no price information, but its free tier covers
+// the Flash / Flash-Lite models (with daily limits; Pro models usually need
+// billing). Mark those so the picker can show them as "free tier".
+function markFreeTier(providerId, models) {
+  if (providerId !== "google" && providerId !== "groq") return;
+  models.forEach((m) => {
+    // Groq's whole catalogue is on its free tier (daily limits); for Google only Flash models are.
+    if (providerId === "groq" || /flash/i.test(m.id)) {
+      m.free = true;
+      m.freeNote = "free tier";
+    }
+  });
+}
+
+// Fetches the provider's real, current model list so model IDs are never stale.
+async function listModels(providerId, baseUrlOverride) {
+  const { provider, driver, apiKey, baseURL } = resolve(providerId, baseUrlOverride);
+  if (!apiKey) throw new Error("Enter an API key for this provider first.");
+  try {
+    const models = await driver.listModels({ apiKey, baseURL });
+    markFreeTier(providerId, models);
+    if (models.length) return models;
+    return provider.fallbackModels.map((id) => ({ id, label: id }));
+  } catch (err) {
+    // Some providers restrict the model-listing endpoint; fall back to a
+    // curated list rather than blocking the user entirely.
+    if (provider.fallbackModels.length) {
+      return provider.fallbackModels.map((id) => ({ id, label: id }));
+    }
+    throw new Error(driver.describeError(err));
+  }
+}
+
+// deep=true actually generates a tiny answer with the SELECTED model — the
+// only way to prove the model is usable (a key can list models it has no
+// quota for; observed live with Gemini free tier). Used when the user picks a
+// model and on manual re-checks. The 30-second background poll uses the cheap
+// shallow check so it doesn't consume quota.
+async function checkConnection(deep = false) {
+  if (!config.providerId || !config.modelId) {
+    return { connected: false, error: "No AI model selected yet — open Settings." };
+  }
+  const { provider, driver, apiKey, baseURL } = resolve(config.providerId);
+  if (!apiKey) {
+    return { connected: false, error: `No API key saved for ${provider.label}.` };
+  }
+  try {
+    if (deep) {
+      logger.info("connection", `Testing model ${config.modelId} with a real request…`);
+      await driver.verifyModel({ apiKey, baseURL, model: config.modelId });
+      logger.ok("connection", `Model ${config.modelId} answered — it is usable with this key.`);
+    } else {
+      await driver.ping({ apiKey, baseURL });
+    }
+    return {
+      connected: true,
+      providerId: provider.id,
+      providerLabel: provider.shortLabel || provider.label,
+      modelId: config.modelId,
+      verified: deep,
+    };
+  } catch (err) {
+    const friendly = driver.describeError(err);
+    logger.error(
+      "connection",
+      deep
+        ? `Model ${config.modelId} FAILED the test: ${friendly}`
+        : `Connection check to ${provider.label} failed: ${friendly}`,
+      logger.errDetail(err)
+    );
+    return {
+      connected: false,
+      providerId: provider.id,
+      providerLabel: provider.shortLabel || provider.label,
+      modelId: config.modelId,
+      error: friendly,
+    };
+  }
+}
+
+// v23: how many AI calls are waiting for an answer right now. The renderer
+// shows the mascot "thinking" while this is above zero, so a wait never looks
+// like a frozen app.
+let inFlight = 0;
+let busyListener = null;
+function setBusyListener(fn) {
+  busyListener = fn;
+}
+function busyChange(d) {
+  inFlight = Math.max(0, inFlight + d);
+  if (busyListener) {
+    try {
+      busyListener(inFlight);
+    } catch (e) {
+      /* window may be closing */
+    }
+  }
+}
+async function tracked(fn) {
+  busyChange(1);
+  try {
+    return await fn();
+  } finally {
+    busyChange(-1);
+  }
+}
+function busyCount() {
+  return inFlight;
+}
+
+function callJson(args) {
+  return tracked(() => callJsonInner(args));
+}
+
+async function callJsonInner({ system, user, schema, maxTokens }) {
+  if (!isConfigured()) throw new Error("No AI model is configured. Open Settings and select one.");
+  // v26: every instruction is adapted to the language being learned, here, in one place.
+  const lang = require("./lang");
+  system = lang.adaptSystem(system);
+  schema = lang.adaptSchema(schema);
+  const { provider, driver, apiKey, baseURL } = resolve(config.providerId);
+
+  // Belt-and-braces: describe the required shape in the prompt too, so even
+  // providers with weak/no JSON mode still return the right structure.
+  const systemWithJson =
+    system +
+    "\n\nReturn ONLY a single JSON object matching this JSON Schema. No prose, no markdown fences:\n" +
+    JSON.stringify(schema);
+
+  // Busy/overloaded servers (HTTP 500, 502, 503, 504, 529) often answer a
+  // few seconds later, so such failures are retried twice before giving up.
+  let text;
+  const waits = [3000, 8000];
+  for (let attempt = 0; ; attempt++) {
+    try {
+      text = await driver.chatJson({
+        apiKey,
+        baseURL,
+        model: config.modelId,
+        system: systemWithJson,
+        user,
+        schema,
+        maxTokens,
+        jsonMode: provider.jsonMode,
+      });
+      break;
+    } catch (err) {
+      const status = Number(err && (err.status || err.httpStatus));
+      if ([500, 502, 503, 504, 529].includes(status) && attempt < waits.length) {
+        logger.warn("ai", `${config.modelId} is busy (HTTP ${status}) — trying again in ${waits[attempt] / 1000} s…`);
+        await new Promise((r) => setTimeout(r, waits[attempt]));
+        continue;
+      }
+      throw new Error(driver.describeError(err));
+    }
+  }
+
+  try {
+    return parseJson(text);
+  } catch (err) {
+    logger.error(
+      "ai",
+      `${config.modelId} answered, but the answer was not valid JSON — cannot use it.`,
+      "First 1500 characters of what the model actually returned:\n" + String(text).slice(0, 1500)
+    );
+    throw new Error(
+      `${provider.label} (${config.modelId}) returned a response that wasn't valid JSON. ` +
+        `The raw response is in the Activity log. Smaller models often struggle with structured output — try a stronger model in Settings.`
+    );
+  }
+}
+
+// Models sometimes wrap JSON in prose or markdown fences; recover the object.
+function parseJson(text) {
+  const trimmed = String(text).trim();
+  try {
+    return JSON.parse(trimmed);
+  } catch (e) {
+    const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
+    if (fenced) return JSON.parse(fenced[1].trim());
+    const first = trimmed.indexOf("{");
+    const last = trimmed.lastIndexOf("}");
+    if (first !== -1 && last > first) return JSON.parse(trimmed.slice(first, last + 1));
+    throw e;
+  }
+}
+
+// ---------------------------------------------------------------- study sheet
+
+const SHEET_SCHEMA = {
+  type: "object",
+  properties: {
+    entries: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          word: { type: "string" },
+          partsOfSpeech: {
+            type: "array",
+            items: { type: "string" },
+            description:
+              "every part of speech this word functions as, lower case, e.g. [\"noun\",\"verb\"] for 'convict'. Never empty.",
+          },
+          memoryHook: {
+            type: "string",
+            description: "one vivid one-line memory anchor that makes the meaning stick; at most one emoji",
+          },
+          mainMeanings: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: {
+                partOfSpeech: {
+                  type: "string",
+                  description: "the part of speech for THIS meaning, e.g. 'verb' — meanings often differ by word class",
+                },
+                meaning: { type: "string", description: "The most practical, IELTS-relevant meaning, precisely defined in plain English" },
+                example: { type: "string", description: "A natural example sentence using the word this way" },
+              },
+              required: ["partOfSpeech", "meaning", "example"],
+              additionalProperties: false,
+            },
+          },
+          otherForms: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: {
+                form: { type: "string", description: "e.g. 'noun: conviction' or 'adverb: unanimously'" },
+                note: { type: "string", description: "one-line explanation; flag irregular forms and stress shifts" },
+              },
+              required: ["form", "note"],
+              additionalProperties: false,
+            },
+          },
+          criticalNotes: {
+            type: "array",
+            items: { type: "string" },
+            description:
+              "precise warnings: multiple distinct meanings, confusable forms or near-synonyms, irregular grammar (e.g. intransitive), pronunciation traps, register notes; empty array if none apply",
+          },
+          collocations: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: {
+                phrase: { type: "string", description: "the natural collocation, e.g. 'strong conviction'" },
+                meaning: {
+                  type: "string",
+                  description:
+                    "what the collocation actually MEANS, whenever its meaning is not simply the sum of its words (idiomatic or shifted sense), e.g. 'carry out a raid' = conduct a sudden planned attack. Empty string only when the phrase is completely transparent.",
+                },
+                example: { type: "string" },
+                avoid: {
+                  type: "string",
+                  description: "a typical unnatural learner version and WHY it is wrong, e.g. \"NOT 'do a pledge' — pledge takes make\"; empty string if none",
+                },
+              },
+              required: ["phrase", "meaning", "example", "avoid"],
+              additionalProperties: false,
+            },
+          },
+          prepositions: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: {
+                correctForm: { type: "string", description: "e.g. 'convict someone of a crime'" },
+                example: { type: "string" },
+                commonMistake: { type: "string", description: "e.g. 'NOT: convict someone for a crime'" },
+              },
+              required: ["correctForm", "example", "commonMistake"],
+              additionalProperties: false,
+            },
+          },
+          connections: {
+            type: "array",
+            items: { type: "string" },
+            description:
+              "one-line links to words from the learner's provided history with the key difference; empty array if none of their known words relate",
+          },
+          register: {
+            type: "string",
+            enum: ["academic", "neutral", "informal"],
+            description:
+              "where the word is at home: academic = formal writing and IELTS essays; neutral = fine everywhere; informal = everyday conversation, avoid in essays",
+          },
+          registerNote: { type: "string", description: "one short line on where to use it and what to use instead in the other register; empty if neutral and obvious" },
+          frequencyBand: {
+            type: "integer",
+            enum: [1, 2, 3, 4, 5],
+            description: "how common the word is in English: 1 = among the 2,000 most common words, 2 = top 5,000, 3 = top 10,000, 4 = top 20,000, 5 = rarer",
+          },
+          academicWord: { type: "boolean", description: "true if it is typical of academic English (like the Academic Word List)" },
+          ieltsTopic: { type: "boolean", description: "true if it is useful for common IELTS topics (education, work, environment, technology, health, society, government, crime, media, cities)" },
+          similarWords: {
+            type: "array",
+            items: { type: "string" },
+            description:
+              "single words a learner could easily CONFUSE with this one: near-synonyms and look-alikes in form or sound (deprive -> deprave, rob, strip). Plain words only, at most 6; empty array if none",
+          },
+        },
+        required: ["word", "partsOfSpeech", "memoryHook", "mainMeanings", "otherForms", "criticalNotes", "collocations", "prepositions", "connections", "register", "registerNote", "frequencyBand", "academicWord", "ieltsTopic", "similarWords"],
+        additionalProperties: false,
+      },
+    },
+  },
+  required: ["entries"],
+  additionalProperties: false,
+};
+
+async function generateStudySheet(words, learnerContext, contexts) {
+  // The sentence where the student met each word (when known): the sheet must
+  // teach THAT sense first and use the student's sentence as its first example.
+  const met = (contexts || {});
+  const metLines = words
+    .filter((w) => met[w] && String(met[w]).trim())
+    .map((w) => `- ${w}: "${String(met[w]).trim()}"`);
+  const data = await callJson({
+    system: prompts.getPrompt("sheet"),
+    user:
+      (learnerContext ? learnerContext + "\n\n" : "") +
+      `Create a study sheet for these words: ${words.join(", ")}` +
+      (metLines.length
+        ? `\n\nTHE STUDENT MET THESE WORDS IN THESE SENTENCES. For each one, the FIRST main meaning must be the sense used in the ` +
+          `student's sentence, and its example must be the student's sentence exactly as given (other meanings and examples may follow):\n` +
+          metLines.join("\n")
+        : ""),
+    schema: SHEET_SCHEMA,
+  });
+  return data.entries;
+}
+
+// ----------------------------------------------------------------------- exam
+
+const EXAM_SCHEMA = {
+  type: "object",
+  properties: {
+    questions: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          word: { type: "string" },
+          type: {
+            type: "string",
+            enum: [
+              "meaning",
+              "form",
+              "collocation",
+              "preposition",
+              "production",
+              "synonym_antonym",
+              "reverse_definition",
+              "odd_one_out",
+              "matching",
+              "error_correction",
+            ],
+          },
+          difficulty: { type: "string", enum: ["recognition", "production"] },
+          prompt: { type: "string", description: "the question text shown to the student" },
+          options: {
+            type: "array",
+            items: { type: "string" },
+            description: "multiple-choice options; empty array if this is a free-text / production question",
+          },
+          group: {
+            type: "string",
+            description: "for matching questions, a shared id linking the rows of one matching block; \"\" otherwise",
+          },
+          answerKey: {
+            type: "string",
+            description: "the correct answer for recognition questions (used for grading); \"\" for free-production questions",
+          },
+        },
+        required: ["word", "type", "difficulty", "prompt", "options", "group", "answerKey"],
+        additionalProperties: false,
+      },
+    },
+  },
+  required: ["questions"],
+  additionalProperties: false,
+};
+
+async function generateExam(words, mode, learnerContext, config, priorityWords) {
+  const wordBrief = words
+    .map((w) => {
+      const errors = [];
+      if (w.err_meaning) errors.push(`meaning x${w.err_meaning}`);
+      if (w.err_form) errors.push(`form x${w.err_form}`);
+      if (w.err_collocation) errors.push(`collocation x${w.err_collocation}`);
+      if (w.err_preposition) errors.push(`preposition x${w.err_preposition}`);
+      const errText = errors.length ? `, past errors: ${errors.join(", ")}` : "";
+      return `- "${w.word}" (state: ${w.state}, mastery: ${w.mastery_score}/100${errText})`;
+    })
+    .join("\n");
+
+  const modeGuidance =
+    mode === "weakness"
+      ? "This is a WEAKNESS-FOCUSED exam — for each word, target the dimension (meaning, form, collocation, or preposition) where past errors are listed, within the allowed question types."
+      : mode === "review"
+      ? "This is a REVIEW / CONSOLIDATION exam for words the student hasn't seen in a while, including some already well-known words — keep it fair but genuinely testing so consolidation is meaningful."
+      : "Choose question types and difficulty sensibly based on each word's current state, within the configuration below.";
+
+  const guidance = examConfig.buildGuidance(config, words.length, priorityWords);
+
+  const data = await callJson({
+    system: prompts.getPrompt("exam") + " " + modeGuidance + guidance,
+    user:
+      (learnerContext ? learnerContext + "\n\n" : "") +
+      `Generate the exam for these words:\n${wordBrief}`,
+    schema: EXAM_SCHEMA,
+    maxTokens: 12000,
+  });
+  return data.questions;
+}
+
+// -------------------------------------------------------------------- grading
+
+const GRADE_SCHEMA = {
+  type: "object",
+  properties: {
+    results: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          questionIndex: { type: "integer", description: "0-based index matching the question order given" },
+          verdict: {
+            type: "string",
+            enum: ["correct", "partial", "incorrect"],
+            description: "partial = the core idea is right but execution has a real flaw (wrong form, unnatural collocation)",
+          },
+          correctAnswer: { type: "string", description: "the correct answer, stated plainly" },
+          explanation: {
+            type: "string",
+            description: "why the student's answer was right or wrong — teach the underlying rule, not just judge",
+          },
+          errorType: { type: "string", enum: ["meaning", "form", "collocation", "preposition", "none"] },
+        },
+        required: ["questionIndex", "verdict", "correctAnswer", "explanation", "errorType"],
+        additionalProperties: false,
+      },
+    },
+    overallScorePercent: { type: "integer", description: "0-100; count partial verdicts as half credit" },
+    summary: { type: "string", description: "one encouraging but honest paragraph on overall performance" },
+  },
+  required: ["results", "overallScorePercent", "summary"],
+  additionalProperties: false,
+};
+
+async function gradeExam(questions, answers, learnerContext) {
+  const qa = questions
+    .map((q, i) => {
+      const key = q.answerKey ? `\nIntended correct answer: ${q.answerKey}` : "";
+      return `Q${i}. [${q.word} / ${q.type}] ${q.prompt}${key}\nStudent's answer: ${answers[i] ?? "(no answer)"}`;
+    })
+    .join("\n\n");
+
+  return callJson({
+    system: prompts.getPrompt("grade"),
+    user: (learnerContext ? learnerContext + "\n\n" : "") + `Grade this exam:\n\n${qa}`,
+    schema: GRADE_SCHEMA,
+  });
+}
+
+// -------------------------------------------------------------------- chat
+
+// Freeform Q&A about a study sheet or exam. `contextText` describes what the
+// student is looking at; `learnerContext` is their history; `history` is the
+// prior turns of this conversation; `userMessage` is the new question.
+function chat(args) {
+  return tracked(() => chatInner(args));
+}
+
+async function chatInner({ contextText, learnerContext, history, userMessage }) {
+  if (!isConfigured()) throw new Error("No AI model is configured. Open Settings and select one.");
+  const { provider, driver, apiKey, baseURL } = resolve(config.providerId);
+
+  const systemParts = [require("./lang").adaptSystem(prompts.getPrompt("chat"))];
+  if (learnerContext) systemParts.push(learnerContext);
+  if (contextText) {
+    systemParts.push(
+      "The student is currently looking at this material:\n" + contextText
+    );
+  }
+  const system = systemParts.join("\n\n");
+
+  const priorTurns = (history || []).map((m) => ({ role: m.role, content: m.content }));
+  const convo = [...priorTurns, { role: "user", content: userMessage }];
+
+  try {
+    if (provider.kind === "anthropic") {
+      return await driver.chatText({ apiKey, model: config.modelId, system, messages: convo });
+    }
+    // OpenAI-compatible: system goes in as the first message.
+    return await driver.chatText({
+      apiKey,
+      baseURL,
+      model: config.modelId,
+      messages: [{ role: "system", content: system }, ...convo],
+    });
+  } catch (err) {
+    throw new Error(driver.describeError(err));
+  }
+}
+
+module.exports = {
+  callJson,
+  isConfigured,
+  getConfig,
+  loadFromStorage,
+  setConfig,
+  clearConfig,
+  listModels,
+  checkConnection,
+  generateStudySheet,
+  generateExam,
+  gradeExam,
+  chat,
+  setBusyListener,
+  busyCount,
+};

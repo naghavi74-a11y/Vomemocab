@@ -1,0 +1,293 @@
+/* =====================================================================
+   v19 — "Pixel" skin, layered over theme.css. Same layout, same
+   colours; shapes, type and small pictures go 8-bit like the mascots.
+   ===================================================================== */
+@font-face { font-family: "Pixelify Sans"; font-weight: 400; font-display: swap; src: url(fonts/pixelify-sans-latin-400-normal.woff2) format("woff2"); }
+@font-face { font-family: "Pixelify Sans"; font-weight: 500; font-display: swap; src: url(fonts/pixelify-sans-latin-500-normal.woff2) format("woff2"); }
+@font-face { font-family: "Pixelify Sans"; font-weight: 600; font-display: swap; src: url(fonts/pixelify-sans-latin-600-normal.woff2) format("woff2"); }
+@font-face { font-family: "Pixelify Sans"; font-weight: 700; font-display: swap; src: url(fonts/pixelify-sans-latin-700-normal.woff2) format("woff2"); }
+
+:root {
+  --pixel: "Pixelify Sans", "Lexend", system-ui, sans-serif;
+  --px-ink: #17213A;
+  --px-soft: #C9D3DF;
+  --px-drop: #D5DEE8;
+  --radius: 0px;
+  --radius-lg: 0px;
+  --shadow-card: none;
+  --focus-ring: 0 0 0 0 transparent;
+  /* notched-corner pixel outline (2px "pixels"), corners left empty */
+  --notch: polygon(2px 0, calc(100% - 2px) 0, 100% 2px, 100% calc(100% - 2px), calc(100% - 2px) 100%, 2px 100%, 0 calc(100% - 2px), 0 2px);
+  --notch4: polygon(4px 0, calc(100% - 4px) 0, calc(100% - 4px) 2px, calc(100% - 2px) 2px, calc(100% - 2px) 4px, 100% 4px, 100% calc(100% - 4px), calc(100% - 2px) calc(100% - 4px), calc(100% - 2px) calc(100% - 2px), calc(100% - 4px) calc(100% - 2px), calc(100% - 4px) 100%, 4px 100%, 4px calc(100% - 2px), 2px calc(100% - 2px), 2px calc(100% - 4px), 0 calc(100% - 4px), 0 4px, 2px 4px, 2px 2px, 4px 2px);
+}
+
+* { --px-line: 0 -2px 0 0 var(--pb, transparent), 0 2px 0 0 var(--pb, transparent), -2px 0 0 0 var(--pb, transparent), 2px 0 0 0 var(--pb, transparent); }
+
+/* soft dot grid behind everything, like graph paper on a screen */
+body, #view-root { background-color: var(--bg); background-image: radial-gradient(rgba(23, 33, 58, 0.075) 1px, transparent 1.3px); background-size: 12px 12px; }
+
+/* ---- type: pixel for the app's frame (menu, headings, buttons, labels, numbers,
+   tags, the AI status); everything read while learning stays in Lexend / Literata ---- */
+h1,
+h2,
+h3,
+.rail-brand span,
+.done-sky strong,
+.sink-pill,
+.done-brains-head strong,
+.pg-lv-n,
+.wd-sk-val,
+.ex-score strong,
+.ex-tile strong,
+.pm-value,
+.exam-section-head h3,
+.tp-empty-msg,
+.rail .tab-label,
+.rail-group-label,
+button,
+.primary,
+.secondary,
+.today-date,
+.today-streak-text strong,
+.ms-cell strong,
+.ex-stats strong,
+.tp-stage-num,
+.wd-chip,
+.source-card strong,
+.size-btn strong,
+.ex-tab,
+.level-tag,
+.skill-pill,
+.week-state,
+.value-tag,
+.problem-flag,
+.wd-due,
+kbd,
+.mascot-name,
+.tab-badge,
+.mastery-num,
+.ex-lv-head strong,
+.wd-ses-open > div:first-child {
+  font-family: var(--pixel) !important; letter-spacing: 0.2px;
+}
+h1 { font-size: 40px; font-weight: 600; letter-spacing: 0; }
+h2 { font-weight: 600; letter-spacing: 0; }
+.rail-group-label { font-size: 12px !important; color: var(--text-faint); }
+
+/* ---- big containers: ink outline with notched corners + a hard drop ---- */
+.card, .mascot-float {
+  --pb: var(--px-ink);
+  border: 0 !important; border-radius: 0 !important;
+  box-shadow: var(--px-line), 6px 6px 0 0 var(--px-drop) !important;
+  margin: 2px;
+}
+.tp-card { overflow: visible !important; }
+.tp-card > .tp-sea { margin: 0; }
+
+/* ---- inner boxes: soft outline; selected = ink outline on a sun tint ---- */
+.tp-stage, .source-card, .size-btn, .wd-ses, .ex-toggle, .depth-check, .today-exam, .wd-sessions .wd-ses, .ex-stats div,
+input[type="text"], input[type="number"], input[type="search"], select, textarea, .ex-plan-empty {
+  --pb: var(--px-soft);
+  border: 0 !important; border-radius: 0 !important;
+  box-shadow: var(--px-line) !important;
+}
+.source-card.selected, .size-btn.on, .size-btn[aria-pressed="true"], .wd-ses.sel { --pb: var(--px-ink); background: var(--sun-soft) !important; color: var(--ink) !important; }
+.wd-ses.sel * { color: var(--ink) !important; }
+input:focus, select:focus, textarea:focus, button:focus-visible { --pb: var(--accent); outline: none; }
+
+/* ---- buttons: chunky, press down when clicked ---- */
+button.primary, .primary {
+  --pb: var(--px-ink);
+  border: 0 !important; border-radius: 0 !important;
+  background: var(--sun) !important; color: var(--ink) !important;
+  box-shadow: var(--px-line), 0 6px 0 0 var(--px-ink) !important;
+  transform: translateY(-2px); transition: none !important;
+}
+button.primary:hover { background: var(--sun-hover) !important; }
+button.primary:active { transform: translateY(2px); box-shadow: var(--px-line), 0 2px 0 0 var(--px-ink) !important; }
+button.secondary, .secondary, .ex-tabs {
+  --pb: var(--px-ink);
+  border: 0 !important; border-radius: 0 !important;
+  box-shadow: var(--px-line), 0 4px 0 0 var(--px-soft) !important;
+}
+.ex-tabs { padding: 4px !important; background: #fff !important; }
+.ex-tab { border-radius: 0 !important; clip-path: var(--notch); }
+.ex-tab.on { background: var(--ink) !important; color: #fff !important; }
+.link-btn { font-family: var(--pixel) !important; text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 3px; }
+
+/* ---- small filled things: square with clipped pixel corners ---- */
+.skill-pill, .value-tag, .problem-flag, .wd-due, .week-state, .level-tag, .word-chip, .tab-badge, .wd-chip, .source-badge,
+.skill-chip, .tp-words span, kbd, .pron-btn, .ex-tab, .tab-btn, .wd-dot, .skill-dot {
+  border-radius: 0 !important; clip-path: var(--notch);
+}
+.skill-dot, .wd-dot { clip-path: none; }
+.value-tag, .wd-chip, .tp-words span, .pron-btn, .word-chip { border: 0 !important; box-shadow: none !important; }
+.value-tag.v-low, .tp-words span, .pron-btn { background: #EEF2F6 !important; }
+.wd-chip { background: #fff !important; box-shadow: inset 0 0 0 2px var(--px-soft) !important; }
+.wd-chip.on { background: var(--ink) !important; color: #fff !important; box-shadow: none !important; }
+.word-chip { background: #EEF2F6 !important; }
+.skill-chip.untested { border: 0 !important; background: repeating-linear-gradient(45deg, #EEF2F6 0 2px, #fff 2px 4px) !important; }
+kbd { border: 0 !important; background: rgba(23, 33, 58, 0.12) !important; padding: 2px 6px !important; }
+
+/* ---- side menu ---- */
+.rail { border-right: 0 !important; box-shadow: 2px 0 0 0 var(--px-ink); background: #fff !important; }
+.rail .tab-btn { border-radius: 0 !important; }
+.rail .tab-btn svg { shape-rendering: crispEdges; }
+.rail .tab-btn.active { background: var(--ink) !important; }
+.rail .tab-btn.active svg rect.acc { fill: var(--sun); }
+.rail .tab-badge { background: var(--sun) !important; }
+.rail-foot { border-top: 0 !important; background-image: linear-gradient(90deg, var(--px-soft) 50%, transparent 50%); background-size: 8px 2px; background-repeat: repeat-x; background-position: top; }
+
+/* ---- week dots become little squares ---- */
+.week-strip { gap: 4px !important; }
+.week-strip .wd { border-radius: 0 !important; border: 0 !important; clip-path: var(--notch); background: #E6ECF2; font-family: var(--pixel); font-size: 13px !important; }
+.week-strip .wd.on { background: var(--d3) !important; }
+.week-strip .wd.today { background: #fff !important; box-shadow: inset 0 0 0 3px var(--sun) !important; }
+.week-strip .wd.today.on { background: var(--sun) !important; box-shadow: none !important; }
+
+/* ---- the practice band: flat sky with a pixel sea line ---- */
+.tp-sea { background: var(--d-sky) !important; }
+.tp-sea::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 12px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='12' shape-rendering='crispEdges'%3E%3Cpath d='M0 6h4v-2h8v2h4v2h4v-2h8v-2h4v8h-32z' fill='%238CC6E6'/%3E%3Cpath d='M0 10h6v-2h6v2h10v-2h6v2h4v2h-32z' fill='%234A97C9'/%3E%3C/svg%3E");
+  background-size: 32px 12px; image-rendering: pixelated; }
+.tp-sea .sea-band { display: none !important; }
+.tp-bar { border-radius: 0 !important; clip-path: var(--notch4); }
+
+/* ---- bars: chunky segments ---- */
+.wd-bar, .wd-sk-track, .mastery-bar, .pg-sk-track { height: 10px !important; border-radius: 0 !important; background: repeating-linear-gradient(90deg, #E3E9F0 0 6px, transparent 6px 8px) !important; }
+.wd-bar i, .wd-sk-track i, .mastery-bar i, .pg-sk-track span { border-radius: 0 !important; -webkit-mask: repeating-linear-gradient(90deg, #000 0 6px, transparent 6px 8px); mask: repeating-linear-gradient(90deg, #000 0 6px, transparent 6px 8px); }
+
+/* ---- checkboxes and radio marks: squares ---- */
+input[type="checkbox"] { appearance: none; -webkit-appearance: none; width: 18px !important; height: 18px !important; background: #fff; box-shadow: inset 0 0 0 2px var(--px-ink); border-radius: 0; display: inline-grid; place-content: center; }
+input[type="checkbox"]:checked { background: var(--ink); }
+input[type="checkbox"]:checked::after { content: ""; width: 10px; height: 8px; background: var(--sun); clip-path: polygon(0 50%, 25% 50%, 25% 75%, 50% 75%, 50% 25%, 75% 25%, 75% 0, 100% 0, 100% 25%, 75% 25%, 75% 50%, 50% 50%, 50% 100%, 25% 100%, 25% 75%, 0 75%); }
+.source-check { border-radius: 0 !important; clip-path: var(--notch); }
+
+
+/* spinner: a turning pixel square */
+.spinner { border-radius: 0 !important; border-width: 3px !important; animation-timing-function: steps(4) !important; }
+
+/* descriptions inside big buttons stay in the reading font */
+button p, button small, button .text-muted, .source-card > span:not(.source-badge):not(.source-check), .source-card div, .size-btn span, .wd-ses-open div:last-child { font-family: var(--sans) !important; letter-spacing: 0; }
+.source-card strong, .size-btn strong { font-family: var(--pixel) !important; }
+.ex-step { border-radius: 0 !important; clip-path: var(--notch); font-family: var(--pixel) !important; }
+.ex-stats div { background: #fff !important; }
+.ex-stats strong { font-size: 28px; }
+input[type="checkbox"]:checked::after { width: 12px; height: 10px; }
+.mascot-float { padding: 8px 14px 8px 10px !important; }
+.spot-px { image-rendering: pixelated; display: block; }
+
+/* banners and red buttons get pixel corners too */
+.banner { border-radius: 0 !important; clip-path: var(--notch); }
+button.danger, .danger {
+  --pb: var(--red);
+  border: 0 !important; border-radius: 0 !important;
+  box-shadow: var(--px-line), 0 4px 0 0 #F3C7C3 !important;
+}
+button:disabled { box-shadow: var(--px-line) !important; transform: none !important; opacity: 0.55; }
+.list-item, .problem, .pg-lv, .ms-cell, .done-brain, .done-brains, .today-card, .sheet-entry, .exam-question, .correction-card, .ex-hist-row, .ex-tile, .ex-busy {
+  border-radius: 0 !important;
+}
+.pd-day, .pm-dot { border-radius: 0 !important; }
+
+/* ---- v19: pixel brains ---- */
+.brain-px { position: relative; display: inline-block; vertical-align: middle; flex: none; }
+.brain-px svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; overflow: visible; }
+.ms-cell .brain-px { margin: 8px 0 6px; }
+.done-brain .brain-px { margin: 16px 0 12px; }
+.pg-lv .brain-px { margin: 8px 0; }
+.tp-brain .brain-px { display: block; }
+.wt-word-main .brain-px { margin-right: 8px; }
+.brain-px .bp-flash { opacity: 0; }
+/* Strong and Mastered: the line ends spark now and then; Mastered sparkles twinkle */
+.brain-shine .b-new .bp-lines { animation: bp-spark 2.4s step-end infinite; }
+@keyframes bp-spark { 0%, 70% { filter: none; } 75% { filter: brightness(1.35); } 85% { filter: none; } 90% { filter: brightness(1.2); } 100% { filter: none; } }
+.brain-shine .b-new .bp-shine { animation: bp-twinkle 2s step-end infinite; }
+@keyframes bp-twinkle { 0%, 100% { opacity: 1; } 50% { opacity: 0.55; } }
+/* level up: the old brain shakes and flashes white, the new bigger one appears,
+   energy runs along its lines from front to back, then sparks burst out */
+.brain-grow .b-old { animation: bp-old 0.6s step-end var(--d, 0s) both; }
+@keyframes bp-old { 0% { transform: translate(0, 0); opacity: 1; } 15% { transform: translate(-1.5%, 0); } 30% { transform: translate(1.5%, 0); } 45% { transform: translate(-1.5%, 0); } 60% { transform: translate(0, -2%); } 80% { transform: translate(0, 0); filter: brightness(2.2); } 100% { opacity: 0; } }
+.brain-grow .b-new { animation: bp-new 0.5s step-end calc(var(--d, 0s) + 0.5s) both; }
+@keyframes bp-new { 0% { opacity: 0; transform: scale(0.9); } 20% { opacity: 1; transform: scale(1.06); } 60% { transform: scale(0.98); } 100% { opacity: 1; transform: scale(1); } }
+.brain-grow .b-new .bp-flash { animation: bp-flash 0.5s step-end calc(var(--d, 0s) + 0.5s) both; }
+@keyframes bp-flash { 0% { opacity: 1; } 40% { opacity: 0.6; } 70% { opacity: 0.25; } 100% { opacity: 0; } }
+.brain-grow .b-new .bp-lines { animation: bp-wire 0.9s steps(12) calc(var(--d, 0s) + 0.75s) both; }
+@keyframes bp-wire { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0 0 0 0); } }
+.brain-grow .b-new .bp-shine { animation: bp-shine-in 0.6s step-end calc(var(--d, 0s) + 1.5s) both; }
+@keyframes bp-shine-in { 0% { opacity: 0; } 30% { opacity: 1; } 60% { opacity: 0.4; } 100% { opacity: 1; } }
+.brain-grow.brain-shine .b-new .bp-lines { animation: bp-wire 0.9s steps(12) calc(var(--d, 0s) + 0.75s) both, bp-spark 2.4s step-end calc(var(--d, 0s) + 1.8s) infinite; }
+.brain-grow .b-fx rect { opacity: 0; animation: bp-burst 0.8s steps(6) calc(var(--d, 0s) + 1.55s) both; }
+@keyframes bp-burst { 0% { opacity: 0; transform: translate(0, 0); } 1% { opacity: 1; transform: translate(0, 0); } 70% { opacity: 1; transform: translate(var(--dx), var(--dy)); } 100% { opacity: 0; transform: translate(var(--dx), calc(var(--dy) + 4px)); } }
+.brain-grow .b-fx { overflow: visible; }
+@media (prefers-reduced-motion: reduce) {
+  .brain-grow .b-old { animation: none; opacity: 0; }
+  .brain-grow .b-new, .brain-grow .b-new *, .brain-shine .b-new * { animation: none !important; }
+  .brain-grow .b-fx { display: none; }
+}
+
+/* v19b: learning text always in the reading fonts, even inside pixel parts:
+   the clickable words of a captured sentence are buttons, so undo the button font */
+.inbox-pick .tok, .tok { font-family: inherit !important; letter-spacing: normal; }
+/* the AI status beside the mascot: pixel, like the mascot itself */
+.connection-label, .mascot-model, .mascot-detail { font-family: var(--pixel) !important; letter-spacing: 0.2px; }
+/* pronunciation buttons show phonetic spelling: keep it in the reading font */
+.pron-btn, .pron-btn * { font-family: var(--sans) !important; letter-spacing: normal; }
+
+/* =====================================================================
+   v24 — corners and microinteractions
+   ===================================================================== */
+
+/* ---- Corners follow one rule (nested shapes share a centre) ----
+   Every box in this skin is square, so anything inside a box is square too
+   (inner corner = outer corner − padding, never below 0). The only corner
+   detail is the 2px pixel notch, kept for small filled items that sit with
+   roomy space around them. Leftover rounded shapes from the old skin go. */
+body *:not([type="radio"]) { border-radius: 0 !important; }
+.today-feedback, .pg-pill, .ex-pill, .cc-verdict, .log-badge, .sink-pill, .nm-state, .nm-cat, .sfb-cat, .chip-x { clip-path: var(--notch); }
+/* tight padding (4px) around the Exam center tabs: the tabs are square, like their frame */
+.ex-tab { clip-path: none !important; }
+
+/* ---- 01 Button press: everything you click gives a little ---- */
+button.secondary:not(:disabled):active, .secondary:not(:disabled):active {
+  transform: translateY(2px); box-shadow: var(--px-line), 0 2px 0 0 var(--px-soft) !important;
+}
+button.danger:not(:disabled):active { transform: translateY(2px); box-shadow: var(--px-line), 0 2px 0 0 #F3C7C3 !important; }
+.tab-btn, .ex-tab, .wd-chip, .fx-opt, .option-label, .source-card, .size-btn, .nm-topic-head, .pron-btn, .link-btn, .wd-more, .mo-toast-btn {
+  transition: transform 0.14s cubic-bezier(0.32, 1.32, 0.56, 1), color 0.18s ease, background-color 0.18s ease;
+}
+.tab-btn:active, .ex-tab:active, .wd-chip:active, .option-label:active, .source-card:active, .size-btn:active,
+.nm-topic-head:active, .pron-btn:active, .link-btn:active, .wd-more:active, .mo-toast-btn:active { transform: scale(0.97); }
+.fx-opt:not(:disabled):active, .fx-topic:active { transform: scale(0.97) !important; }
+
+/* ---- 02 One highlight slides between tabs ---- */
+.mo-host { position: relative; }
+.mo-host > :not(.mo-ind) { position: relative; z-index: 1; }
+.mo-ind { position: absolute; left: 0; top: 0; z-index: 0; pointer-events: none; background: var(--ink); will-change: transform, width; }
+#tabs .mo-ind { clip-path: var(--notch); }
+#tabs.mo-host .tab-btn.active { background: transparent !important; }
+.ex-tabs.mo-host .ex-tab.on { background: transparent !important; }
+#wd-filters .mo-ind { clip-path: var(--notch); }
+#wd-filters.mo-host .wd-chip { background: transparent !important; }
+#wd-filters.mo-host .wd-chip.on { box-shadow: none !important; }
+
+/* ---- 13 Undo toast ---- */
+.mo-toast {
+  position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); z-index: 1000;
+  display: flex; align-items: center; gap: 18px; padding: 12px 14px 14px 18px;
+  background: var(--ink); color: #FFFFFF; font-family: var(--pixel); font-size: 15px; letter-spacing: 0.2px;
+  box-shadow: 0 0 0 2px var(--ink), 5px 5px 0 0 rgba(23, 33, 58, 0.25);
+}
+.mo-toast-btn {
+  font-family: var(--pixel) !important; font-size: 14px; padding: 6px 14px !important; min-height: 0;
+  background: var(--sun) !important; color: var(--ink) !important; border: 0 !important; clip-path: var(--notch); cursor: pointer;
+}
+.mo-toast-btn:hover { background: var(--sun-hover) !important; }
+.mo-toast-bar { position: absolute; left: 0; bottom: 0; height: 3px; width: 100%; background: var(--sun); transform-origin: left; animation: mo-bar linear forwards; }
+@keyframes mo-bar { from { transform: scaleX(1); } to { transform: scaleX(0); } }
+
+@media (prefers-reduced-motion: reduce) {
+  .tab-btn, .ex-tab, .wd-chip, .fx-opt, .option-label, .source-card, .size-btn, .nm-topic-head, .pron-btn, .link-btn, .wd-more, .mo-toast-btn { transition: none; }
+  .mo-toast-bar { animation: none; display: none; }
+}
+#snd-vol { accent-color: var(--ink); }

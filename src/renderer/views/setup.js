@@ -1,0 +1,857 @@
+window.Views = window.Views || {};
+
+// Settings: pick an AI company, paste its key, load that company's real model
+// list, pick a model, and verify the connection before the light goes green.
+window.Views.setup = {
+  async mount(root, ctx) {
+    const container = document.createElement("div");
+    container.className = "view";
+    root.appendChild(container);
+
+    const providers = await window.api.listProviders();
+    const withKeys = await window.api.providersWithKeys();
+    const cfg = await window.api.aiConfig();
+    const capture = await window.api.captureGet();
+    const pron = await window.api.pronSettings();
+    const todaySet = await window.api.todayGetSettings();
+    const voices = window.api.voiceStatus ? await window.api.voiceStatus() : [];
+
+    const state = {
+      providers,
+      withKeys,
+      cfg,
+      capture,
+      pron,
+      voices,
+      listenAccent: (todaySet && todaySet.listenAccent) || "en_US",
+      selectedProviderId: cfg.providerId || providers[0].id,
+      models: [],
+      loadingModels: false,
+      freeOnly: false,
+      pickModel: null,
+      error: null,
+      notice: null,
+    };
+
+    render(container, ctx, state);
+  },
+};
+
+function providerById(state, id) {
+  return state.providers.find((p) => p.id === id);
+}
+
+// A small set of combinations that are rarely claimed by other software.
+const HOTKEY_PRESETS = [
+  { value: "CommandOrControl+Q", label: "Ctrl + Q" },
+  { value: "CommandOrControl+Shift+A", label: "Ctrl + Shift + A" },
+  { value: "CommandOrControl+Shift+D", label: "Ctrl + Shift + D" },
+  { value: "CommandOrControl+Shift+V", label: "Ctrl + Shift + V" },
+  { value: "CommandOrControl+Alt+W", label: "Ctrl + Alt + W" },
+  { value: "Alt+Shift+A", label: "Alt + Shift + A" },
+];
+
+function captureHotkeyOptions(current) {
+  const presets = HOTKEY_PRESETS.slice();
+  if (!presets.some((p) => p.value === current)) {
+    presets.unshift({ value: current, label: current.replace("CommandOrControl", "Ctrl") });
+  }
+  return presets
+    .map((p) => `<option value="${p.value}" ${p.value === current ? "selected" : ""}>${p.label}</option>`)
+    .join("");
+}
+
+// Options for the model drop-down. When the provider says which models are free
+// (OpenRouter), free ones are listed first in their own group.
+function modelOptionsHtml(ctx, state, freeCount) {
+  const current = state.pickModel || state.cfg.modelId;
+  const opt = (m) => {
+    const size = m.contextLength ? ` · ${Math.round(m.contextLength / 1000)}k` : "";
+    const tag = m.free ? (m.freeNote ? "FREE TIER · " : "FREE · ") : "";
+    return `<option value="${ctx.esc(m.id)}" ${m.id === current ? "selected" : ""}>${ctx.esc(tag + m.label + size)}</option>`;
+  };
+  const free = state.models.filter((m) => m.free);
+  const paid = state.models.filter((m) => !m.free);
+  if (!freeCount) return state.models.map(opt).join("");
+  if (state.freeOnly) return free.map(opt).join("");
+  return (
+    `<optgroup label="${free.every((m) => m.freeNote) ? "Free tier — daily limits apply" : "Free — no credit needed"} (${free.length})">${free.map(opt).join("")}</optgroup>` +
+    `<optgroup label="Paid (${paid.length})">${paid.map(opt).join("")}</optgroup>`
+  );
+}
+
+function render(container, ctx, state) {
+  const p = providerById(state, state.selectedProviderId);
+  const hasKey = state.withKeys.includes(p.id);
+  const isActive = state.cfg.providerId === p.id && state.cfg.modelId;
+  const freeCount = state.models.filter((m) => m.free).length;
+
+  const L = window.LANG;
+  const WEB = !!window.api.isWeb; // v31: the phone app
+  const voice = (state.voices || [])[0];
+  const needVoice = !WEB && L.code !== "en" && voice && !voice.installed;
+  const voiceBlock = needVoice
+    ? `<div class="lang-voice" id="voice-box">
+         ${
+           voice.needsUpdate
+             ? `<p><strong>The ${ctx.esc(voice.label)} voice needs a quick update.</strong> The copy on this PC is a newer format that the app's voice engine cannot read, so it stopped with an error. Download the compatible copy once (about ${voice.sizeMB} MB).</p>`
+             : `<p><strong>The ${ctx.esc(voice.label)} voice is not on this PC yet.</strong> It reads words and sentences aloud
+         for pronunciation and listening practice. It is downloaded once (about ${voice.sizeMB} MB) and then works offline.</p>`
+         }
+         <div class="btn-row"><button class="primary" id="btn-voice" data-voice="${ctx.esc(voice.id)}">${voice.needsUpdate ? "Update" : "Download"} the ${ctx.esc(voice.label)} voice</button>
+         <span class="text-muted" id="voice-msg"></span></div>
+         <div class="lang-voice-bar" hidden><i style="width:0%"></i></div>
+       </div>`
+    : "";
+  container.innerHTML = `
+    <h1>Settings</h1>
+
+    <div class="card lang-card">
+      <div class="card-title-row"><h2>Language</h2></div>
+      <div class="lang-grid">
+        <div class="field">
+          <label>Language you are learning</label>
+          <div class="lang-options">
+            ${(L.languages || [])
+              .map(
+                (l) => `<button class="lang-opt ${l.active ? "on" : ""}" data-lang="${l.code}" ${l.active ? 'aria-pressed="true"' : ""}>
+                  <b class="lang-code">${l.code.toUpperCase()}</b>
+                  <span class="lang-name">${ctx.esc(l.name)} ${l.native && l.native !== window.t(l.name) ? `<small data-i18n-skip>${ctx.esc(l.native)}</small>` : ""}</span>
+                  <span class="lang-state">${l.active ? "Learning now" : l.started ? "Has your words" : "Start fresh"}</span>
+                  <span class="lang-exam">Exam reference: ${ctx.esc(l.exam)}</span>
+                </button>`
+              )
+              .join("")}
+          </div>
+          <p class="field-hint">Each language keeps its own words, study sheets, exams, mistakes, progress and practice
+          settings — they never mix. Switching restarts the app in that language. Your AI model and keys are shared.</p>
+          <p class="text-muted" id="lang-msg"></p>
+        </div>
+        <div class="field">
+          <label for="ui-lang">App language (menus and explanations)</label>
+          <select id="ui-lang">${(L.uiLanguages || [{ code: "en", native: "English" }])
+            .map((u) => `<option value="${u.code}" ${u.code === (L.ui || "en") ? "selected" : ""} data-i18n-skip>${ctx.esc(u.native)}</option>`)
+            .join("")}</select>
+          <p class="field-hint">Menus, buttons and the AI's explanations use this language. It is shared by every language you learn. Changing it restarts the app.</p>
+          <p class="text-muted" id="ui-lang-msg"></p>
+        </div>
+      </div>
+      ${voiceBlock}
+    </div>
+
+    <div class="card">
+      <div class="card-title-row"><h2>AI model</h2></div>
+      <p class="muted" style="margin-bottom:14px;">
+        Choose which AI company and model powers your study sheets, exams, and grading.
+        Your words, scores, and mistake history always stay in this app — switching
+        model never loses them.
+      </p>
+
+      ${
+        state.cfg.configured
+          ? `<div class="banner success" style="margin-bottom:14px;">
+               Currently using <strong>${ctx.esc(state.cfg.modelId)}</strong>
+               via ${ctx.esc(state.cfg.providerLabel || "")}.
+             </div>`
+          : `<div class="banner info" style="margin-bottom:14px;">
+               No model selected yet — pick one below to start using the app.
+             </div>`
+      }
+
+      <div class="field">
+        <label for="provider-select">AI company</label>
+        <select id="provider-select">
+          ${state.providers
+            .map(
+              (pr) =>
+                `<option value="${pr.id}" ${pr.id === state.selectedProviderId ? "selected" : ""}>
+                   ${ctx.esc(pr.label)}${state.withKeys.includes(pr.id) ? " — key saved" : ""}
+                 </option>`
+            )
+            .join("")}
+        </select>
+      </div>
+
+      ${
+        p.needsBaseUrl
+          ? `<div class="field">
+               <label for="baseurl-input">Server address</label>
+               <input type="text" id="baseurl-input" placeholder="https://your-ai-service.com/v1"
+                 value="${ctx.esc(state.customUrl != null ? state.customUrl : state.cfg.providerId === p.id ? state.cfg.baseUrl || "" : "")}" />
+             </div>`
+          : ""
+      }
+
+      <div class="field">
+        <label for="key-input">API key for ${ctx.esc(p.label)}</label>
+        <input type="password" id="key-input"
+               placeholder="${ctx.esc(hasKey ? "•••••••• (saved — type to replace)" : p.keyPlaceholder)}"
+               autocomplete="off" />
+        <p class="muted" style="margin-top:6px;font-size:12px;">
+          ${ctx.esc(p.keyHint || "")}
+          ${p.consoleUrl ? `<a href="#" class="link-console" data-url="${ctx.esc(p.consoleUrl)}" style="color:var(--accent);">Get a key</a>` : ""}
+        </p>
+      </div>
+
+      <div class="btn-row" style="margin-top:4px;">
+        <button class="secondary" id="btn-load-models">
+          ${state.loadingModels ? '<span class="spinner"></span> Loading models…' : "Save key &amp; load models"}
+        </button>
+        ${hasKey ? `<button class="danger" id="btn-forget">Forget this key</button>` : ""}
+      </div>
+
+      ${
+        state.models.length
+          ? `<div class="field" style="margin-top:18px;">
+               <label for="model-select">Model (${state.models.length} available${freeCount ? `, ${freeCount} free` : ""})</label>
+               ${
+                 freeCount
+                   ? `<label class="option-label" style="margin-bottom:8px;">
+                        <input type="checkbox" id="free-only" ${state.freeOnly ? "checked" : ""} />
+                        <span>Show only free models (no credit needed)</span>
+                      </label>`
+                   : ""
+               }
+               <select id="model-select">
+                 ${modelOptionsHtml(ctx, state, freeCount)}
+               </select>
+               ${
+                 freeCount
+                   ? `<p class="muted" style="margin-top:6px;font-size:12px;">
+                        Models marked <strong>FREE</strong> cost nothing, but they are rate-limited and sometimes busy,
+                        and a free model may still refuse a request. Pick one and press
+                        <em>Use this model</em> — the green light tells you whether it really works.
+                        Larger free models write better exams.
+                        ${
+                          state.models.some((m) => m.freeNote)
+                            ? "Google's free tier has daily and per-minute limits, and Google can change which models it covers."
+                            : ""
+                        }
+                      </p>`
+                   : ""
+               }
+             </div>
+             <div class="btn-row">
+               <button class="primary" id="btn-use-model">Use this model</button>
+             </div>`
+          : ""
+      }
+
+      <div id="settings-msg" style="margin-top:12px;"></div>
+    </div>
+
+    <div class="card">
+      <div class="card-title-row"><h2>Pronunciation</h2></div>
+      <p class="muted" style="margin-bottom:12px;">
+        ${
+          WEB
+            ? "Words and sentences are read aloud by this phone's own voices."
+            : "Pronunciation audio is generated on this PC by voices bundled inside the app — it needs no internet and no API."
+        }
+      </p>
+      ${
+        needVoice
+          ? `<p class="muted">Download the ${ctx.esc(voice.label)} voice in the <strong>Language</strong> card above.</p>`
+          : state.pron.available
+          ? `${
+              L.code === "en"
+                ? `<p class="muted" style="margin-bottom:10px;">
+               Every word has <strong>both</strong> a British and an American pronunciation, shown side by side
+               with a flag and its phonetic spelling.
+             </p>
+             <div class="field" style="max-width:420px;">
+               <label for="listen-accent">Voice for listening practice on Today</label>
+               <select id="listen-accent">
+                 ${[
+                   ["en_US", "American"],
+                   ["en_GB", "British"],
+                   ["mix", "Both — mixed at random"],
+                 ]
+                   .map(([v, l]) => `<option value="${v}" ${state.listenAccent === v ? "selected" : ""}>${l}</option>`)
+                   .join("")}
+               </select>
+               <p class="text-muted" style="margin-top:6px;font-size:13px;">Used for "Listen to the sentence" and "Listen and type the word". <span id="listen-msg"></span></p>
+             </div>`
+                : `<p class="muted" style="margin-bottom:10px;">Every word is read by a ${ctx.esc(L.name)} voice; its phonetic spelling comes from an offline dictionary, or from the study sheet when the dictionary does not have the word.</p>`
+            }
+             <div class="btn-row">
+               ${window.Pron.ACCENTS.map(
+                 (a) => `<button class="secondary pron-test" data-accent="${a.id}">${window.Pron.flag(a.id)} Test ${a.label}</button>`
+               ).join("")}
+               <span id="pron-msg" class="text-muted"></span>
+             </div>`
+          : `<div class="banner error">The bundled voice files are missing from the app folder, so audio is unavailable.</div>`
+      }
+    </div>
+
+    ${
+      WEB
+        ? `<div class="card">
+      <div class="card-title-row"><h2>Add words from other apps</h2></div>
+      <p class="muted" style="margin-bottom:12px;">
+        Copy a word or a sentence in any app, then tap <strong>Paste</strong> in the Inbox.
+        Or select text, tap <strong>Share</strong> and choose <strong>Add to Vomemocab</strong> (a Shortcut):
+        it copies the text, ready to paste.
+      </p>
+    </div>`
+        : `<div class="card">
+      <div class="card-title-row"><h2>Word capture from other apps</h2></div>
+      <p class="muted" style="margin-bottom:12px;">
+        Select a word anywhere — a web page, PDF, or Word — and press the hotkey to send it
+        straight to your <strong>Inbox</strong>, without leaving what you're reading. The app keeps
+        running in the system tray (icon near the clock) so this works even when its window is closed.
+      </p>
+      <div class="field" style="margin-bottom:10px;">
+        <label style="display:flex;align-items:center;gap:8px;font-weight:normal;">
+          <input type="checkbox" id="cap-enabled" ${state.capture.enabled ? "checked" : ""} style="width:auto;margin:0;" />
+          Enable word capture
+        </label>
+      </div>
+      <div class="field">
+        <label for="cap-hotkey">Capture hotkey</label>
+        <select id="cap-hotkey">
+          ${captureHotkeyOptions(state.capture.hotkey)}
+        </select>
+        <p class="muted" style="margin-top:6px;font-size:12px;">
+          While the app runs, this key combination is reserved app-wide for capturing words.
+          If it clashes with something you use, pick another. (Works in normal apps; apps run
+          as Administrator block simulated copy.)
+        </p>
+      </div>
+      <div id="cap-msg"></div>
+    </div>`
+    }
+
+    <div class="card" ${WEB ? "hidden" : ""}>
+      <div class="card-title-row"><h2>Appearance</h2></div>
+      <div class="field" style="margin-bottom:0;">
+        <label style="display:flex;align-items:center;gap:8px;font-weight:normal;">
+          <input type="checkbox" id="mascot-floating" style="width:auto;margin:0;" />
+          Show the large AI character in the corner (it can cover part of the screen)
+        </label>
+        <p class="muted" style="margin-top:6px;font-size:12px;">
+          The small character next to the connection light always stays — it shows which AI
+          company and model is answering, and reacts while the app is working.
+        </p>
+      </div>
+    </div>
+
+    <div class="card" id="sound-card">
+      <div class="card-title-row"><h2>Sounds</h2></div>
+      <p class="muted" style="margin-bottom:12px;">
+        8-bit game sounds for every action (clicks, keys, typing, ticking, saving, errors…), and short chiptune music for big moments: opening
+        the app, starting and finishing a practice, an exam ready or marked, a mistake fixed.
+        Sounds get much quieter while a word's pronunciation is playing, and music waits for it.
+      </p>
+      <div class="field" style="margin-bottom:8px;">
+        <label style="display:flex;align-items:center;gap:8px;font-weight:normal;">
+          <input type="checkbox" id="snd-fx" style="width:auto;margin:0;" /> Sound effects
+        </label>
+      </div>
+      <div class="field" style="margin-bottom:8px;">
+        <label style="display:flex;align-items:center;gap:8px;font-weight:normal;">
+          <input type="checkbox" id="snd-music" style="width:auto;margin:0;" /> Music for big moments
+        </label>
+      </div>
+      <div class="field" style="margin-bottom:12px;">
+        <label style="display:flex;align-items:center;gap:8px;font-weight:normal;">
+          <input type="checkbox" id="snd-typing" style="width:auto;margin:0;" /> Soft key clicks while typing
+        </label>
+      </div>
+      <div class="field" style="margin-bottom:12px;">
+        <label style="display:flex;align-items:center;gap:8px;font-weight:normal;">
+          <input type="checkbox" id="snd-waiting" style="width:auto;margin:0;" /> Soft "computer at work" sound while the AI is thinking
+        </label>
+      </div>
+      <div class="field" style="max-width:360px;">
+        <label for="snd-vol">Volume <span id="snd-vol-n" class="text-muted"></span></label>
+        <input type="range" id="snd-vol" min="0" max="100" step="5" style="width:100%;" />
+      </div>
+      <div class="btn-row">
+        <button class="secondary" id="snd-test" data-sfx="none">Play a sound</button>
+        <button class="secondary" id="snd-music-test" data-sfx="none">Play a tune</button>
+      </div>
+    </div>
+
+    <div class="card" ${L.historyImport ? "" : "hidden"}>
+      <div class="card-title-row"><h2>Import history from the Claude chat</h2></div>
+      <p class="muted" style="margin-bottom:12px;">
+        Adds the vocabulary you studied in your Claude chat — every session, word, recorded
+        mistake and mistake pattern — so exams start from your real record. Words already in
+        the app are not duplicated. This can only be done once.
+      </p>
+      <div id="import-box" class="muted" style="margin-bottom:12px;">Checking…</div>
+      <div class="btn-row"><button class="primary" id="btn-import" disabled>Import chat history</button></div>
+    </div>
+
+    <div class="card">
+      <div class="card-title-row"><h2>Backup</h2></div>
+      <p class="muted" style="margin-bottom:12px;">
+        One file with every language's words, sessions, study sheets, exams, mistakes and progress.
+        Use it to move your learning between the PC app and the phone app. API keys are not in it.
+      </p>
+      <div class="btn-row">
+        <button class="secondary" id="btn-backup-save">Save a backup</button>
+        <button class="secondary" id="btn-backup-open">Restore from a backup…</button>
+        <input type="file" id="backup-file" accept=".json,application/json" hidden />
+      </div>
+      <div id="backup-msg" style="margin-top:10px;"></div>
+    </div>
+
+    <div class="card">
+      <div class="card-title-row"><h2>App memory</h2></div>
+      <p class="muted" style="margin-bottom:12px;">
+        Everything the app has learned about you — your words, sessions, study sheets,
+        exams, scores, and weakness history — is stored on this ${WEB ? "phone" : "PC"} and sent to whichever
+        model you choose, so any model can pick up exactly where the last one left off.
+      </p>
+      <div id="stats-box" class="muted" style="margin-bottom:14px;"></div>
+      <div class="field" style="margin-bottom:10px;">
+        <label style="display:flex;align-items:center;gap:8px;font-weight:normal;">
+          <input type="checkbox" id="also-keys" style="width:auto;margin:0;" />
+          Also delete my saved API keys and model choice
+        </label>
+      </div>
+      <div class="btn-row">
+        <button class="danger" id="btn-delete-all">Delete all app memory…</button>
+      </div>
+    </div>
+  `;
+
+  // ---- stats
+  window.api.overallStats().then((s) => {
+    const box = container.querySelector("#stats-box");
+    if (!box) return;
+    box.textContent =
+      `Stored right now: ${s.totalWords} words (${s.testedWords} tested), ` +
+      `average mastery ${s.avgMastery}/100, ${s.gradedExams} completed exams.`;
+  });
+
+  // ---- chat-history import
+  const importBox = container.querySelector("#import-box");
+  const importBtn = container.querySelector("#btn-import");
+  const showImportStatus = (st) => {
+    if (!importBox) return;
+    if (st.done) {
+      const i = st.info || {};
+      importBox.innerHTML = `<div class="banner success">Imported${i.at ? " on " + ctx.esc(ctx.formatDate(i.at)) : ""}: ${
+        i.sessions ?? "?"} sessions, ${i.wordsAdded ?? "?"} new words${i.wordsExisting ? `, ${i.wordsExisting} already in the app` : ""}, ${
+        i.patterns ?? "?"} mistake patterns.</div>`;
+      importBtn.disabled = true;
+      importBtn.textContent = "Already imported";
+    } else {
+      importBox.textContent = `Ready to import: ${st.available.sessions} sessions, ${st.available.words} words, ${st.available.mistakes} recorded mistakes.`;
+      importBtn.disabled = false;
+    }
+  };
+  if (importBox) window.api.importStatus().then(showImportStatus);
+  if (importBtn) {
+    importBtn.addEventListener("click", async () => {
+      importBtn.disabled = true;
+      importBtn.textContent = "Importing…";
+      const res = await window.api.importHistory();
+      if (res && res.ok) {
+        showImportStatus(await window.api.importStatus());
+      } else {
+        importBtn.disabled = false;
+        importBtn.textContent = "Import chat history";
+        importBox.innerHTML = `<div class="banner error">${ctx.esc((res && res.error) || "Import failed.")}</div>`;
+      }
+    });
+  }
+
+  const msg = container.querySelector("#settings-msg");
+  const showMsg = (kind, text) => {
+    msg.innerHTML = `<div class="banner ${kind}">${ctx.esc(text)}</div>`;
+  };
+  if (state.error) showMsg("error", state.error);
+  else if (state.notice) showMsg("success", state.notice);
+
+  // ---- external links
+  container.querySelectorAll(".link-console").forEach((a) => {
+    a.addEventListener("click", (e) => {
+      e.preventDefault();
+      window.open(a.dataset.url, "_blank");
+    });
+  });
+
+  // ---- provider change
+  container.querySelector("#provider-select").addEventListener("change", (e) => {
+    state.selectedProviderId = e.target.value;
+    state.customUrl = null;
+    state.models = [];
+    state.error = null;
+    state.notice = null;
+    render(container, ctx, state);
+  });
+
+  // ---- save key + load models
+  container.querySelector("#btn-load-models").addEventListener("click", async () => {
+    const keyInput = container.querySelector("#key-input");
+    const baseUrlInput = container.querySelector("#baseurl-input");
+    const typedKey = keyInput.value.trim();
+    const baseUrl = baseUrlInput ? baseUrlInput.value.trim() : null;
+    // Remember the typed server address — the screen is redrawn after loading
+    // models and would otherwise forget it (then requests went to OpenAI).
+    if (baseUrlInput) state.customUrl = baseUrl;
+
+    if (!typedKey && !state.withKeys.includes(p.id)) {
+      state.error = "Paste an API key for this provider first.";
+      state.notice = null;
+      return render(container, ctx, state);
+    }
+    if (p.needsBaseUrl && !baseUrl) {
+      state.error = "Enter the server address for this provider.";
+      state.notice = null;
+      return render(container, ctx, state);
+    }
+
+    if (typedKey) {
+      const saved = await window.api.saveProviderKey({ providerId: p.id, apiKey: typedKey });
+      if (!saved.ok) {
+        state.error = saved.error;
+        return render(container, ctx, state);
+      }
+      if (!state.withKeys.includes(p.id)) state.withKeys.push(p.id);
+    }
+
+    state.loadingModels = true;
+    state.error = null;
+    state.notice = null;
+    render(container, ctx, state);
+
+    const res = await window.api.listModels({ providerId: p.id, baseUrl });
+    state.loadingModels = false;
+    if (res.ok) {
+      state.models = res.models;
+      state.notice = `Key accepted — ${res.models.length} models available. Pick one below.`;
+    } else {
+      state.models = [];
+      state.error = res.error;
+    }
+    render(container, ctx, state);
+  });
+
+  // ---- forget key
+  const forgetBtn = container.querySelector("#btn-forget");
+  if (forgetBtn) {
+    forgetBtn.addEventListener("click", async () => {
+      if (!(await window.AppDialog.confirm(`Forget the saved ${p.label} key?`, { ok: "Forget", danger: true }))) return;
+      await window.api.clearProviderKey(p.id);
+      state.withKeys = state.withKeys.filter((id) => id !== p.id);
+      state.models = [];
+      state.cfg = await window.api.aiConfig();
+      state.notice = "Key removed.";
+      state.error = null;
+      render(container, ctx, state);
+    });
+  }
+
+  // ---- free-only filter
+  const freeBox = container.querySelector("#free-only");
+  if (freeBox) {
+    freeBox.addEventListener("change", () => {
+      const sel = container.querySelector("#model-select");
+      state.pickModel = sel ? sel.value : null;
+      state.freeOnly = freeBox.checked;
+      render(container, ctx, state);
+    });
+  }
+
+  // ---- use selected model
+  const useBtn = container.querySelector("#btn-use-model");
+  if (useBtn) {
+    useBtn.addEventListener("click", async () => {
+      const modelId = container.querySelector("#model-select").value;
+      const baseUrlInput = container.querySelector("#baseurl-input");
+      useBtn.disabled = true;
+      useBtn.innerHTML = `<span class="spinner"></span> Checking connection…`;
+
+      const res = await window.api.selectModel({
+        providerId: p.id,
+        modelId,
+        baseUrl: baseUrlInput ? baseUrlInput.value.trim() || state.customUrl || null : null,
+      });
+
+      useBtn.disabled = false;
+      useBtn.textContent = "Use this model";
+      state.cfg = await window.api.aiConfig();
+
+      if (res.ok) {
+        ctx.app.state.configured = true;
+        state.notice = `Connected — now using ${modelId}.`;
+        state.error = null;
+        render(container, ctx, state);
+      } else {
+        state.error = res.error || "Could not connect with that model.";
+        state.notice = null;
+        render(container, ctx, state);
+      }
+    });
+  }
+
+  // ---- floating mascot toggle
+  // v25: sound settings (kept on this PC).
+  if (window.Sfx) {
+    const S = window.Sfx;
+    const fx = container.querySelector("#snd-fx");
+    const mu = container.querySelector("#snd-music");
+    const vol = container.querySelector("#snd-vol");
+    const n = container.querySelector("#snd-vol-n");
+    const p = S.prefs;
+    fx.checked = p.fx;
+    mu.checked = p.music;
+    const ty = container.querySelector("#snd-typing");
+    ty.checked = p.typing;
+    ty.addEventListener("change", () => S.set({ typing: ty.checked }));
+    const wt = container.querySelector("#snd-waiting");
+    wt.checked = p.waiting;
+    wt.addEventListener("change", () => {
+      S.set({ waiting: wt.checked });
+      if (wt.checked) {
+        S.waiting(true); // a 3-second taste
+        setTimeout(() => S.waiting(false), 3000);
+      }
+    });
+    vol.value = Math.round(p.volume * 100);
+    n.textContent = `${vol.value}%`;
+    fx.addEventListener("change", () => {
+      S.set({ fx: fx.checked });
+      if (fx.checked) S.play("open");
+    });
+    mu.addEventListener("change", () => {
+      S.set({ music: mu.checked });
+      if (mu.checked) S.music("start");
+    });
+    vol.addEventListener("input", () => {
+      n.textContent = `${vol.value}%`;
+      S.set({ volume: Number(vol.value) / 100 });
+    });
+    vol.addEventListener("change", () => S.play("correct"));
+    const samples = ["correct", "wrong", "levelup", "mastered", "item", "save", "connect", "done"];
+    let k = 0;
+    container.querySelector("#snd-test").addEventListener("click", () => S.play(samples[k++ % samples.length], true));
+    const tunes = ["intro", "victory", "fanfare", "results", "ready", "fixed", "start"];
+    let j = 0;
+    container.querySelector("#snd-music-test").addEventListener("click", () => S.music(tunes[j++ % tunes.length], { force: true }));
+  } else {
+    const card = container.querySelector("#sound-card");
+    if (card) card.hidden = true;
+  }
+
+  const mascotBox = container.querySelector("#mascot-floating");
+  if (mascotBox) {
+    mascotBox.checked = localStorage.getItem("mascotFloating") === "on";
+    mascotBox.addEventListener("change", () => {
+      localStorage.setItem("mascotFloating", mascotBox.checked ? "on" : "off");
+      ctx.app.refreshMascot();
+    });
+  }
+
+  // ---- v26: the language being learned, and its voice
+  container.querySelectorAll(".lang-opt").forEach((b) =>
+    b.addEventListener("click", async () => {
+      const code = b.dataset.lang;
+      const l = (L.languages || []).find((x) => x.code === code);
+      if (!l || l.active) return;
+      const ok = await window.AppDialog.confirm(
+        `Switch to learning ${l.name}?\n\nThe app restarts with your ${l.name} words, sheets, exams and settings` +
+          `${l.started ? "" : " (none yet — you start fresh)"}.`,
+        { ok: "Switch and restart" }
+      );
+      if (!ok) return;
+      container.querySelectorAll(".lang-opt").forEach((x) => (x.disabled = true));
+      const msg = container.querySelector("#lang-msg");
+      msg.textContent = `Restarting in ${l.name}…`;
+      const r = await window.api.langSet(code);
+      if (!r.ok) {
+        msg.textContent = r.error || "The language could not be changed.";
+        container.querySelectorAll(".lang-opt").forEach((x) => (x.disabled = false));
+      }
+    })
+  );
+  // v27: the app language
+  const uiSel = container.querySelector("#ui-lang");
+  if (uiSel) {
+    uiSel.addEventListener("change", async () => {
+      const code = uiSel.value;
+      const u = (L.uiLanguages || []).find((x) => x.code === code);
+      if (!u || code === (L.ui || "en")) return;
+      if (!(await window.AppDialog.confirm(`Change the app language to ${u.native}?\n\nThe app restarts.`, { ok: "Change and restart" }))) {
+        uiSel.value = L.ui || "en";
+        return;
+      }
+      uiSel.disabled = true;
+      const msg = container.querySelector("#ui-lang-msg");
+      msg.textContent = "Restarting…";
+      const r = await window.api.langSetUi(code);
+      if (!r.ok) {
+        msg.textContent = r.error || "The app language could not be changed.";
+        uiSel.disabled = false;
+      }
+    });
+  }
+  const vBtn = container.querySelector("#btn-voice");
+  if (vBtn) {
+    vBtn.addEventListener("click", async () => {
+      const bar = container.querySelector(".lang-voice-bar");
+      const fill = bar.querySelector("i");
+      const msg = container.querySelector("#voice-msg");
+      vBtn.disabled = true;
+      bar.hidden = false;
+      msg.textContent = "Downloading…";
+      const off = window.api.onVoiceProgress
+        ? window.api.onVoiceProgress((p) => {
+            fill.style.width = `${p.pct}%`;
+            msg.textContent = `Downloading… ${p.pct}%`;
+          })
+        : null;
+      const r = await window.api.voiceDownload(vBtn.dataset.voice);
+      if (typeof off === "function") off();
+      if (r.ok) {
+        state.voices = r.status;
+        state.pron = await window.api.pronSettings();
+        if (window.Sfx) window.Sfx.play("item");
+        render(container, ctx, state);
+      } else {
+        vBtn.disabled = false;
+        msg.textContent = `${r.error || "The download failed."} Check the internet connection and try again.`;
+      }
+    });
+  }
+
+  // ---- pronunciation
+  const accentSel = container.querySelector("#listen-accent");
+  if (accentSel)
+    accentSel.addEventListener("change", async () => {
+      const r = await window.api.todaySetSettings({ listenAccent: accentSel.value });
+      state.listenAccent = r.listenAccent;
+      const m = container.querySelector("#listen-msg");
+      m.textContent = "Saved.";
+      setTimeout(() => (m.textContent = ""), 1500);
+    });
+  container.querySelectorAll(".pron-test").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const msg = container.querySelector("#pron-msg");
+      btn.disabled = true;
+      msg.textContent = "Generating…";
+      const res = await window.api.pronAudio({ word: L.code === "de" ? "Aussprache" : "pronunciation", accent: btn.dataset.accent });
+      btn.disabled = false;
+      if (res.ok) {
+        msg.textContent = res.cached ? "Played (from cache)." : "Played (newly generated).";
+        try { await window.Pron.playSrc(res.audio); } catch (err) { /* ignore */ }
+      } else {
+        msg.textContent = res.error || "Failed.";
+      }
+      setTimeout(() => (msg.textContent = ""), 4000);
+    });
+  });
+
+  // ---- word capture
+  const capEnabled = container.querySelector("#cap-enabled");
+  const capHotkey = container.querySelector("#cap-hotkey");
+  const capMsg = container.querySelector("#cap-msg");
+  if (capEnabled) capEnabled.addEventListener("change", async () => {
+    const res = await window.api.captureSetEnabled(capEnabled.checked);
+    state.capture.enabled = res.enabled;
+    capMsg.innerHTML = `<div class="banner success">Word capture ${res.enabled ? "enabled" : "disabled"}.</div>`;
+    setTimeout(() => (capMsg.innerHTML = ""), 2000);
+  });
+  if (capHotkey) capHotkey.addEventListener("change", async () => {
+    const res = await window.api.captureSetHotkey(capHotkey.value);
+    if (res.ok) {
+      state.capture.hotkey = capHotkey.value;
+      capMsg.innerHTML = `<div class="banner success">Hotkey set to ${ctx.esc(capHotkey.value.replace("CommandOrControl", "Ctrl"))}.</div>`;
+    } else {
+      capHotkey.value = state.capture.hotkey; // revert selection
+      capMsg.innerHTML = `<div class="banner error">${ctx.esc(res.error)}</div>`;
+    }
+    setTimeout(() => (capMsg.innerHTML = ""), 3000);
+  });
+
+  // ---- v31: backup file
+  const backupMsg = container.querySelector("#backup-msg");
+  const showBackup = (kind, text) => {
+    backupMsg.innerHTML = text ? `<div class="banner ${kind}">${ctx.esc(text)}</div>` : "";
+  };
+  container.querySelector("#btn-backup-save").addEventListener("click", async (e) => {
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    showBackup("info", "Making the backup…");
+    try {
+      const r = await window.api.backupExport();
+      if (r.canceled) return showBackup("", "");
+      if (!r.ok) return showBackup("error", `The backup could not be made: ${r.error}`);
+      if (r.data != null) {
+        // The phone: hand the file to the share sheet (Save to Files, AirDrop…).
+        const file = new File([r.data], r.name, { type: "application/json" });
+        if (navigator.canShare && navigator.canShare({ files: [file] })) {
+          try {
+            await navigator.share({ files: [file], title: r.name });
+            return showBackup("success", "Backup ready.");
+          } catch (err) {
+            if (err && err.name === "AbortError") return showBackup("", "");
+          }
+        }
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(file);
+        a.download = r.name;
+        document.body.appendChild(a);
+        a.click();
+        setTimeout(() => {
+          URL.revokeObjectURL(a.href);
+          a.remove();
+        }, 2000);
+        return showBackup("success", `Backup saved as "${r.name}".`);
+      }
+      showBackup("success", `Backup saved: ${r.path}`);
+    } finally {
+      btn.disabled = false;
+    }
+  });
+  const backupFile = container.querySelector("#backup-file");
+  const restoreFrom = async (payload) => {
+    const r = await window.api.backupOpen(payload);
+    if (r.canceled) return;
+    if (!r.ok) return showBackup("error", r.error);
+    const when = r.created ? ctx.formatDate(r.created) : "";
+    const ok = await window.AppDialog.confirm(
+      `Replace everything on this ${window.api.isWeb ? "phone" : "PC"} with this backup?`,
+      {
+        detail: `${when ? `Backup from ${when}. ` : ""}It has: ${r.languages.join(", ")}. The words, sessions, study sheets, exams and progress here now are replaced. Your AI model and API keys stay as they are.`,
+        ok: "Replace and restart",
+        danger: true,
+      }
+    );
+    if (!ok) return;
+    showBackup("info", "Restoring…");
+    const res = await window.api.backupRestore();
+    if (res && res.busy) return showBackup("", "");
+    if (!res || !res.ok) showBackup("error", (res && res.error) || "The backup could not be restored.");
+  };
+  container.querySelector("#btn-backup-open").addEventListener("click", () => {
+    if (window.api.isWeb) backupFile.click();
+    else restoreFrom({});
+  });
+  backupFile.addEventListener("change", async () => {
+    const f = backupFile.files && backupFile.files[0];
+    backupFile.value = "";
+    if (!f) return;
+    restoreFrom({ text: await f.text() });
+  });
+
+  // ---- delete all memory
+  container.querySelector("#btn-delete-all").addEventListener("click", async () => {
+    const alsoKeys = container.querySelector("#also-keys").checked;
+    const res = await window.api.deleteAllData({ alsoKeys });
+    if (res.cancelled) return;
+    if (res.ok) {
+      state.cfg = await window.api.aiConfig();
+      state.withKeys = await window.api.providersWithKeys();
+      if (alsoKeys) state.models = [];
+      state.notice = "All app memory deleted.";
+      state.error = null;
+      render(container, ctx, state);
+    }
+  });
+}

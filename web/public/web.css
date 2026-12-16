@@ -1,0 +1,131 @@
+/* Vomemocab phone app (PWA): the same screens as the PC app, laid out for a
+   phone. The side menu becomes a top bar and a bottom tab bar. Wide screens
+   (iPad, desktop browser) keep the PC layout. */
+
+html.is-web, html.is-web body { height: 100%; overscroll-behavior-y: none; -webkit-text-size-adjust: 100%; }
+html.is-web body { -webkit-tap-highlight-color: transparent; }
+html.is-web #app { height: 100vh; height: 100dvh; }
+html.is-web .rail { height: 100vh; height: 100dvh; padding-top: max(22px, env(safe-area-inset-top)); padding-bottom: max(16px, env(safe-area-inset-bottom)); }
+html.is-web #view-root { height: 100vh; height: 100dvh; -webkit-overflow-scrolling: touch; }
+.m-tabs, .m-more { display: none; }
+
+@media (max-width: 760px) {
+  html.is-web #app { flex-direction: column; }
+
+  /* ---- top bar: logo, language, connection ---- */
+  html.is-web .rail {
+    width: auto; height: auto; flex: none; flex-direction: row; align-items: center; gap: 10px;
+    padding: calc(env(safe-area-inset-top) + 8px) 16px 8px; overflow: visible;
+    border-right: 0; border-bottom: 1px solid var(--border); position: relative; z-index: 30;
+  }
+  html.is-web .rail-brand { padding: 0; gap: 8px; flex: 0 1 auto; min-width: 0; }
+  html.is-web .rail-brand svg { width: 28px; height: 28px; }
+  html.is-web .rail-brand span { display: inline; font-size: 17px; }
+  html.is-web .rail-lang { margin-left: 2px; }
+  html.is-web .rail-nav { display: none; }
+  html.is-web .rail-foot { margin: 0 0 0 auto; padding: 0; border: 0; flex-direction: row; align-items: center; gap: 8px; min-width: 0; }
+  html.is-web .rail-status { min-width: 0; }
+  html.is-web .rail-foot .mascot-mini, html.is-web .rail-foot .mascot-mini .mascot { width: 32px; height: 32px; }
+  html.is-web .rail-foot .connection { min-width: 0; }
+  html.is-web .rail-foot .connection-label { display: block; max-width: 34vw; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 11.5px; }
+  /* AI job: a strip under the top bar */
+  html.is-web .rail-foot .job-indicator {
+    position: absolute; left: 0; right: 0; top: 100%; border-radius: 0; border-width: 0 0 1px;
+    padding: 7px 16px; align-items: center; z-index: 29;
+  }
+  html.is-web .rail-foot .job-indicator .job-label { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; -webkit-line-clamp: unset; }
+
+  /* ---- page ---- */
+  html.is-web #view-root {
+    height: auto; flex: 1; min-height: 0;
+    padding: 18px max(16px, env(safe-area-inset-right)) calc(96px + env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+  }
+  html.is-web .view { gap: 16px; }
+  html.is-web h1 { font-size: 27px; }
+  html.is-web h2 { font-size: 19px; }
+  html.is-web .card { padding: 16px; border-radius: 18px; }
+  html.is-web .card-title-row { flex-wrap: wrap; gap: 8px; }
+  html.is-web .btn-row { flex-wrap: wrap; }
+  html.is-web input, html.is-web textarea, html.is-web select { font-size: 16px; } /* no zoom on focus */
+  html.is-web kbd { display: none; }
+  html.is-web table { display: block; max-width: 100%; overflow-x: auto; }
+  html.is-web .mascot-float { display: none; }
+
+  /* ---- bottom tab bar ---- */
+  html.is-web .m-tabs {
+    display: grid; grid-template-columns: repeat(5, 1fr);
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 50;
+    padding: 6px max(6px, env(safe-area-inset-right)) calc(6px + env(safe-area-inset-bottom)) max(6px, env(safe-area-inset-left));
+    background: var(--surface); border-top: 1px solid var(--border);
+  }
+  .m-tab {
+    position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
+    min-height: 48px; padding: 4px 2px; border: 0; border-radius: 12px; background: transparent;
+    color: var(--text-muted); font-family: var(--sans); font-size: 11px; line-height: 1.1; cursor: pointer;
+  }
+  .m-tab svg { width: 22px; height: 22px; }
+  .m-tab.active { color: var(--ink); font-weight: 600; }
+  .m-tab.active svg { background: var(--ink); color: #FFFFFF; border-radius: 8px; padding: 4px; width: 30px; height: 30px; margin: -4px 0; }
+  .m-tab.active svg .acc { color: var(--sun); }
+  .m-tab-badge {
+    position: absolute; top: 2px; left: calc(50% + 6px); min-width: 18px; height: 18px; padding: 0 5px; box-sizing: border-box;
+    border-radius: 999px; background: var(--sun); color: var(--ink); font-size: 11px; font-weight: 600;
+    display: inline-flex; align-items: center; justify-content: center;
+  }
+
+  /* ---- "More": the other pages, in a sheet above the tab bar ---- */
+  html.is-web .m-more { display: block; position: fixed; inset: 0; z-index: 49; pointer-events: none; }
+  .m-more-veil { position: absolute; inset: 0; background: rgba(23, 33, 58, 0.32); opacity: 0; transition: opacity 0.18s ease; }
+  .m-more-sheet {
+    position: absolute; left: 8px; right: 8px; bottom: calc(66px + env(safe-area-inset-bottom));
+    background: var(--surface); border: 1px solid var(--border); border-radius: 20px; padding: 8px;
+    box-shadow: 0 10px 30px rgba(23, 33, 58, 0.18);
+    transform: translateY(16px); opacity: 0; transition: transform 0.18s ease, opacity 0.18s ease;
+  }
+  .m-more.open { pointer-events: auto; }
+  .m-more.open .m-more-veil { opacity: 1; }
+  .m-more.open .m-more-sheet { transform: none; opacity: 1; }
+  .m-more-item {
+    display: flex; align-items: center; gap: 12px; width: 100%; min-height: 48px; padding: 10px 12px;
+    border: 0; border-radius: 12px; background: transparent; text-align: left;
+    color: var(--ink); font-family: var(--sans); font-size: 15.5px; cursor: pointer;
+  }
+  .m-more-item svg { width: 20px; height: 20px; color: var(--text-muted); flex: none; }
+  .m-more-item.active { background: var(--ink); color: #FFFFFF; }
+  .m-more-item.active svg { color: #FFFFFF; }
+  .m-more-item.active svg .acc { color: var(--sun); }
+  .m-more-group { font-size: 12px; color: var(--text-faint); padding: 10px 12px 4px; }
+}
+
+@media (max-width: 760px) and (prefers-reduced-motion: reduce) {
+  .m-more-veil, .m-more-sheet { transition: none; }
+}
+
+/* The Inbox's Paste button (phone app) */
+.paste-card { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.paste-card p { flex: 1 1 220px; margin: 0; }
+.paste-card .primary { flex: none; display: inline-flex; align-items: center; gap: 8px; }
+
+.boot-error { margin: 12px; }
+
+/* ---- page details on a phone ---- */
+@media (max-width: 760px) {
+  html.is-web .today-head { align-items: flex-start; gap: 14px; }
+  html.is-web .today-head h1 { font-size: 30px; }
+  html.is-web .today-streak { flex-wrap: wrap; gap: 10px; }
+  html.is-web .tp-sea { height: 132px; }
+  html.is-web .tp-head { padding: 18px 18px; max-width: 58%; }
+  html.is-web .tp-head h2 { font-size: 24px; }
+  html.is-web .tp-head span { font-size: 13.5px; }
+  html.is-web .tp-brain { right: 12px; transform: translateY(-50%) scale(0.78); transform-origin: right center; }
+  html.is-web .today-grid { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+  html.is-web .ex-tabs, html.is-web .ex-seg { display: flex; max-width: 100%; overflow-x: auto; scrollbar-width: none; }
+  html.is-web .ex-tabs::-webkit-scrollbar, html.is-web .ex-seg::-webkit-scrollbar { display: none; }
+  html.is-web .ex-tab, html.is-web .ex-seg button { flex: none; padding: 8px 14px; }
+}
+
+/* While typing, the tab bar steps aside for the keyboard. */
+@media (max-width: 760px) {
+  html.is-web.kb-open .m-tabs { display: none; }
+  html.is-web.kb-open #view-root { padding-bottom: 24px; }
+}
