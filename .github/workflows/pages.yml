@@ -23,6 +23,12 @@ jobs:
         working-directory: web
       - run: node build.mjs dist
         working-directory: web
+      # Real-tap test at iPhone and PC size. If any button cannot be tapped,
+      # the run stops here and the old version stays online.
+      - run: npx playwright install --with-deps chromium
+        working-directory: web
+      - run: node test/taps.cjs dist
+        working-directory: web
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

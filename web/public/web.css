@@ -7,7 +7,7 @@ html.is-web body { -webkit-tap-highlight-color: transparent; }
 html.is-web #app { height: 100vh; height: 100dvh; }
 html.is-web .rail { height: 100vh; height: 100dvh; padding-top: max(22px, env(safe-area-inset-top)); padding-bottom: max(16px, env(safe-area-inset-bottom)); }
 html.is-web #view-root { height: 100vh; height: 100dvh; -webkit-overflow-scrolling: touch; }
-.m-tabs, .m-more { display: none; }
+html.is-web .m-tabs, html.is-web .m-more { display: none; }
 
 @media (max-width: 760px) {
   html.is-web #app { flex-direction: column; }
@@ -58,16 +58,16 @@ html.is-web #view-root { height: 100vh; height: 100dvh; -webkit-overflow-scrolli
     padding: 6px max(6px, env(safe-area-inset-right)) calc(6px + env(safe-area-inset-bottom)) max(6px, env(safe-area-inset-left));
     background: var(--surface); border-top: 1px solid var(--border);
   }
-  .m-tab {
+  html.is-web .m-tab {
     position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
     min-height: 48px; padding: 4px 2px; border: 0; border-radius: 12px; background: transparent;
     color: var(--text-muted); font-family: var(--sans); font-size: 11px; line-height: 1.1; cursor: pointer;
   }
-  .m-tab svg { width: 22px; height: 22px; }
-  .m-tab.active { color: var(--ink); font-weight: 600; }
-  .m-tab.active svg { background: var(--ink); color: #FFFFFF; border-radius: 8px; padding: 4px; width: 30px; height: 30px; margin: -4px 0; }
-  .m-tab.active svg .acc { color: var(--sun); }
-  .m-tab-badge {
+  html.is-web .m-tab svg { width: 22px; height: 22px; }
+  html.is-web .m-tab.active { color: var(--ink); font-weight: 600; }
+  html.is-web .m-tab.active svg { background: var(--ink); color: #FFFFFF; border-radius: 8px; padding: 4px; width: 30px; height: 30px; margin: -4px 0; }
+  html.is-web .m-tab.active svg .acc { color: var(--sun); }
+  html.is-web .m-tab-badge {
     position: absolute; top: 2px; left: calc(50% + 6px); min-width: 18px; height: 18px; padding: 0 5px; box-sizing: border-box;
     border-radius: 999px; background: var(--sun); color: var(--ink); font-size: 11px; font-weight: 600;
     display: inline-flex; align-items: center; justify-content: center;
@@ -75,30 +75,31 @@ html.is-web #view-root { height: 100vh; height: 100dvh; -webkit-overflow-scrolli
 
   /* ---- "More": the other pages, in a sheet above the tab bar ---- */
   html.is-web .m-more { display: block; position: fixed; inset: 0; z-index: 49; pointer-events: none; }
-  .m-more-veil { position: absolute; inset: 0; background: rgba(23, 33, 58, 0.32); opacity: 0; transition: opacity 0.18s ease; }
-  .m-more-sheet {
+  html.is-web .m-more-veil { position: absolute; inset: 0; background: rgba(23, 33, 58, 0.32); opacity: 0; transition: opacity 0.18s ease; }
+  html.is-web .m-more-sheet {
     position: absolute; left: 8px; right: 8px; bottom: calc(66px + env(safe-area-inset-bottom));
     background: var(--surface); border: 1px solid var(--border); border-radius: 20px; padding: 8px;
     box-shadow: 0 10px 30px rgba(23, 33, 58, 0.18);
     transform: translateY(16px); opacity: 0; transition: transform 0.18s ease, opacity 0.18s ease;
   }
-  .m-more.open { pointer-events: auto; }
-  .m-more.open .m-more-veil { opacity: 1; }
-  .m-more.open .m-more-sheet { transform: none; opacity: 1; }
-  .m-more-item {
+  html.is-web .m-more.open { pointer-events: auto; }
+  html.is-web .m-more:not(.open) .m-more-sheet { visibility: hidden; transition: transform 0.18s ease, opacity 0.18s ease, visibility 0s linear 0.18s; }
+  html.is-web .m-more.open .m-more-veil { opacity: 1; }
+  html.is-web .m-more.open .m-more-sheet { transform: none; opacity: 1; }
+  html.is-web .m-more-item {
     display: flex; align-items: center; gap: 12px; width: 100%; min-height: 48px; padding: 10px 12px;
     border: 0; border-radius: 12px; background: transparent; text-align: left;
     color: var(--ink); font-family: var(--sans); font-size: 15.5px; cursor: pointer;
   }
-  .m-more-item svg { width: 20px; height: 20px; color: var(--text-muted); flex: none; }
-  .m-more-item.active { background: var(--ink); color: #FFFFFF; }
-  .m-more-item.active svg { color: #FFFFFF; }
-  .m-more-item.active svg .acc { color: var(--sun); }
-  .m-more-group { font-size: 12px; color: var(--text-faint); padding: 10px 12px 4px; }
+  html.is-web .m-more-item svg { width: 20px; height: 20px; color: var(--text-muted); flex: none; }
+  html.is-web .m-more-item.active { background: var(--ink); color: #FFFFFF; }
+  html.is-web .m-more-item.active svg { color: #FFFFFF; }
+  html.is-web .m-more-item.active svg .acc { color: var(--sun); }
+  html.is-web .m-more-group { font-size: 12px; color: var(--text-faint); padding: 10px 12px 4px; }
 }
 
 @media (max-width: 760px) and (prefers-reduced-motion: reduce) {
-  .m-more-veil, .m-more-sheet { transition: none; }
+  html.is-web .m-more-veil, html.is-web .m-more .m-more-sheet, html.is-web .m-more:not(.open) .m-more-sheet { transition: none; }
 }
 
 /* The Inbox's Paste button (phone app) */

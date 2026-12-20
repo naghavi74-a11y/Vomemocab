@@ -3,7 +3,8 @@
   "private": true,
   "description": "Builds the phone app (PWA) from the same src/ as the PC app.",
   "scripts": {
-    "build": "node build.mjs dist"
+    "build": "node build.mjs dist",
+    "test": "node test/taps.cjs dist"
   },
   "devDependencies": {
     "@anthropic-ai/sdk": "^0.112.1",
@@ -11,6 +12,7 @@
     "esbuild": "^0.28.2",
     "openai": "^6.48.0",
     "path-browserify": "^1.0.1",
+    "playwright": "^1.63.0",
     "sql.js": "^1.17.0"
   }
 }
