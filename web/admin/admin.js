@@ -237,8 +237,15 @@
         </div>
         <div class="btn-row">
           <button class="secondary" id="btn-save">${ui.busy === "save" ? '<span class="spinner"></span> Loading models…' : "Save key &amp; load models"}</button>
-          ${saved && p.id !== s.provider ? `<button class="danger" id="btn-forget">Forget this key</button>` : ""}
+          ${saved && p.id !== s.provider && !ui.forget ? `<button class="danger" id="btn-forget">Forget this key</button>` : ""}
         </div>
+        ${
+          ui.forget && saved
+            ? `<div class="card" id="forget-ask" style="margin-top:14px;"><p style="margin:0 0 12px;">Forget the key for ${esc(p.label)}?</p>
+                 <div class="btn-row"><button class="danger" id="btn-forget-yes">Forget the key</button>
+                   <button class="secondary" id="btn-forget-no">Keep it</button></div></div>`
+            : ""
+        }
         ${
           ui.models.length
             ? `<div class="field" style="margin-top:18px;">
@@ -278,6 +285,7 @@
     };
     $("provider-select").addEventListener("change", (e) => {
       ui.pick = e.target.value;
+      ui.forget = false;
       ui.models = [];
       ui.manual = false;
       ui.msg = null;
@@ -304,8 +312,21 @@
       render();
     });
     if ($("btn-forget"))
-      $("btn-forget").addEventListener("click", async () => {
-        if (!window.confirm(`Forget the key for ${p.label}?`)) return;
+      $("btn-forget").addEventListener("click", () => {
+        ui.forget = true;
+        ui.msg = null;
+        render();
+        $("btn-forget-no").focus();
+      });
+    if ($("btn-forget-no"))
+      $("btn-forget-no").addEventListener("click", () => {
+        ui.forget = false;
+        render();
+        $("btn-forget").focus();
+      });
+    if ($("btn-forget-yes"))
+      $("btn-forget-yes").addEventListener("click", async () => {
+        ui.forget = false;
         try {
           const r = await call("deleteKey", { provider: p.id });
           ui.st = r.state;
