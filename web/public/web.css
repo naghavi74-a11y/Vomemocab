@@ -23,7 +23,7 @@ html.is-web .m-tabs, html.is-web .m-more { display: none; }
   html.is-web .rail-brand span { display: inline; font-size: 17px; }
   html.is-web .rail-lang { margin-left: 2px; }
   html.is-web .rail-nav { display: none; }
-  html.is-web .rail-foot { margin: 0 0 0 auto; padding: 0; border: 0; flex-direction: row; align-items: center; gap: 8px; min-width: 0; }
+  html.is-web .rail-foot { margin: 0 0 0 auto; padding: 0; border: 0; background-image: none; flex-direction: row; align-items: center; gap: 8px; min-width: 0; }
   html.is-web .rail-status { min-width: 0; }
   html.is-web .rail-foot .mascot-mini, html.is-web .rail-foot .mascot-mini .mascot { width: 32px; height: 32px; }
   html.is-web .rail-foot .connection { min-width: 0; }
@@ -123,6 +123,20 @@ html.is-web .m-tabs, html.is-web .m-more { display: none; }
   html.is-web .ex-tabs, html.is-web .ex-seg { display: flex; max-width: 100%; overflow-x: auto; scrollbar-width: none; }
   html.is-web .ex-tabs::-webkit-scrollbar, html.is-web .ex-seg::-webkit-scrollbar { display: none; }
   html.is-web .ex-tab, html.is-web .ex-seg button { flex: none; padding: 8px 14px; }
+}
+
+/* A new version is ready */
+html.is-web .m-update {
+  position: fixed; right: 20px; bottom: 20px; z-index: 48; box-sizing: border-box; max-width: 420px;
+  display: flex; align-items: center; flex-wrap: wrap; gap: 10px; padding: 12px 14px;
+  background: var(--surface); color: var(--ink); border: 2px solid var(--ink); box-shadow: 4px 4px 0 rgba(23, 33, 58, 0.18);
+  font-family: var(--sans); font-size: 14.5px;
+}
+html.is-web .m-update span { flex: 1 1 150px; }
+@media (max-width: 760px) {
+  html.is-web .m-update { left: 12px; right: 12px; bottom: calc(76px + env(safe-area-inset-bottom)); max-width: none; }
+  html.is-web .m-update span { flex-basis: 100%; }
+  html.is-web.kb-open .m-update { display: none; }
 }
 
 /* While typing, the tab bar steps aside for the keyboard. */

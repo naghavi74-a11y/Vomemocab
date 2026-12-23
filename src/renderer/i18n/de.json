@@ -1586,7 +1586,8 @@
 "This device has learning data that was used with another account.": "Auf diesem Gerät sind Lerndaten, die mit einem anderen Konto benutzt wurden.",
 "Add it to this account only if it is yours.": "Füge sie nur zu diesem Konto hinzu, wenn es deine sind.",
 "Add it to this account": "Zu diesem Konto hinzufügen",
-"Not saved to your account yet: press Save now to choose which copy to keep.": "Noch nicht in deinem Konto gespeichert: Tippe auf „Jetzt speichern“, um eine Kopie zu wählen."
+"Not saved to your account yet: press Save now to choose which copy to keep.": "Noch nicht in deinem Konto gespeichert: Tippe auf „Jetzt speichern“, um eine Kopie zu wählen.",
+"A new version is ready.": "Eine neue Version ist bereit."
 },
 "patterns": {
 "request, on top of your history — e.g. {x}, or “explain grammar simply”.": "Anfrage gesendet wird, zusätzlich zu deinem Verlauf – z. B. {x} oder „erkläre Grammatik einfach“.",

@@ -1,12 +1,12 @@
 // Keeps the phone app working offline. The app's files are saved on install;
 // the IPA dictionary parts are saved the first time they are used. A new
-// version replaces the old files the next time the app is opened.
+// version replaces the old files; the page then restarts or asks (web.js).
 const VERSION = "__VERSION__";
 const CACHE = "vomemocab-" + VERSION;
 const FILES = __FILES__;
 
 self.addEventListener("install", (e) => {
-  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES.map((f) => new Request(f, { cache: "reload" })))).then(() => self.skipWaiting()));
 });
 
 self.addEventListener("activate", (e) => {
@@ -37,7 +37,7 @@ self.addEventListener("fetch", (e) => {
     return;
   }
   // Saved copies first, so every file comes from the same version. A newer
-  // version is fetched in the background and used from the next opening.
+  // version is fetched in the background; web.js then switches to it.
   // Other pages (the owner's key page) always come from the network.
   if (/\/admin[^/]*$/.test(url.pathname)) return;
   const req = e.request.mode === "navigate" ? "./" : e.request;

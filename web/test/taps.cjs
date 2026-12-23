@@ -11,6 +11,7 @@
 //   3. on every page, every visible button, link and field can be reached by
 //      a tap (nothing covers it: not the tab bar, the top bar or a panel).
 // And at PC size: every side-menu tab opens its page.
+// Then update.cjs checks that a new version reaches a phone that has the old one.
 // Exit code 1 if anything fails.
 
 const http = require("http");
@@ -80,7 +81,7 @@ const REACH = `(sel) => {
     // ---------------- phone ----------------
     const dev = { ...devices["iPhone 13"] };
     delete dev.defaultBrowserType;
-    const ctx = await browser.newContext(dev);
+    const ctx = await browser.newContext({ ...dev, serviceWorkers: "block" });
     const pg = await ctx.newPage();
     const errors = [];
     pg.on("pageerror", (e) => errors.push(String(e)));
@@ -150,7 +151,7 @@ const REACH = `(sel) => {
     await ctx.close();
 
     // ---------------- PC size ----------------
-    const pc = await browser.newContext({ viewport: { width: 1180, height: 800 } });
+    const pc = await browser.newContext({ viewport: { width: 1180, height: 800 }, serviceWorkers: "block" });
     const p2 = await pc.newPage();
     await p2.goto(url);
     await p2.waitForFunction(() => typeof App !== "undefined" && App.state && document.querySelector("#tabs .tab-btn"), null, { timeout: 20000 });
@@ -170,7 +171,8 @@ const REACH = `(sel) => {
     await browser.close();
     srv.close();
   }
-  console.log(fails.length ? `\n${fails.length} problem(s) found.` : "\nAll taps work.");
+  await require("./update.cjs")(dist, pass, fail);
+  console.log(fails.length ? `\n${fails.length} problem(s) found.` : "\nAll taps work, and updates arrive.");
   process.exit(fails.length ? 1 : 0);
 })().catch((e) => {
   console.error(e);

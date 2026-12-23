@@ -117,10 +117,62 @@
     const go = () => (typeof App !== "undefined" && App.state ? App.navigate("inbox") : setTimeout(go, 100));
     setTimeout(go, 300);
   }
-  addEventListener("DOMContentLoaded", addFromLink);
+  let adding = null;
+  addEventListener("DOMContentLoaded", () => (adding = addFromLink()));
 
-  // ---- offline: the app's files are kept by a service worker ----
-  if ("serviceWorker" in navigator && location.protocol === "https:") {
-    addEventListener("load", () => navigator.serviceWorker.register("sw.js").catch(() => {}));
+  // ---- offline and updates: the app's files are kept by a service worker ----
+  // A new version is fetched in the background. If the app has only just been
+  // opened and nothing was touched yet, it restarts in the new version at once;
+  // otherwise it asks, so nobody loses what they are writing.
+  function updates() {
+    let reg = null;
+    let checked = 0;
+    let ready = false;
+    let touched = false;
+    let controlled = !!navigator.serviceWorker.controller;
+    for (const ev of ["pointerdown", "keydown", "input"]) addEventListener(ev, () => (touched = true), { capture: true, once: true });
+
+    async function restart() {
+      try {
+        await adding;
+        if (window.__vmFlush) await window.__vmFlush();
+      } catch (e) {
+        /* the new version starts anyway */
+      }
+      location.reload();
+    }
+    function ask() {
+      if (document.querySelector(".m-update")) return;
+      const box = document.createElement("div");
+      box.className = "m-update";
+      box.setAttribute("role", "status");
+      box.innerHTML = `<span>${t("A new version is ready.")}</span><button class="primary" data-now>${t("Update")}</button><button class="secondary" data-later>${t("Later")}</button>`;
+      box.querySelector("[data-now]").addEventListener("click", restart);
+      box.querySelector("[data-later]").addEventListener("click", () => box.remove());
+      document.body.appendChild(box);
+    }
+    navigator.serviceWorker.addEventListener("controllerchange", () => {
+      if (!controlled) return void (controlled = true); // the very first install
+      if (ready && !touched) return;
+      ready = true;
+      if (touched) ask();
+      else restart();
+    });
+    addEventListener("load", () =>
+      navigator.serviceWorker
+        .register("sw.js")
+        .then((r) => {
+          reg = r;
+          checked = Date.now();
+        })
+        .catch(() => {})
+    );
+    // An app left open in the background looks for a new version when it comes back.
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState !== "visible" || !reg || Date.now() - checked < 60000) return;
+      checked = Date.now();
+      reg.update().catch(() => {});
+    });
   }
+  if ("serviceWorker" in navigator && window.isSecureContext) updates();
 })();
