@@ -13,6 +13,20 @@
 // reached; the app prefers the live list so model IDs are never stale.
 
 const PROVIDERS = [
+  // v32: the AI that comes with a Vomemocab account. The app's owner chooses
+  // the company and model on the server; no key is needed here.
+  {
+    id: "vomemocab",
+    label: "Vomemocab AI (included with your account)",
+    shortLabel: "Vomemocab AI",
+    kind: "account",
+    noKey: true,
+    jsonMode: "object",
+    keyPlaceholder: "",
+    consoleUrl: null,
+    keyHint: "",
+    fallbackModels: [],
+  },
   {
     id: "anthropic",
     label: "Anthropic (Claude)",
@@ -114,6 +128,7 @@ function listProviders() {
     consoleUrl: p.consoleUrl,
     keyHint: p.keyHint,
     needsBaseUrl: !!p.needsBaseUrl,
+    noKey: !!p.noKey,
     fallbackModels: p.fallbackModels,
   }));
 }

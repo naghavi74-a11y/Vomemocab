@@ -38,6 +38,8 @@ self.addEventListener("fetch", (e) => {
   }
   // Saved copies first, so every file comes from the same version. A newer
   // version is fetched in the background and used from the next opening.
+  // Other pages (the owner's key page) always come from the network.
+  if (/\/admin[^/]*$/.test(url.pathname)) return;
   const req = e.request.mode === "navigate" ? "./" : e.request;
   e.respondWith(caches.match(req, { ignoreSearch: true }).then((hit) => hit || fetch(e.request)));
 });

@@ -116,6 +116,11 @@ for (const f of ["web.css", "web.js", "manifest.webmanifest", "sw.js"]) {
 }
 if (fs.existsSync(path.join(here, "public", "icons"))) copyDir(path.join(here, "public", "icons"), path.join(out, "icons"));
 
+// ---- v32: the owner's AI-key page (admin.html) and the account server's address ----
+const cloud = req(path.join(root, "src", "main", "cloudConfig.js"));
+fs.writeFileSync(path.join(out, "admin-config.js"), `window.VOMEMOCAB_CLOUD = ${JSON.stringify({ url: cloud.url, anonKey: cloud.anonKey })};\n`);
+for (const f of ["admin.html", "admin.js", "admin.css"]) fs.copyFileSync(path.join(here, "admin", f), path.join(out, f));
+
 // ---- IPA dictionaries, split by first letter ----
 const IPA = { "en_UK.txt": "en_UK", "en_US.txt": "en_US", "de.txt": "de" };
 const ipaSrc = path.join(root, "vendor", "ipa");
@@ -142,7 +147,7 @@ const files = [];
     if (e.isDirectory()) {
       if (r === "ipa") continue; // fetched when needed, then kept
       walk(path.join(d, e.name), r);
-    } else if (r !== "sw.js") files.push(r);
+    } else if (r !== "sw.js" && !r.startsWith("admin")) files.push(r);
   }
 })(out);
 const stamp = new Date().toISOString();

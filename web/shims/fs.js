@@ -10,25 +10,32 @@ const timers = new Map();
 function norm(p) {
   return String(p).replace(/\\/g, "/").replace(/\/+/g, "/");
 }
+// Saves under way: a restart waits for these too (v32), so a restore that is
+// still being written can never be cut off by the reload that follows it.
+const saving = new Set();
+function persistNow(p) {
+  const job = store.put(p, files.has(p) ? files.get(p) : undefined).catch((e) => console.error("Saving failed:", p, e));
+  saving.add(job);
+  job.then(() => saving.delete(job));
+}
 function persistSoon(p) {
   clearTimeout(timers.get(p));
   timers.set(
     p,
     setTimeout(() => {
       timers.delete(p);
-      store.put(p, files.has(p) ? files.get(p) : undefined).catch(() => {});
-    }, 400)
+      persistNow(p);
+    }, 150)
   );
 }
-// Save everything now (the page is being hidden or closed).
+// Save everything now (the page is being hidden, closed or restarted).
 function flush() {
-  const jobs = [];
   for (const [p, t] of timers) {
     clearTimeout(t);
-    jobs.push(store.put(p, files.has(p) ? files.get(p) : undefined).catch(() => {}));
+    persistNow(p);
   }
   timers.clear();
-  return Promise.all(jobs);
+  return Promise.all([...saving]);
 }
 async function load() {
   const m = await store.all();

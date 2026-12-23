@@ -85,7 +85,10 @@ function quitApp() {
   isQuitting = true;
   capture.teardown();
   tray.destroy();
-  app.quit();
+  // v32: changes not yet in the account go up first (a few seconds at most).
+  require("./cloudSync")
+    .flush()
+    .finally(() => app.quit());
 }
 
 // Study sheets can be opened in their own wide windows (one per session).
@@ -672,6 +675,43 @@ function registerIpcHandlers() {
       });
     }
     return { ok: true };
+  });
+
+  // ---- v32: Vomemocab account (login with an email code; learning data kept in the account) ----
+  const account = require("./account");
+  const cloudSync = require("./cloudSync");
+  ipcMain.handle("account:status", () => account.status());
+  ipcMain.handle("account:sendCode", async (_evt, email) => {
+    try {
+      return await account.sendCode(email);
+    } catch (e) {
+      return { ok: false, error: e.message };
+    }
+  });
+  ipcMain.handle("account:verify", async (_evt, { email, code }) => {
+    try {
+      const r = await account.verifyCode(email, code);
+      // The AI that comes with the account, unless the user already chose one.
+      if (!ai.isConfigured()) {
+        ai.setConfig({ providerId: "vomemocab", modelId: "server" });
+        pollConnection(true).then((st) => st.connected && startConnectionPolling());
+      }
+      broadcast("account:status", account.status());
+      cloudSync.check({ atStart: false }).catch(() => {});
+      return r;
+    } catch (e) {
+      return { ok: false, error: e.message };
+    }
+  });
+  ipcMain.handle("account:signOut", async () => {
+    await cloudSync.flush();
+    const r = await account.signOut();
+    if (ai.getConfig().providerId === "vomemocab") pollConnection(false);
+    broadcast("account:status", account.status());
+    return r;
+  });
+  ipcMain.handle("account:syncNow", async () => {
+    return cloudSync.check({ manual: true });
   });
 
   ipcMain.handle("connection:check", (_evt, opts) => pollConnection(!!(opts && opts.deep)));
@@ -1460,6 +1500,19 @@ if (!gotLock) {
     registerIpcHandlers();
     createWindow();
     logger.info("app", "App started.");
+
+    // v32: keep the learning data in the user's account (once the window can show questions).
+    const startSync = () =>
+      require("./cloudSync").start({
+        ask: (o) => appDialog(mainWindow, o).then((r) => r.response),
+        restart: () => {
+          app.relaunch();
+          app.exit(0);
+        },
+        onStatus: (st) => broadcast("account:status", st),
+      });
+    if (process.platform === "web") startSync();
+    else mainWindow.webContents.once("did-finish-load", () => setTimeout(startSync, 1200));
 
     // Daily reminder: checked every 10 minutes (and shortly after start).
     const openToday = () => {

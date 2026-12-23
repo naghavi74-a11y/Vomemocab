@@ -3,27 +3,30 @@
 const Anthropic = require("@anthropic-ai/sdk").default || require("@anthropic-ai/sdk");
 const logger = require("../logger");
 
-function makeClient({ apiKey }) {
+function makeClient({ apiKey, baseURL }) {
   // v31: the phone app (PWA) talks to the AI service straight from the page.
-  return new Anthropic({ apiKey, maxRetries: 1, dangerouslyAllowBrowser: typeof window !== "undefined" });
+  // v32: baseURL is set for the account AI (the app's server passes it on).
+  const opts = { apiKey, maxRetries: 1, dangerouslyAllowBrowser: typeof window !== "undefined" };
+  if (baseURL) opts.baseURL = baseURL;
+  return new Anthropic(opts);
 }
 
-async function listModels({ apiKey }) {
-  const client = makeClient({ apiKey });
+async function listModels({ apiKey, baseURL }) {
+  const client = makeClient({ apiKey, baseURL });
   const res = await client.models.list();
   return res.data.map((m) => ({ id: m.id, label: m.display_name || m.id }));
 }
 
 // Cheap reachability + key check.
-async function ping({ apiKey }) {
-  const client = makeClient({ apiKey });
+async function ping({ apiKey, baseURL }) {
+  const client = makeClient({ apiKey, baseURL });
   await client.models.list();
 }
 
 // The real test: a tiny generation on the SELECTED model, so the green light
 // means "this exact model answered with this key".
-async function verifyModel({ apiKey, model }) {
-  const client = makeClient({ apiKey });
+async function verifyModel({ apiKey, baseURL, model }) {
+  const client = makeClient({ apiKey, baseURL });
   await client.messages.create(
     {
       model,
@@ -34,8 +37,8 @@ async function verifyModel({ apiKey, model }) {
   );
 }
 
-async function chatJson({ apiKey, model, system, user, schema, maxTokens }) {
-  const client = makeClient({ apiKey });
+async function chatJson({ apiKey, baseURL, model, system, user, schema, maxTokens }) {
+  const client = makeClient({ apiKey, baseURL });
   const t0 = Date.now();
   logger.info("ai", `Sending request to ${model} (Anthropic structured output)…`);
   const response = await client.messages.create({
@@ -60,8 +63,8 @@ async function chatJson({ apiKey, model, system, user, schema, maxTokens }) {
 
 // Plain-text conversation. Anthropic takes system separately from messages;
 // `messages` here is the role/content array WITHOUT any system entries.
-async function chatText({ apiKey, model, system, messages, maxTokens }) {
-  const client = makeClient({ apiKey });
+async function chatText({ apiKey, baseURL, model, system, messages, maxTokens }) {
+  const client = makeClient({ apiKey, baseURL });
   const t0 = Date.now();
   logger.info("chat", `Asking ${model} a question…`);
   const response = await client.messages.create(

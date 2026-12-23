@@ -39,8 +39,8 @@ function dbBytes(code) {
   }
 }
 
-/** The backup as a JSON string. */
-function make() {
+/** The backup as an object (v32: the account sync uploads the same thing). */
+function collect() {
   const files = {};
   const counts = {};
   for (const code of Object.keys(lang.PROFILES)) {
@@ -55,14 +55,19 @@ function make() {
   } catch (e) {
     languages = {};
   }
-  return JSON.stringify({
+  return {
     kind: KIND,
     version: 1,
     created: new Date().toISOString(),
     from: process.platform === "web" ? "phone" : "pc",
     languages,
     files,
-  });
+  };
+}
+
+/** The backup as a JSON string. */
+function make() {
+  return JSON.stringify(collect());
 }
 
 function fileName() {
@@ -137,4 +142,4 @@ function restore(text) {
   return { ok: true };
 }
 
-module.exports = { make, fileName, inspect, restore };
+module.exports = { collect, make, fileName, inspect, restore };

@@ -143,6 +143,13 @@ contextBridge.exposeInMainWorld("api", {
   inboxUpdate: (payload) => ipcRenderer.invoke("inbox:update", payload),
   inboxAddSentence: (payload) => ipcRenderer.invoke("inbox:addSentence", payload),
   inboxAddText: (payload) => ipcRenderer.invoke("inbox:addText", payload),
+  // v32: account
+  accountStatus: () => ipcRenderer.invoke("account:status"),
+  accountSendCode: (email) => ipcRenderer.invoke("account:sendCode", email),
+  accountVerify: (payload) => ipcRenderer.invoke("account:verify", payload),
+  accountSignOut: () => ipcRenderer.invoke("account:signOut"),
+  accountSyncNow: () => ipcRenderer.invoke("account:syncNow"),
+  onAccountStatus: on("account:status"),
   // v31: backup file
   backupExport: () => ipcRenderer.invoke("backup:export"),
   backupOpen: (payload) => ipcRenderer.invoke("backup:open", payload || {}),

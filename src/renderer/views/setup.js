@@ -15,6 +15,7 @@ window.Views.setup = {
     const pron = await window.api.pronSettings();
     const todaySet = await window.api.todayGetSettings();
     const voices = window.api.voiceStatus ? await window.api.voiceStatus() : [];
+    const account = window.api.accountStatus ? await window.api.accountStatus() : { available: false };
 
     const state = {
       providers,
@@ -23,8 +24,10 @@ window.Views.setup = {
       capture,
       pron,
       voices,
+      account,
+      login: { email: account.email || "", sent: false, msg: null },
       listenAccent: (todaySet && todaySet.listenAccent) || "en_US",
-      selectedProviderId: cfg.providerId || providers[0].id,
+      selectedProviderId: cfg.providerId || (account.signedIn ? "vomemocab" : providers.find((x) => !x.noKey).id),
       models: [],
       loadingModels: false,
       freeOnly: false,
@@ -34,8 +37,58 @@ window.Views.setup = {
     };
 
     render(container, ctx, state);
+    // v32: the account card's "saved" line follows the sync.
+    if (window.api.onAccountStatus) {
+      window.api.onAccountStatus((st) => {
+        state.account = st;
+        const line = container.querySelector("#acc-sync");
+        if (line) line.innerHTML = syncLine(ctx, st);
+      });
+    }
   },
 };
+
+// v32: when the learning data last reached the account.
+function syncLine(ctx, a) {
+  if (a.syncing) return `<span class="spinner"></span> Saving to your account…`;
+  if (a.syncError) return ctx.esc(a.syncError);
+  if (!a.lastSync) return "Not saved to your account yet.";
+  const mins = Math.round((Date.now() - new Date(a.lastSync).getTime()) / 60000);
+  return mins < 1 ? "Saved to your account just now." : mins < 60 ? `Saved to your account ${mins} min ago.` : `Saved to your account ${ctx.formatDate(a.lastSync)}.`;
+}
+
+function accountCardHtml(ctx, state) {
+  const a = state.account || {};
+  if (!a.available) return "";
+  if (a.signedIn) {
+    return `<div class="card acc-card">
+      <div class="card-title-row"><h2>Account</h2></div>
+      <p>Logged in as <strong data-i18n-skip>${ctx.esc(a.email || "")}</strong></p>
+      <p class="muted" id="acc-sync" style="margin-top:4px;">${syncLine(ctx, a)}</p>
+      <div class="btn-row" style="margin-top:12px;">
+        <button class="secondary" id="btn-acc-sync">Save now</button>
+        <button class="secondary" id="btn-acc-out">Log out</button>
+      </div>
+    </div>`;
+  }
+  const L = state.login;
+  return `<div class="card acc-card">
+    <div class="card-title-row"><h2>Account</h2></div>
+    <p class="muted" style="margin-bottom:12px;">Log in to keep your words, exams and progress in your account and use them on every device. There is no password: we email you a code.</p>
+    ${
+      L.sent
+        ? `<p style="margin-bottom:10px;">We sent a code to <strong data-i18n-skip>${ctx.esc(L.email)}</strong>.</p>
+           <div class="field" style="max-width:280px;"><label for="acc-code">Code</label>
+             <input id="acc-code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="10" /></div>
+           <div class="btn-row"><button class="primary" id="btn-acc-verify">Log in</button>
+             <button class="secondary" id="btn-acc-back">Use another email</button></div>`
+        : `<div class="field" style="max-width:360px;"><label for="acc-email">Email</label>
+             <input id="acc-email" type="text" inputmode="email" autocomplete="email" autocapitalize="off" spellcheck="false" value="${ctx.esc(L.email || "")}" /></div>
+           <div class="btn-row"><button class="primary" id="btn-acc-send">Send me a code</button></div>`
+    }
+    <div id="acc-msg" style="margin-top:10px;">${L.msg ? `<div class="banner ${L.msg.kind}">${ctx.esc(L.msg.text)}</div>` : ""}</div>
+  </div>`;
+}
 
 function providerById(state, id) {
   return state.providers.find((p) => p.id === id);
@@ -106,6 +159,8 @@ function render(container, ctx, state) {
   container.innerHTML = `
     <h1>Settings</h1>
 
+    ${accountCardHtml(ctx, state)}
+
     <div class="card lang-card">
       <div class="card-title-row"><h2>Language</h2></div>
       <div class="lang-grid">
@@ -149,7 +204,11 @@ function render(container, ctx, state) {
 
       ${
         state.cfg.configured
-          ? `<div class="banner success" style="margin-bottom:14px;">
+          ? state.cfg.providerId === "vomemocab"
+            ? `<div class="banner success" style="margin-bottom:14px;">
+               <span>Currently using <strong>Vomemocab AI</strong>, included with your account.</span>
+             </div>`
+            : `<div class="banner success" style="margin-bottom:14px;">
                Currently using <strong>${ctx.esc(state.cfg.modelId)}</strong>
                via ${ctx.esc(state.cfg.providerLabel || "")}.
              </div>`
@@ -172,7 +231,22 @@ function render(container, ctx, state) {
         </select>
       </div>
 
-      ${
+${
+        p.noKey
+          ? `      <div class="acc-ai">
+        ${
+          !state.account.signedIn
+            ? `<p class="muted">Comes with a Vomemocab account — no API key needed. Log in in the <strong>Account</strong> card above to use it.</p>`
+            : `<p class="muted" style="margin-bottom:12px;">Comes with your account — no API key needed. Vomemocab chooses a strong model for study sheets, exams and grading.</p>
+               ${
+                 isActive
+                   ? ""
+                   : `<div class="btn-row"><button class="primary" id="btn-use-account">Use Vomemocab AI</button></div>`
+               }`
+        }
+      </div>
+`
+          : `      ${
         p.needsBaseUrl
           ? `<div class="field">
                <label for="baseurl-input">Server address</label>
@@ -237,6 +311,8 @@ function render(container, ctx, state) {
           : ""
       }
 
+`
+      }
       <div id="settings-msg" style="margin-top:12px;"></div>
     </div>
 
@@ -485,8 +561,100 @@ function render(container, ctx, state) {
     render(container, ctx, state);
   });
 
+  // ---- v32: account
+  const accMsg = (kind, text) => {
+    state.login.msg = text ? { kind, text } : null;
+    const box = container.querySelector("#acc-msg");
+    if (box) box.innerHTML = text ? `<div class="banner ${kind}">${ctx.esc(text)}</div>` : "";
+  };
+  const accSend = container.querySelector("#btn-acc-send");
+  if (accSend) {
+    const box = container.querySelector("#acc-email");
+    const send = async () => {
+      const email = box.value.trim();
+      accSend.disabled = true;
+      accMsg("info", "Sending…");
+      const r = await window.api.accountSendCode(email);
+      accSend.disabled = false;
+      if (r && r.ok) {
+        state.login = { email, sent: true, msg: null };
+        render(container, ctx, state);
+        const c = container.querySelector("#acc-code");
+        if (c) c.focus();
+      } else accMsg("error", (r && r.error) || "The code could not be sent.");
+    };
+    accSend.addEventListener("click", send);
+    box.addEventListener("keydown", (e) => e.key === "Enter" && send());
+  }
+  const accVerify = container.querySelector("#btn-acc-verify");
+  if (accVerify) {
+    const box = container.querySelector("#acc-code");
+    const verify = async () => {
+      accVerify.disabled = true;
+      accMsg("info", "Checking…");
+      const r = await window.api.accountVerify({ email: state.login.email, code: box.value });
+      accVerify.disabled = false;
+      if (r && r.ok) {
+        state.account = await window.api.accountStatus();
+        state.cfg = await window.api.aiConfig();
+        state.login = { email: state.account.email, sent: false, msg: null };
+        if (state.cfg.providerId === "vomemocab") state.selectedProviderId = "vomemocab";
+        ctx.app.state.configured = state.cfg.configured;
+        render(container, ctx, state);
+      } else accMsg("error", (r && r.error) || "That code did not work.");
+    };
+    accVerify.addEventListener("click", verify);
+    box.addEventListener("keydown", (e) => e.key === "Enter" && verify());
+    container.querySelector("#btn-acc-back").addEventListener("click", () => {
+      state.login = { email: state.login.email, sent: false, msg: null };
+      render(container, ctx, state);
+    });
+  }
+  const accSync = container.querySelector("#btn-acc-sync");
+  if (accSync) {
+    accSync.addEventListener("click", async () => {
+      accSync.disabled = true;
+      const st = await window.api.accountSyncNow();
+      accSync.disabled = false;
+      if (st) {
+        state.account = st;
+        const line = container.querySelector("#acc-sync");
+        if (line) line.innerHTML = syncLine(ctx, st);
+      }
+    });
+  }
+  const accOut = container.querySelector("#btn-acc-out");
+  if (accOut) {
+    accOut.addEventListener("click", async () => {
+      if (!(await window.AppDialog.confirm("Log out of your account on this device?", { detail: "Your learning data stays on this device and in your account.", ok: "Log out" }))) return;
+      await window.api.accountSignOut();
+      state.account = await window.api.accountStatus();
+      state.cfg = await window.api.aiConfig();
+      render(container, ctx, state);
+    });
+  }
+  const useAccount = container.querySelector("#btn-use-account");
+  if (useAccount) {
+    useAccount.addEventListener("click", async () => {
+      useAccount.disabled = true;
+      useAccount.innerHTML = `<span class="spinner"></span> Checking connection…`;
+      const res = await window.api.selectModel({ providerId: "vomemocab", modelId: "server" });
+      state.cfg = await window.api.aiConfig();
+      if (res.ok) {
+        ctx.app.state.configured = true;
+        state.notice = "Connected — now using Vomemocab AI.";
+        state.error = null;
+      } else {
+        state.error = res.error || "Could not connect.";
+        state.notice = null;
+      }
+      render(container, ctx, state);
+    });
+  }
+
   // ---- save key + load models
-  container.querySelector("#btn-load-models").addEventListener("click", async () => {
+  const loadBtn = container.querySelector("#btn-load-models");
+  if (loadBtn) loadBtn.addEventListener("click", async () => {
     const keyInput = container.querySelector("#key-input");
     const baseUrlInput = container.querySelector("#baseurl-input");
     const typedKey = keyInput.value.trim();

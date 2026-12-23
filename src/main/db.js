@@ -4,10 +4,49 @@ const { DatabaseSync } = require("node:sqlite");
 
 let db;
 
+// v32: the account sync is told when anything is saved, so it can upload the
+// change. Only writes made after watchWrites() count (not the app's own
+// start-up checks).
+let onWrite = null;
+function watchWrites(cb) {
+  onWrite = cb;
+}
+function noteWrite(sql) {
+  if (onWrite && !/^\s*(SELECT|PRAGMA|BEGIN|COMMIT|END|ROLLBACK|SAVEPOINT|RELEASE|VACUUM)\b/i.test(sql)) {
+    try {
+      onWrite();
+    } catch (e) {
+      /* never stops a save */
+    }
+  }
+}
+function watched(handle) {
+  const rawPrepare = handle.prepare.bind(handle);
+  const rawExec = handle.exec.bind(handle);
+  handle.prepare = (sql) => {
+    const st = rawPrepare(sql);
+    if (!/^\s*SELECT\b/i.test(sql)) {
+      const run = st.run.bind(st);
+      st.run = (...args) => {
+        const r = run(...args);
+        noteWrite(sql);
+        return r;
+      };
+    }
+    return st;
+  };
+  handle.exec = (sql) => {
+    const r = rawExec(sql);
+    noteWrite(sql);
+    return r;
+  };
+  return handle;
+}
+
 function init() {
   // v26: one database per language being learned (English keeps vocab.db).
   const dbPath = require("./lang").dbFile();
-  db = new DatabaseSync(dbPath);
+  db = watched(new DatabaseSync(dbPath));
   db.exec("PRAGMA journal_mode = WAL;");
   db.exec("PRAGMA foreign_keys = ON;");
 
@@ -1023,6 +1062,7 @@ function close() {
 
 module.exports = {
   init,
+  watchWrites,
   vacuumInto,
   close,
   createSession,

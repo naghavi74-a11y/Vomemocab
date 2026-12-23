@@ -1,0 +1,196 @@
+// v32: the user's Vomemocab account — log in with an email code, keep the
+// login fresh, and reach the app's AI with it. The same code runs in the PC
+// app and the phone app. Nothing here stores the user's password: there is none.
+
+const fs = require("fs");
+const path = require("path");
+const { app } = require("electron");
+const cfg = require("./cloudConfig");
+const logger = require("./logger");
+
+const FILE = () => path.join(app.getPath("userData"), "account.json");
+
+let state = null;
+function load() {
+  if (state) return state;
+  try {
+    state = JSON.parse(fs.readFileSync(FILE(), "utf8"));
+  } catch (e) {
+    state = {};
+  }
+  if (!state.deviceId) {
+    state.deviceId = Math.random().toString(36).slice(2) + Date.now().toString(36);
+    save();
+  }
+  return state;
+}
+function save() {
+  try {
+    fs.writeFileSync(FILE(), JSON.stringify(state, null, 2));
+  } catch (e) {
+    logger.warn("account", `Could not save the login on this device: ${e.message}`);
+  }
+}
+function update(patch) {
+  load();
+  Object.assign(state, patch);
+  save();
+}
+
+const available = () => !!(cfg.url && cfg.anonKey);
+const isSignedIn = () => available() && !!load().refresh;
+const userId = () => load().userId || null;
+
+async function authCall(p, body, token) {
+  const headers = { apikey: cfg.anonKey, "content-type": "application/json" };
+  if (token) headers.Authorization = `Bearer ${token}`;
+  let r;
+  try {
+    r = await fetch(`${cfg.url}/auth/v1/${p}`, { method: "POST", headers, body: JSON.stringify(body || {}) });
+  } catch (e) {
+    const err = new Error("No internet connection.");
+    err.offline = true;
+    throw err;
+  }
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) {
+    const err = new Error(j.msg || j.error_description || j.message || `HTTP ${r.status}`);
+    err.status = r.status;
+    throw err;
+  }
+  return j;
+}
+
+function keep(j) {
+  update({
+    email: (j.user && j.user.email) || state.email,
+    userId: (j.user && j.user.id) || state.userId,
+    access: j.access_token,
+    refresh: j.refresh_token,
+    expires: Date.now() + (j.expires_in || 3600) * 1000,
+  });
+}
+
+/** Step 1: email a login code. */
+async function sendCode(email) {
+  email = String(email || "").trim().toLowerCase();
+  if (!/^\S+@\S+\.\S+$/.test(email)) throw new Error("Enter your email address.");
+  try {
+    await authCall("otp", { email, create_user: true });
+  } catch (e) {
+    if (/rate limit|security purposes/i.test(e.message)) throw new Error("Too many codes were sent. Wait a few minutes and try again.");
+    throw e;
+  }
+  logger.info("account", `Login code sent to ${email}.`);
+  return { ok: true };
+}
+
+/** Step 2: the code from the email logs this device in. */
+async function verifyCode(email, code) {
+  email = String(email || "").trim().toLowerCase();
+  code = String(code || "").replace(/\s+/g, "");
+  if (!code) throw new Error("Enter the code from the email.");
+  let j;
+  try {
+    j = await authCall("verify", { type: "email", email, token: code });
+  } catch (e) {
+    if (/expired|invalid/i.test(e.message)) throw new Error("That code is wrong or has expired. Ask for a new one.");
+    throw e;
+  }
+  const before = load().userId;
+  keep(j);
+  if (before && before !== state.userId) update({ lastRev: 0, lastHash: null, dirty: true, otherAccountData: true });
+  logger.ok("account", `Logged in as ${state.email}.`);
+  return { ok: true, email: state.email };
+}
+
+/** A login token that is still valid (refreshed when needed). */
+async function accessToken() {
+  const s = load();
+  if (!s.refresh) throw new Error("Log in to your Vomemocab account first (Settings → Account).");
+  if (s.access && Date.now() < (s.expires || 0) - 60000) return s.access;
+  try {
+    keep(await authCall("token?grant_type=refresh_token", { refresh_token: s.refresh }));
+  } catch (e) {
+    if (e.offline) throw e;
+    update({ access: null, refresh: null });
+    logger.warn("account", "The login expired; please log in again.");
+    throw new Error("Your login expired. Log in again in Settings → Account.");
+  }
+  return state.access;
+}
+
+async function signOut() {
+  const s = load();
+  try {
+    if (s.access) await authCall("logout", {}, s.access);
+  } catch (e) {
+    /* logged out on this device anyway */
+  }
+  update({ access: null, refresh: null, expires: 0 });
+  aiCache = null;
+  logger.info("account", "Logged out.");
+  return { ok: true };
+}
+
+function status() {
+  const s = load();
+  return {
+    available: available(),
+    signedIn: isSignedIn(),
+    email: s.email || null,
+    lastSync: s.lastSync || null,
+    syncError: s.syncError || null,
+  };
+}
+
+// ---- the app's AI, reached with the login (see server/functions/ai) ----
+let aiCache = null; // { at, cfg }
+async function aiConfig(fresh) {
+  if (!fresh && aiCache && Date.now() - aiCache.at < 5 * 60000) return aiCache.cfg;
+  const token = await accessToken();
+  let r;
+  try {
+    r = await fetch(`${cfg.url}/functions/v1/ai/config`, { headers: { Authorization: `Bearer ${token}`, apikey: cfg.anonKey } });
+  } catch (e) {
+    throw new Error("No internet connection, or the Vomemocab server is unreachable.");
+  }
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error((j.error && j.error.message) || `HTTP ${r.status}`);
+  aiCache = { at: Date.now(), cfg: j };
+  return j;
+}
+const cachedAiModel = () => (aiCache && aiCache.cfg && aiCache.cfg.model) || null;
+
+/** What aiService needs to call the app's AI: kind, model, address and token. */
+async function aiAccess() {
+  const c = await aiConfig(false);
+  const token = await accessToken();
+  return {
+    kind: c.kind,
+    model: c.model,
+    jsonMode: c.jsonMode,
+    baseURL: `${cfg.url}/functions/v1/ai/${c.kind === "anthropic" ? "anthropic" : "openai"}`,
+    token,
+  };
+}
+function forgetAiConfig() {
+  aiCache = null;
+}
+
+module.exports = {
+  available,
+  isSignedIn,
+  userId,
+  sendCode,
+  verifyCode,
+  accessToken,
+  signOut,
+  status,
+  aiConfig,
+  aiAccess,
+  cachedAiModel,
+  forgetAiConfig,
+  state: () => load(),
+  update,
+};

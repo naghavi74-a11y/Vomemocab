@@ -9,6 +9,7 @@ const registry = require("./providers/registry");
 const anthropicProvider = require("./providers/anthropicProvider");
 const openaiProvider = require("./providers/openaiProvider");
 const keyStorage = require("./keyStorage");
+const account = require("./account");
 const db = require("./db");
 const logger = require("./logger");
 const prompts = require("./prompts");
@@ -20,7 +21,12 @@ function driverFor(provider) {
   return provider.kind === "anthropic" ? anthropicProvider : openaiProvider;
 }
 
+// v32: "vomemocab" is the AI that comes with the user's account: no key here,
+// the login is used instead, and the server decides the company and model.
+const isAccount = (id) => id === "vomemocab";
+
 function isConfigured() {
+  if (isAccount(config.providerId)) return !!(config.modelId && account.isSignedIn());
   return !!(config.providerId && config.modelId && keyStorage.getKey(config.providerId));
 }
 
@@ -29,7 +35,7 @@ function getConfig() {
   return {
     providerId: config.providerId,
     providerLabel: provider ? provider.shortLabel || provider.label : null,
-    modelId: config.modelId,
+    modelId: isAccount(config.providerId) ? account.cachedAiModel() || "Vomemocab AI" : config.modelId,
     baseUrl: config.baseUrl,
     configured: isConfigured(),
   };
@@ -39,7 +45,7 @@ function loadFromStorage() {
   const providerId = db.getSetting("provider_id");
   const modelId = db.getSetting("model_id");
   const baseUrl = db.getSetting("base_url");
-  if (providerId && modelId && keyStorage.getKey(providerId)) {
+  if (providerId && modelId && (isAccount(providerId) || keyStorage.getKey(providerId))) {
     config = { providerId, modelId, baseUrl: baseUrl || null };
     return true;
   }
@@ -73,6 +79,28 @@ function resolve(providerId, baseUrlOverride) {
   return { provider, driver: driverFor(provider), apiKey, baseURL };
 }
 
+// v32: like resolve(), for any provider including the account AI (which needs
+// the server's current choice and a fresh login token).
+async function resolveFor(providerId, baseUrlOverride) {
+  if (isAccount(providerId)) {
+    const a = await account.aiAccess();
+    const provider = { id: "vomemocab", label: "Vomemocab AI", shortLabel: "Vomemocab AI", kind: a.kind, jsonMode: a.jsonMode, fallbackModels: [] };
+    return { provider, driver: driverFor(provider), apiKey: a.token, baseURL: a.baseURL, model: a.model, isAccount: true };
+  }
+  return Object.assign(resolve(providerId, baseUrlOverride), { model: config.modelId });
+}
+
+// The server's own messages (daily limit, login) are shown as they are.
+function friendlyError(r, err) {
+  if (r && r.isAccount) {
+    const body = err && err.error;
+    const m = body && (body.message || (body.error && body.error.message));
+    if (m) return m;
+    if (err && err.status === 401) return "Please log in to your Vomemocab account again (Settings → Account).";
+  }
+  return r.driver.describeError(err);
+}
+
 // Google's model list carries no price information, but its free tier covers
 // the Flash / Flash-Lite models (with daily limits; Pro models usually need
 // billing). Mark those so the picker can show them as "free tier".
@@ -89,6 +117,10 @@ function markFreeTier(providerId, models) {
 
 // Fetches the provider's real, current model list so model IDs are never stale.
 async function listModels(providerId, baseUrlOverride) {
+  if (isAccount(providerId)) {
+    const c = await account.aiConfig(true);
+    return [{ id: c.model, label: c.model }];
+  }
   const { provider, driver, apiKey, baseURL } = resolve(providerId, baseUrlOverride);
   if (!apiKey) throw new Error("Enter an API key for this provider first.");
   try {
@@ -114,6 +146,24 @@ async function listModels(providerId, baseUrlOverride) {
 async function checkConnection(deep = false) {
   if (!config.providerId || !config.modelId) {
     return { connected: false, error: "No AI model selected yet — open Settings." };
+  }
+  if (isAccount(config.providerId)) {
+    if (!account.isSignedIn()) {
+      return { connected: false, providerId: "vomemocab", providerLabel: "Vomemocab AI", error: "Log in to your Vomemocab account (Settings → Account)." };
+    }
+    try {
+      const c = await account.aiConfig(true);
+      return {
+        connected: true,
+        providerId: "vomemocab",
+        providerLabel: "Vomemocab AI",
+        modelId: c.model,
+        verified: true,
+        usage: { used: c.usedToday, limit: c.dailyLimit },
+      };
+    } catch (err) {
+      return { connected: false, providerId: "vomemocab", providerLabel: "Vomemocab AI", error: err.message };
+    }
   }
   const { provider, driver, apiKey, baseURL } = resolve(config.providerId);
   if (!apiKey) {
@@ -193,7 +243,9 @@ async function callJsonInner({ system, user, schema, maxTokens }) {
   const lang = require("./lang");
   system = lang.adaptSystem(system);
   schema = lang.adaptSchema(schema);
-  const { provider, driver, apiKey, baseURL } = resolve(config.providerId);
+  const r = await resolveFor(config.providerId);
+  const { provider, driver, apiKey, baseURL } = r;
+  const model = r.model;
 
   // Belt-and-braces: describe the required shape in the prompt too, so even
   // providers with weak/no JSON mode still return the right structure.
@@ -211,7 +263,7 @@ async function callJsonInner({ system, user, schema, maxTokens }) {
       text = await driver.chatJson({
         apiKey,
         baseURL,
-        model: config.modelId,
+        model,
         system: systemWithJson,
         user,
         schema,
@@ -222,11 +274,12 @@ async function callJsonInner({ system, user, schema, maxTokens }) {
     } catch (err) {
       const status = Number(err && (err.status || err.httpStatus));
       if ([500, 502, 503, 504, 529].includes(status) && attempt < waits.length) {
-        logger.warn("ai", `${config.modelId} is busy (HTTP ${status}) — trying again in ${waits[attempt] / 1000} s…`);
-        await new Promise((r) => setTimeout(r, waits[attempt]));
+        logger.warn("ai", `${model} is busy (HTTP ${status}) — trying again in ${waits[attempt] / 1000} s…`);
+        await new Promise((res) => setTimeout(res, waits[attempt]));
         continue;
       }
-      throw new Error(driver.describeError(err));
+      if (r.isAccount && status === 409) account.forgetAiConfig(); // the owner just changed the AI
+      throw new Error(friendlyError(r, err));
     }
   }
 
@@ -235,11 +288,11 @@ async function callJsonInner({ system, user, schema, maxTokens }) {
   } catch (err) {
     logger.error(
       "ai",
-      `${config.modelId} answered, but the answer was not valid JSON — cannot use it.`,
+      `${model} answered, but the answer was not valid JSON — cannot use it.`,
       "First 1500 characters of what the model actually returned:\n" + String(text).slice(0, 1500)
     );
     throw new Error(
-      `${provider.label} (${config.modelId}) returned a response that wasn't valid JSON. ` +
+      `${provider.label} (${model}) returned a response that wasn't valid JSON. ` +
         `The raw response is in the Activity log. Smaller models often struggle with structured output — try a stronger model in Settings.`
     );
   }
@@ -551,7 +604,8 @@ function chat(args) {
 
 async function chatInner({ contextText, learnerContext, history, userMessage }) {
   if (!isConfigured()) throw new Error("No AI model is configured. Open Settings and select one.");
-  const { provider, driver, apiKey, baseURL } = resolve(config.providerId);
+  const r = await resolveFor(config.providerId);
+  const { provider, driver, apiKey, baseURL, model } = r;
 
   const systemParts = [require("./lang").adaptSystem(prompts.getPrompt("chat"))];
   if (learnerContext) systemParts.push(learnerContext);
@@ -567,17 +621,18 @@ async function chatInner({ contextText, learnerContext, history, userMessage }) 
 
   try {
     if (provider.kind === "anthropic") {
-      return await driver.chatText({ apiKey, model: config.modelId, system, messages: convo });
+      return await driver.chatText({ apiKey, baseURL, model, system, messages: convo });
     }
     // OpenAI-compatible: system goes in as the first message.
     return await driver.chatText({
       apiKey,
       baseURL,
-      model: config.modelId,
+      model,
       messages: [{ role: "system", content: system }, ...convo],
     });
   } catch (err) {
-    throw new Error(driver.describeError(err));
+    if (r.isAccount && err && err.status === 409) account.forgetAiConfig();
+    throw new Error(friendlyError(r, err));
   }
 }
 
