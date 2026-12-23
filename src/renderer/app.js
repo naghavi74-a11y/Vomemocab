@@ -94,6 +94,8 @@ const App = {
 
     this.renderTabs();
     await this.renderView();
+    // v35: someone new gets the tutorial once.
+    if (window.Tutorial) window.Tutorial.firstRun();
   },
 
   navigate(tabId) {

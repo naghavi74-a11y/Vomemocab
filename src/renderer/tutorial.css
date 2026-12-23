@@ -1,0 +1,328 @@
+/* =====================================================================
+   v35 — the tutorial (tutorial.js): the character of the AI in use stands on a
+   signboard in the sea and speaks; what it says is the white side of the panel.
+   Same colours, outlines and pixel drawings as the app, but every text is in
+   Literata or Lexend: no pixel font in here.
+   ===================================================================== */
+.tu, .help-btn { --pixel: var(--sans); }
+.tu { position: fixed; inset: 0; z-index: 8000; color: var(--ink); font-family: var(--sans); }
+.tu * { box-sizing: border-box; }
+.tu.closing { animation: dlg-fade 0.13s steps(3) reverse both; }
+
+/* the veil, with a hole of light on the section's place in the menu */
+.tu-light {
+  position: fixed; left: 50%; top: 50%; width: 0; height: 0; pointer-events: none;
+  box-shadow: 0 0 0 200vmax rgba(23, 33, 58, 0.5); animation: dlg-fade 0.14s steps(3) both;
+  transition: left 0.34s cubic-bezier(0.2, 0.8, 0.2, 1), top 0.34s cubic-bezier(0.2, 0.8, 0.2, 1), width 0.34s cubic-bezier(0.2, 0.8, 0.2, 1), height 0.34s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.tu-light.on { outline: 3px solid var(--sun); outline-offset: 0; }
+.tu-light:not(.on) { left: 50% !important; top: 50% !important; width: 0 !important; height: 0 !important; transition: none; }
+
+.tu-place { position: absolute; inset: 0 0 var(--tu-bottom, 0px) var(--tu-left, 0px); display: grid; place-items: center; padding: 20px; }
+.tu-box {
+  --pb: var(--ink);
+  position: relative; width: min(888px, 100%); height: min(592px, 100%); min-width: 0; min-height: 0;
+  display: grid; grid-template: minmax(0, 1fr) auto / 304px minmax(0, 1fr); outline: none;
+  background: var(--surface); box-shadow: var(--px-line), 8px 8px 0 0 rgba(23, 33, 58, 0.38); animation: dlg-pop 0.16s steps(4) both;
+}
+
+/* ---- the stage: sky, sea, signboard, character ---- */
+.tu-stage { position: relative; overflow: hidden; background: var(--d-sky); border-right: 2px solid var(--ink); }
+.tu-cloud { position: absolute; left: 26px; top: 40px; width: 36px; height: 8px; background: #FFFFFF; box-shadow: 8px -8px 0 0 #FFFFFF, 16px 0 0 0 #FFFFFF; }
+.tu-cloud.two { left: auto; right: 40px; top: 72px; width: 24px; }
+.tu-sea { position: absolute; left: 0; right: 0; bottom: 0; height: 58px; background: linear-gradient(#4A97C9 0 30px, #24639B 30px 100%); }
+.tu-sea::before, .tu-sea::after { content: ""; position: absolute; left: 0; right: 0; height: 12px; background-size: 32px 12px; image-rendering: pixelated; }
+.tu-sea::before { top: -12px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='12' shape-rendering='crispEdges'%3E%3Cpath d='M0 6h4v-2h8v2h4v2h4v-2h8v-2h4v8h-32z' fill='%238CC6E6'/%3E%3Cpath d='M0 10h6v-2h6v2h10v-2h6v2h4v2h-32z' fill='%234A97C9'/%3E%3C/svg%3E"); }
+.tu-sea::after { top: 20px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='12' shape-rendering='crispEdges'%3E%3Cpath d='M0 8h8v-2h8v2h6v-2h6v2h4v4h-32z' fill='%2324639B'/%3E%3C/svg%3E"); }
+.tu-board {
+  --pb: var(--ink); --k: 1;
+  position: absolute; left: 50%; bottom: 88px; width: calc(256px * var(--k)); height: calc(168px * var(--k)); margin-left: calc(-128px * var(--k));
+  background: #FFFFFF; box-shadow: var(--px-line);
+}
+/* its two posts stand in the sea */
+.tu-board::before, .tu-board::after { content: ""; position: absolute; top: calc(100% + 2px); width: 8px; height: 60px; background: #E9C893; box-shadow: -2px 0 0 0 var(--ink), 2px 0 0 0 var(--ink), inset -3px 0 0 0 #CFA468; }
+.tu-board::before { left: 34px; }
+.tu-board::after { right: 34px; }
+.tu-mascot { position: absolute; left: 50%; bottom: 251px; width: 154px; height: 154px; margin-left: -77px; }
+.tu-mascot .mascot { width: 100%; height: 100%; }
+.tu-mascot .px-ground { display: none; }
+.tu-mascot.talking .px-sprite { animation: tu-talk 0.28s step-end 5; }
+@keyframes tu-talk { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-1px); } }
+
+/* ---- what it says ---- */
+.tu-talk { position: relative; min-width: 0; min-height: 0; display: flex; }
+.tu-tail { position: absolute; z-index: 1; left: -18px; bottom: 300px; width: 18px; height: 32px;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='18' height='32' shape-rendering='crispEdges'%3E%3Cpath fill='%2317213A' d='M18 0h-4v4h-4v4h-4v4h-4v8h4v4h4v4h4v4h4z'/%3E%3Cpath fill='%23fff' d='M18 2h-2v4h-4v4h-4v4h-4v4h4v4h4v4h4v4h2z'/%3E%3C/svg%3E"); }
+.tu-text { flex: 1; min-width: 0; overflow-y: auto; overscroll-behavior: contain; padding: 30px 34px 18px 38px; }
+.tu-head { display: flex; align-items: center; gap: 13px; margin: 0 36px 12px 0; }
+.tu .tu-head h2 { margin: 0; font-family: var(--serif) !important; font-size: 30px; font-weight: 600; line-height: 1.15; letter-spacing: -0.2px; color: var(--ink); }
+.tu-icon { flex: none; display: grid; place-items: center; width: 38px; height: 38px; background: var(--ink); color: #FFFFFF; clip-path: var(--notch); }
+.tu-icon svg { width: 24px; height: 24px; display: block; }
+.tu-icon .acc { fill: var(--sun); }
+.tu-logo, .tu-logo svg { flex: none; display: block; width: 48px; height: 48px; }
+.tu-where { margin-left: auto; flex: none; font-size: 13px; color: var(--text-faint); }
+.tu-lead { margin: 0 0 16px; font-family: var(--serif); font-size: 19px; line-height: 1.5; color: var(--ink); text-wrap: pretty; }
+.tu-points { margin: 0; }
+.tu-points > div { display: grid; grid-template-columns: 146px minmax(0, 1fr); gap: 4px 18px; padding: 9px 0; border-top: 1px solid #E6EDF3; }
+.tu-points dt { display: flex; flex-wrap: wrap; align-content: flex-start; gap: 5px; font-size: 15px; font-weight: 600; line-height: 1.45; color: var(--ink); }
+.tu-points dd { margin: 0; font-size: 15px; line-height: 1.45; color: var(--text-muted); }
+.tu kbd { display: inline-block; font: 600 13.5px/1.4 var(--sans); color: var(--ink); background: #EEF2F6 !important; padding: 2px 9px !important; box-shadow: inset 0 0 0 2px var(--ink), inset 0 -4px 0 0 var(--px-soft); clip-path: none; padding-bottom: 5px !important; }
+.tu-pages { display: flex; flex-wrap: wrap; gap: 3px 14px; margin-top: 4px; }
+.tu-pages > span { display: inline-flex; align-items: center; gap: 6px; color: var(--ink); font-size: 13.5px; }
+.tu-pages svg { width: 14px; height: 14px; flex: none; }
+.tu-pages em { font-style: normal; }
+.tu-steps { list-style: none; margin: 6px 0 0; padding: 0; }
+.tu-steps li { display: flex; align-items: center; gap: 16px; padding: 13px 0; border-top: 1px solid #E6EDF3; }
+.tu-num { flex: none; display: grid; place-items: center; width: 38px; height: 38px; font-size: 17px; font-weight: 600; color: var(--ink); background: var(--sun); box-shadow: inset 0 0 0 2px var(--ink); }
+.tu-steps .done .tu-num { background: #D5F3E7; color: #0B6B49; box-shadow: inset 0 0 0 2px #0B6B49; }
+.tu-num svg { width: 18px; height: 14px; }
+.tu-steps b { display: block; font-size: 16px; font-weight: 600; color: var(--ink); }
+.tu-steps em { display: block; font-style: normal; font-size: 15px; line-height: 1.45; color: var(--text-muted); }
+.tu-note { margin: 14px 0 0; padding: 12px 14px; background: var(--sun-soft); font-size: 14.5px; line-height: 1.5; color: var(--ink); }
+
+/* more text below: it fades out */
+.tu-talk.more::after { content: ""; position: absolute; left: 2px; right: 2px; bottom: 0; height: 34px; pointer-events: none; background: linear-gradient(rgba(255, 255, 255, 0), #FFFFFF 88%); }
+
+/* ---- foot: the word's path, and the buttons ---- */
+.tu-foot { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 16px 24px 20px; border-top: 2px solid var(--ink); }
+.tu-path { display: flex; gap: 16px; min-width: 0; }
+.tu-chap { display: flex; flex-direction: column; gap: 7px; }
+.tu-dots { display: flex; gap: 4px; }
+.tu-dots i { width: 22px; height: 8px; background: #DCE4EC; }
+.tu-dots i.past { background: var(--d3); }
+.tu-dots i.now { background: var(--sun); box-shadow: 0 0 0 2px var(--ink); }
+.tu-chap em { font-style: normal; font-size: 12.5px; line-height: 1; color: var(--text-faint); }
+.tu-chap.now em { color: var(--ink); font-weight: 600; }
+.tu-btns { display: flex; gap: 14px; flex: none; margin-left: auto; }
+.tu-btns button { min-width: 96px; padding: 11px 22px; font-size: 15px; font-weight: 600; letter-spacing: 0; justify-content: center; text-align: center; }
+.tu-btns .secondary { background: #FFFFFF; }
+.tu button:focus-visible, .help-btn:focus-visible { outline: 3px solid var(--accent); outline-offset: 4px; }
+.tu-link { padding: 8px 0; border: 0; background: transparent; color: var(--accent); font-size: 14.5px; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 4px; }
+.tu-link:hover { color: var(--ink); }
+.tu-link:disabled { box-shadow: none !important; }
+.tu-langs { display: flex; gap: 18px; }
+.tu-x { position: absolute; z-index: 2; right: 14px; top: 14px; display: grid; place-items: center; width: 36px; height: 36px; padding: 0; border: 0; background: transparent; color: var(--text-muted); }
+.tu-x svg { width: 13px; height: 13px; }
+.tu-x:hover { background: #E9EFF5; color: var(--ink); }
+
+/* ---- the pictures on the board (256 x 168) ---- */
+.tu-pic { position: absolute; left: 0; top: 0; width: 256px; height: 168px; overflow: hidden; transform: scale(var(--k)); transform-origin: 0 0; font-size: 13px; line-height: 1.2; color: var(--ink); }
+.tu-pic > * { position: absolute; }
+.tu-pic p { margin: 0; color: var(--ink); }
+.tu-pic b { font-weight: 600; }
+.tu-bar { display: block; height: 6px; background: #E3E9F0; }
+
+/* welcome: a word goes from place to place */
+.tuw-road { left: 44px; right: 44px; top: 67px; height: 4px; background: repeating-linear-gradient(90deg, var(--px-soft) 0 6px, transparent 6px 12px); }
+.tuw-stop { top: 43px; width: 52px; height: 52px; display: grid; place-items: center; background: var(--ink); color: #FFFFFF; clip-path: var(--notch); }
+.tuw-stop svg { width: 36px; height: 36px; }
+.tuw-stop .acc { fill: var(--sun); }
+.tuw-stop.s1 { left: 18px; } .tuw-stop.s2 { left: 102px; } .tuw-stop.s3 { left: 186px; }
+.tuw-name { top: 106px; width: 84px; text-align: center; font-size: 13.5px; }
+.tuw-name.s1 { left: 2px; } .tuw-name.s2 { left: 86px; } .tuw-name.s3 { left: 170px; }
+.tuw-word { left: 79px; top: 62px; width: 14px; height: 14px; background: var(--sun); box-shadow: inset 0 0 0 2px var(--ink); animation: tuw-go 1.5s 0.7s both; }
+@keyframes tuw-go { 0% { transform: none; } 35% { transform: none; animation-timing-function: steps(6); } 100% { transform: translateX(84px); } }
+
+/* inbox: a word leaves the page and lands in the tray */
+.tui-page { left: 16px; top: 16px; width: 224px; display: grid; gap: 9px; }
+.tui-page p { font-family: var(--serif); font-size: 16px; white-space: nowrap; }
+.tui-page mark { color: inherit; background: linear-gradient(var(--sun), var(--sun)) 0 0 / 100% 100% no-repeat; padding: 1px 3px; margin: 0 -3px; animation: tui-mark 0.35s 0.3s steps(6) both; }
+@keyframes tui-mark { from { background-size: 0 100%; } }
+.tui-keys { left: 16px; right: 72px; bottom: 18px; display: flex; flex-wrap: wrap-reverse; gap: 5px; }
+.tui-keys b { padding: 6px 9px 9px; background: #FFFFFF; box-shadow: inset 0 0 0 2px var(--ink), inset 0 -5px 0 0 var(--px-soft); animation: tui-press 0.24s 0.85s step-end both; }
+@keyframes tui-press { 0%, 100% { transform: none; } 30% { transform: translateY(3px); } }
+.tui-tray { right: 18px; bottom: 16px; width: 48px; height: 48px; display: grid; place-items: center; background: var(--ink); color: #FFFFFF; }
+.tui-tray svg { width: 36px; height: 36px; }
+.tui-tray .acc { fill: var(--sun); }
+.tui-tray em { position: absolute; right: -8px; top: -8px; min-width: 20px; height: 20px; display: grid; place-items: center; font-style: normal; font-size: 12px; font-weight: 600; color: var(--ink); background: var(--sun); box-shadow: inset 0 0 0 2px var(--ink); animation: tu-pop 0.2s 1.6s steps(3) both; }
+.tui-fly { left: 84px; top: 40px; font-family: var(--serif); font-size: 14px; font-weight: 600; padding: 2px 5px; background: var(--sun); opacity: 0; animation: tui-fly 0.55s 1.05s steps(9) both; }
+@keyframes tui-fly { 0% { opacity: 1; transform: none; } 90% { opacity: 1; } 100% { opacity: 0; transform: translate(74px, 72px) scale(0.5); } }
+@keyframes tu-pop { from { transform: scale(0); } to { transform: none; } }
+
+/* words: three words, three memories */
+.tuo-row { left: 16px; right: 16px; height: 38px; display: grid; grid-template-columns: 44px 1fr 62px; align-items: center; gap: 10px; }
+.tuo-row.r1 { top: 14px; } .tuo-row.r2 { top: 65px; } .tuo-row.r3 { top: 116px; }
+.tuo-row > span:not(.brain-px) { font-family: var(--serif); font-size: 17px; font-weight: 600; }
+.tuo-bar { display: block; height: 10px; background: repeating-linear-gradient(90deg, #E3E9F0 0 6px, transparent 6px 8px); }
+.tuo-bar i { display: block; height: 100%; -webkit-mask: repeating-linear-gradient(90deg, #000 0 6px, transparent 6px 8px); mask: repeating-linear-gradient(90deg, #000 0 6px, transparent 6px 8px); animation: tuo-fill 0.7s 0.35s steps(8) both; }
+@keyframes tuo-fill { from { width: 0; } }
+
+/* study sheet: a question, and its answer after Show */
+.tus-word { left: 16px; top: 14px; font-family: var(--serif); font-size: 21px; font-weight: 600; }
+.tus-mean { left: 16px; top: 44px; font-size: 13px; color: var(--text-muted) !important; }
+.tus-q { left: 16px; right: 16px; top: 74px; height: 78px; padding: 12px; background: var(--d-sky); display: grid; align-content: start; gap: 8px; }
+.tus-q .tu-bar { background: #C3DCEC; }
+.tus-q b { position: absolute; left: 12px; bottom: 12px; padding: 5px 12px; font-size: 12.5px; background: #FFFFFF; box-shadow: inset 0 0 0 2px var(--ink); animation: tus-press 1.4s step-end both; }
+@keyframes tus-press { 0%, 70% { transform: none; opacity: 1; } 80% { transform: translateY(2px); } 95%, 100% { opacity: 0; } }
+.tus-q span { position: absolute; left: 12px; bottom: 11px; font-family: var(--serif); font-size: 16px; font-weight: 600; background: var(--sun); padding: 3px 7px; animation: tus-show 0.3s 1.4s steps(5) both; }
+@keyframes tus-show { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0); } }
+
+/* today: three stages and the button */
+.tut-row { left: 12px; right: 12px; top: 16px; display: flex; align-items: center; justify-content: space-between; }
+.tut-row svg { width: 66px; height: 66px; }
+.tut-row i { width: 8px; height: 14px; background: var(--px-soft); clip-path: polygon(0 0, 2px 0, 2px 2px, 4px 2px, 4px 4px, 6px 4px, 6px 6px, 8px 6px, 8px 8px, 6px 8px, 6px 10px, 4px 10px, 4px 12px, 2px 12px, 2px 14px, 0 14px); }
+.tut-go { left: 16px; right: 16px; bottom: 18px; height: 44px; display: flex; align-items: center; justify-content: space-between; background: var(--ink); padding: 6px 6px 6px 14px; }
+.tut-go .tu-bar { width: 54px; background: #5B6780; }
+.tut-go b { align-self: stretch; display: grid; place-items: center; padding: 0 14px; font-size: 13.5px; background: var(--sun); }
+
+/* exams: four steps, the last ones are the hardest */
+.tue-step { bottom: 0; width: 56px; display: grid; place-items: start center; padding-top: 9px; font-size: 16px; box-shadow: inset 0 0 0 2px var(--ink); animation: tue-rise 0.3s steps(5) both; }
+.tue-step.s1 { left: 18px; height: 44px; background: #D5F3E7; }
+.tue-step.s2 { left: 72px; height: 70px; background: #FFE9B0; animation-delay: 0.12s; }
+.tue-step.s3 { left: 126px; height: 96px; background: #FFC9B8; animation-delay: 0.24s; }
+.tue-step.s4 { left: 180px; height: 122px; background: #F2704E; animation-delay: 0.36s; }
+@keyframes tue-rise { from { transform: translateY(100%); } to { transform: none; } }
+.tue-flag { left: 203px; bottom: 122px; width: 36px; height: 42px; animation: tu-pop 0.2s 0.75s steps(3) both; transform-origin: 6px 100%; }
+
+/* new mistakes: right on three days, then fixed */
+.tum-line { left: 0; right: 0; top: 40px; text-align: center; font-family: var(--serif); font-size: 21px; }
+.tum-line s { color: var(--red); text-decoration-thickness: 2px; }
+.tum-line b { color: #0B6B49; background: #D5F3E7; padding: 1px 6px; animation: tus-show 0.3s 0.4s steps(5) both; display: inline-block; }
+.tum-foot { left: 0; right: 0; bottom: 34px; height: 30px; display: flex; align-items: center; justify-content: center; gap: 16px; }
+.tum-pips { display: flex; gap: 6px; }
+.tum-pips i { width: 20px; height: 20px; background: var(--green); animation: tum-pip 0.01s step-end both; }
+.tum-pips i:nth-child(1) { animation-delay: 0.8s; } .tum-pips i:nth-child(2) { animation-delay: 1.1s; } .tum-pips i:nth-child(3) { animation-delay: 1.4s; }
+@keyframes tum-pip { from { background: #E3E9F0; } to { background: var(--green); } }
+.tum-tag { padding: 6px 12px; font-size: 14px; font-weight: 600; color: #0B6B49; background: #D5F3E7; animation: tu-pop 0.2s 1.65s steps(3) both; }
+
+/* progress: from New to Mastered */
+.tup-row { left: 13px; right: 13px; top: 50px; display: flex; justify-content: space-between; align-items: flex-end; }
+.tup-row > span { animation: tup-in 0.24s steps(4) both; }
+.tup-row .s2 { animation-delay: 0.14s; } .tup-row .s3 { animation-delay: 0.28s; } .tup-row .s4 { animation-delay: 0.42s; } .tup-row .s5 { animation-delay: 0.56s; }
+@keyframes tup-in { from { transform: translateY(10px); opacity: 0; } to { transform: none; opacity: 1; } }
+.tup-names { left: 16px; right: 16px; top: 100px; display: flex; align-items: center; gap: 10px; font-size: 13.5px; font-weight: 600; }
+.tup-names i { flex: 1; height: 4px; background: repeating-linear-gradient(90deg, var(--px-soft) 0 6px, transparent 6px 12px); }
+
+/* settings: the same words on the PC and on the phone */
+.tug-pc { left: 20px; top: 32px; width: 130px; height: 105px; }
+.tug-ph { left: 188px; top: 42px; width: 52px; height: 84px; }
+.tug-sync { left: 153px; top: 62px; width: 33px; height: 36px; }
+.tug-w { height: 10px; background: var(--d3); }
+.tug-w.a1 { left: 40px; top: 52px; width: 58px; } .tug-w.a2 { left: 40px; top: 68px; width: 78px; background: var(--sun); } .tug-w.a3 { left: 40px; top: 84px; width: 46px; }
+.tug-w.b1, .tug-w.b2, .tug-w.b3 { height: 7px; animation: tug-in 0.24s steps(4) both; }
+.tug-w.b1 { left: 201px; top: 62px; width: 20px; animation-delay: 0.6s; } .tug-w.b2 { left: 201px; top: 74px; width: 26px; background: var(--sun); animation-delay: 0.78s; } .tug-w.b3 { left: 201px; top: 86px; width: 16px; animation-delay: 0.96s; }
+@keyframes tug-in { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0); } }
+
+/* AI setup: a note goes to the AI */
+.tua-note { left: 18px; top: 46px; max-width: 132px; min-height: 66px; display: flex; align-items: center; padding: 14px 14px 10px; font-family: var(--serif); font-size: 16px; font-weight: 600; line-height: 1.3; background: #FFE9A8; box-shadow: 4px 4px 0 0 #E9EDF2; }
+.tua-note i { position: absolute; left: 50%; top: -5px; width: 10px; height: 10px; margin-left: -5px; background: #F2704E; box-shadow: inset 0 0 0 2px var(--ink); }
+.tua-wire { left: 156px; top: 80px; width: 28px; height: 4px; background: repeating-linear-gradient(90deg, var(--px-soft) 0 4px, transparent 4px 8px); }
+.tua-dot { left: 154px; top: 76px; width: 12px; height: 12px; background: var(--sun); box-shadow: inset 0 0 0 2px var(--ink); animation: tua-go 0.6s 0.6s steps(6) both; }
+@keyframes tua-go { from { transform: none; } to { transform: translateX(20px); } }
+.tua-chip { right: 16px; top: 54px; width: 54px; height: 54px; display: grid; place-items: center; background: var(--ink); color: #FFFFFF; }
+.tua-chip svg { width: 36px; height: 36px; }
+.tua-chip .acc { fill: var(--sun); animation: tua-on 0.01s 1.2s step-end both; }
+@keyframes tua-on { from { fill: #5B6780; } to { fill: var(--sun); } }
+
+/* activity log: the red line opens */
+.tul-row { left: 16px; right: 16px; height: 22px; display: flex; align-items: center; gap: 10px; }
+.tul-row > i:first-child { width: 14px; height: 14px; background: #8EE0C0; flex: none; }
+.tul-row:nth-child(1) { top: 16px; } .tul-row:nth-child(2) { top: 42px; } .tul-row:nth-child(3) { top: 68px; } .tul-row:nth-child(4) { top: 136px; }
+.tul-row.bad > i:first-child { background: var(--red); }
+.tul-row.bad .tu-bar { background: #F3B9B4; }
+.tul-why { left: 40px; right: 16px; top: 92px; height: 38px; display: grid; align-content: center; gap: 8px; padding: 0 12px; background: #FDECEA; animation: tul-open 0.24s 0.6s steps(4) both; }
+.tul-why .tu-bar { background: #F3C2BD; }
+@keyframes tul-open { from { clip-path: inset(0 0 100% 0); } to { clip-path: inset(0); } }
+
+/* finish: the gold brain */
+.pic-finish { display: grid; place-items: center; }
+.pic-finish > * { position: relative; }
+
+/* ---- the Help button next to every page title ---- */
+.help-btn {
+  --pb: var(--px-soft);
+  display: inline-flex; align-items: center; gap: 7px; vertical-align: middle; margin: 0 0 4px 14px; padding: 5px 11px 5px 6px; border: 0;
+  background: #FFFFFF; color: var(--ink); font-size: 14px; font-weight: 500; line-height: 20px; letter-spacing: 0; box-shadow: var(--px-line); cursor: pointer;
+  transition: transform 0.14s cubic-bezier(0.32, 1.32, 0.56, 1);
+}
+.help-btn svg { width: 20px; height: 20px; flex: none; background: var(--ink); }
+.help-btn .acc { fill: var(--sun); }
+.help-btn:hover { --pb: var(--ink); }
+.help-btn:active { transform: scale(0.97); }
+.today-bar .help-btn { margin: 0 0 0 4px; }
+
+/* ---- the card in Settings ---- */
+.tu-card { display: flex; align-items: center; gap: 18px; }
+.tu-card-art { flex: none; width: 66px; height: 66px; }
+.tu-card-art .mascot { width: 100%; height: 100%; }
+.tu-card-text { flex: 1; min-width: 0; }
+.tu-card-text h2 { margin: 0 0 4px; }
+.tu-card-text p { margin: 0; }
+.tu-card button { flex: none; }
+
+/* ---- a phone: the stage on top, the text below ---- */
+.tu.phone .tu-place { padding: calc(env(safe-area-inset-top, 0px) + 10px) 10px 14px; }
+.tu.phone .tu-box { width: 100%; height: 100%; grid-template: 168px minmax(0, 1fr) auto / minmax(0, 1fr); box-shadow: var(--px-line); }
+.tu.phone .tu-stage { border-right: 0; border-bottom: 2px solid var(--ink); }
+.tu.phone .tu-cloud { left: 18px; top: 26px; }
+.tu.phone .tu-cloud.two { display: none; }
+.tu.phone .tu-sea { height: 14px; background: #4A97C9; }
+.tu.phone .tu-sea::after { display: none; }
+.tu.phone .tu-board { --k: 0.75; left: auto; right: 46px; bottom: 31px; margin: 0; }
+.tu.phone .tu-board::before, .tu.phone .tu-board::after { height: 40px; }
+/* the character stands on a small landing stage */
+.tu.phone .tu-mascot { left: 14px; bottom: 32px; width: 88px; height: 88px; margin: 0; }
+.tu.phone .tu-mascot::before { content: ""; position: absolute; left: 0; right: 0; bottom: -5px; height: 7px; background: #E9C893; box-shadow: 0 0 0 2px var(--ink), inset 0 -3px 0 0 #CFA468; }
+.tu.phone .tu-mascot::after { content: ""; position: absolute; left: 14px; bottom: -32px; width: 6px; height: 25px; background: #E9C893; box-shadow: 54px 0 0 0 #E9C893, 52px 0 0 0 var(--ink), 56px 0 0 0 var(--ink), -2px 0 0 0 var(--ink), 2px 0 0 0 var(--ink); }
+.tu.phone .tu-tail { left: 42px; top: -18px; bottom: auto; width: 32px; height: 18px;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='18' shape-rendering='crispEdges'%3E%3Cpath fill='%2317213A' d='M0 18v-4h4v-4h4v-4h4v-4h8v4h4v4h4v4h4v4z'/%3E%3Cpath fill='%23fff' d='M2 18v-2h4v-4h4v-4h4v-4h4v4h4v4h4v4h4v2z'/%3E%3C/svg%3E"); }
+.tu.phone .tu-text { padding: 18px 18px 12px; }
+.tu.phone .tu-head { gap: 11px; margin: 0 0 9px; }
+.tu.phone .tu-head h2 { font-size: 24px; }
+.tu.phone .tu-icon { width: 32px; height: 32px; }
+.tu.phone .tu-icon svg { width: 24px; height: 24px; }
+.tu.phone .tu-lead { font-size: 17px; line-height: 1.45; margin-bottom: 11px; }
+/* names run into their sentence, so a section fits on the screen */
+.tu.phone .tu-points > div { display: block; padding: 8px 0; }
+.tu.phone .tu-points dt, .tu.phone .tu-points dd { display: inline; }
+.tu.phone .tu-points dt::after { content: ": "; }
+.tu.phone .tu-foot { padding: 13px 14px 17px; gap: 12px; }
+.tu.phone .tu-path { gap: 9px; }
+.tu.phone .tu-chap em { display: none; }
+.tu.phone .tu-dots { gap: 3px; }
+.tu.phone .tu-dots i { width: 8px; }
+.tu.phone .tu-btns { gap: 12px; }
+.tu.phone .tu-btns button { min-width: 84px; padding: 11px 16px; }
+.tu.phone[data-step="finish"] .tu-path { display: none; }
+.tu.phone .tu-steps li { padding: 10px 0; }
+.tu.phone .tu-x { right: 2px; top: 3px; width: 42px; height: 42px; color: var(--ink); }
+.tu.phone .tu-x:hover { background: transparent; }
+@media (max-width: 356px) {
+  .tu.phone .tu-board { --k: 0.58; right: 44px; }
+  .tu.phone .tu-btns button { min-width: 74px; padding: 11px 12px; }
+  .tu.phone .tu-path { display: none; }
+}
+/* a tablet: names run into their sentence here too */
+@media (max-width: 880px) {
+  .tu:not(.phone) .tu-points > div { display: block; }
+  .tu:not(.phone) .tu-points dt, .tu:not(.phone) .tu-points dd { display: inline; }
+  .tu:not(.phone) .tu-points dt::after { content: ": "; }
+}
+@media (max-width: 760px) {
+  .tu-card { flex-wrap: wrap; gap: 12px 14px; }
+  .tu-card-art { width: 44px; height: 44px; }
+  .tu-card button { width: 100%; }
+  .help-btn { margin-left: 10px; }
+  .today-bar .help-btn { padding: 6px; margin: 0; }
+  .today-bar .help-btn span { display: none; }
+}
+
+/* a low window (a phone on its side): the character without the board */
+@media (max-height: 540px) {
+  .tu:not(.phone) .tu-place { padding: 8px 12px; }
+  .tu:not(.phone) .tu-box { grid-template-columns: 168px minmax(0, 1fr); }
+  .tu:not(.phone) .tu-board, .tu:not(.phone) .tu-cloud.two { display: none; }
+  .tu:not(.phone) .tu-mascot { bottom: 74px; width: 132px; height: 132px; margin-left: -66px; }
+  .tu:not(.phone) .tu-mascot::before { content: ""; position: absolute; left: 12px; right: 12px; bottom: -4px; height: 9px; background: #E9C893; box-shadow: 0 0 0 2px var(--ink), inset 0 -3px 0 0 #CFA468; }
+  .tu:not(.phone) .tu-tail { bottom: 122px; }
+  .tu:not(.phone) .tu-text { padding: 18px 24px 14px 30px; }
+  .tu:not(.phone) .tu-foot { padding: 10px 18px 14px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tu-light, .help-btn { transition: none; }
+  .tu-mascot.talking .px-sprite, .tu-pic, .tu-pic * { animation: none !important; }
+  .tui-fly, .tus-q b { display: none; }
+}

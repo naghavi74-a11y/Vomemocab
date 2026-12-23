@@ -182,6 +182,8 @@ function render(container, ctx, state) {
 
     ${accountCardHtml(ctx, state)}
 
+    ${window.Tutorial ? window.Tutorial.cardHtml() : ""}
+
     <div class="card lang-card">
       <div class="card-title-row"><h2>Language</h2></div>
       <div class="lang-grid">
@@ -581,6 +583,10 @@ ${
     state.notice = null;
     render(container, ctx, state);
   });
+
+  // ---- v35: the tutorial
+  const tour = container.querySelector("#btn-tutorial");
+  if (tour) tour.addEventListener("click", () => window.Tutorial.start());
 
   // ---- v32: account
   const accMsg = (kind, text) => {

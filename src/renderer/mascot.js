@@ -289,6 +289,10 @@ window.Mascot = (function () {
     },
   };
 
+  // v35: the app's own AI. When it uses a model without a character of its own,
+  // the server's turtle stands in, so the egg always means "no AI yet".
+  PROVIDERS.vomemocab = Object.assign({}, PROVIDERS.custom, { name: "Vomemocab AI" });
+
   function get(id) {
     return PROVIDERS[id] || PROVIDERS.none;
   }
@@ -553,5 +557,5 @@ window.Mascot = (function () {
     if (id) lastProvider = characterFor(id, modelId);
   }
 
-  return { svg, paint, label, update, current, wait, setProvider, familyOf, PROVIDERS };
+  return { svg, paint, label, update, current, wait, setProvider, familyOf, active: () => lastProvider, PROVIDERS };
 })();

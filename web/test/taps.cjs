@@ -11,6 +11,9 @@
 //   3. on every page, every visible button, link and field can be reached by
 //      a tap (nothing covers it: not the tab bar, the top bar or a panel).
 // And at PC size: every side-menu tab opens its page.
+// At both sizes the tutorial: it starts once for someone new, explains every
+// section with the light on its place in the menu, and never uses the pixel
+// font; every page has a Help button that explains only that page.
 // Then update.cjs checks that a new version reaches a phone that has the old one.
 // Exit code 1 if anything fails.
 
@@ -73,6 +76,79 @@ const REACH = `(sel) => {
   return out;
 }`;
 
+// The tour, as someone new sees it. press = a tap or a click.
+async function checkTour(pg, size, press) {
+  const open = await pg.waitForSelector(".tu .tu-box", { timeout: 8000 }).then(() => true, () => false);
+  if (!open) return fail(`${size}: the tutorial does not start for someone new`);
+  pass(`${size}: the tutorial starts by itself for someone new`);
+  const steps = await pg.evaluate(() => Tutorial.TOUR);
+  const before = fails.length;
+  for (let i = 0; i < steps.length; i++) {
+    await pg.waitForTimeout(550);
+    const s = await pg.evaluate(() => {
+      const el = document.querySelector(".tu");
+      const id = el.dataset.step;
+      const n = TABS.findIndex((t) => t.id === id);
+      const seen = (x) => x && x.getClientRects().length > 0;
+      const phone = document.querySelector(`.m-tabs [data-tab="${id}"]`) || document.querySelector(".m-tabs [data-more]");
+      const item = n < 0 ? null : seen(phone) ? phone : document.querySelectorAll("#tabs .tab-btn")[n];
+      const light = el.querySelector(".tu-light");
+      const a = light.getBoundingClientRect();
+      const b = item && item.getBoundingClientRect();
+      const box = el.querySelector(".tu-box").getBoundingClientRect();
+      return {
+        id,
+        title: el.querySelector("h2").textContent.trim(),
+        lead: el.querySelector(".tu-lead").textContent.trim(),
+        points: el.querySelectorAll(".tu-points > div, .tu-steps li").length,
+        guide: !!el.querySelector(".tu-mascot svg.mascot"),
+        picture: !!el.querySelector(".tu-pic").firstElementChild,
+        light: item ? light.classList.contains("on") && Math.abs(a.left - b.left) < 2 && Math.abs(a.top - b.top) < 2 : !light.classList.contains("on"),
+        inside: box.left >= 0 && box.top >= 0 && box.right <= innerWidth && box.bottom <= innerHeight,
+        pixel: [...el.querySelectorAll("*")].some((x) => /pixelify/i.test(getComputedStyle(x).fontFamily)),
+      };
+    });
+    const say = (m) => fail(`${size}: tutorial "${steps[i]}": ${m}`);
+    if (s.id !== steps[i]) say(`shows "${s.id}"`);
+    if (!s.title || s.lead.length < 20 || s.points < 3) say("text is missing");
+    if (!s.guide || !s.picture) say("the character or the picture is missing");
+    if (!s.light) say("the light is not on its place in the menu");
+    if (!s.inside) say("the panel does not fit on the screen");
+    if (s.pixel) say("uses the pixel font");
+    (await pg.evaluate(`(${REACH})(".tu button")`)).forEach((c) => say(c));
+    if (i < steps.length - 1) await press('.tu [data-tu="next"]');
+  }
+  if (fails.length === before) pass(`${size}: the tutorial explains ${steps.length - 2} sections, each with its place in the menu`);
+  const goal = await pg.evaluate(() => (App.state.configured ? null : "settings"));
+  await press('.tu [data-tu="go"]');
+  await pg.waitForTimeout(500);
+  const end = await pg.evaluate(() => ({ open: Tutorial.isOpen(), left: document.querySelectorAll(".tu").length, inert: document.querySelectorAll("[inert]").length, tab: App.state.tab }));
+  if (!end.open && !end.left && !end.inert && (!goal || end.tab === goal)) pass(`${size}: the last button closes it and opens "${end.tab}"`);
+  else fail(`${size}: after the last button: ${JSON.stringify(end)}`);
+  await pg.reload();
+  await pg.waitForFunction(() => typeof App !== "undefined" && App.state && document.querySelector("#tabs .tab-btn"), null, { timeout: 20000 });
+  await pg.waitForTimeout(1500);
+  if (!(await pg.evaluate(() => Tutorial.isOpen()))) pass(`${size}: it does not start a second time`);
+  else fail(`${size}: it starts again at the next opening`);
+}
+
+// The Help button of one page explains that page, and only that page.
+async function checkHelp(pg, size, id, press) {
+  const n = await pg.locator("#view-root .help-btn").count();
+  if (n !== 1) return fail(`${size}: page "${id}" has ${n} Help buttons`);
+  await press("#view-root .help-btn");
+  await pg.waitForTimeout(350);
+  const s = await pg.evaluate(() => {
+    const el = document.querySelector(".tu");
+    return el && { id: el.dataset.step, help: el.classList.contains("tu-help"), next: !!el.querySelector('[data-tu="next"]') };
+  });
+  if (!s || s.id !== id || !s.help || s.next) return fail(`${size}: Help on "${id}" shows ${JSON.stringify(s)}`);
+  await press('.tu [data-tu="close"]');
+  await pg.waitForTimeout(300);
+  if (await pg.evaluate(() => Tutorial.isOpen() || document.querySelector(".tu"))) return fail(`${size}: Help on "${id}" does not close`);
+  return true;
+}
+
 (async () => {
   const srv = await serve();
   const url = `http://127.0.0.1:${srv.address().port}/index.html`;
@@ -88,6 +164,10 @@ const REACH = `(sel) => {
     await pg.goto(url);
     await pg.waitForFunction(() => typeof App !== "undefined" && App.state && document.querySelector(".m-tabs [data-tab]"), null, { timeout: 20000 });
     await pg.waitForTimeout(800);
+
+    // 0. the tutorial
+    const tap = (sel) => pg.tap(sel, { timeout: 4000 }).catch((e) => fail(`phone: ${sel} cannot be tapped: ${e.message.split("\n")[0]}`));
+    await checkTour(pg, "phone", tap);
 
     const tab = () => pg.evaluate(() => App.state.tab);
     const isOpen = () => pg.evaluate(() => document.querySelector(".m-more").classList.contains("open"));
@@ -147,6 +227,38 @@ const REACH = `(sel) => {
       if (covered.length) covered.forEach((c) => fail(`page "${id}": ${c}`));
       else pass(`page "${id}": every button and field can be tapped`);
     }
+    // ...and every page explains itself
+    let helped = 0;
+    for (const id of all) {
+      await pg.evaluate((t) => App.navigate(t), id);
+      await pg.waitForTimeout(500);
+      if (await checkHelp(pg, "phone", id, tap)) helped++;
+    }
+    if (helped === all.length) pass(`phone: Help explains each of the ${helped} pages`);
+    // Help while typing: the keyboard hides the tab bar, the panel still fits
+    await pg.evaluate(() => App.navigate("inbox"));
+    await pg.waitForTimeout(500);
+    await tap("#paste-sentence");
+    await pg.waitForTimeout(150);
+    await tap("#view-root .help-btn");
+    await pg.waitForTimeout(500);
+    const typed = await pg.evaluate(() => {
+      const el = document.querySelector(".tu");
+      const bar = document.querySelector(".m-tabs").getBoundingClientRect();
+      return el && el.classList.contains("phone") && bar.height > 0 && el.querySelector(".tu-box").getBoundingClientRect().bottom <= bar.top;
+    });
+    if (typed) pass("phone: Help while typing fits above the tab bar");
+    else fail("phone: Help while typing does not fit");
+    await tap('.tu [data-tu="close"]');
+    await pg.waitForTimeout(300);
+    await pg.evaluate(() => App.navigate("settings"));
+    await pg.waitForTimeout(500);
+    await tap("#btn-tutorial");
+    await pg.waitForTimeout(400);
+    if (await pg.evaluate(() => Tutorial.isOpen() && document.querySelector(".tu").dataset.step === "welcome")) pass("phone: Settings starts the tutorial");
+    else fail("phone: Settings does not start the tutorial");
+    await tap('.tu [data-tu="close"]');
+    await pg.waitForTimeout(300);
     if (errors.length) errors.forEach((e) => fail("page error: " + e));
     await ctx.close();
 
@@ -156,6 +268,8 @@ const REACH = `(sel) => {
     await p2.goto(url);
     await p2.waitForFunction(() => typeof App !== "undefined" && App.state && document.querySelector("#tabs .tab-btn"), null, { timeout: 20000 });
     await p2.waitForTimeout(600);
+    const click = (sel) => p2.click(sel, { timeout: 4000 }).catch((e) => fail(`PC: ${sel} cannot be clicked: ${e.message.split("\n")[0]}`));
+    await checkTour(p2, "PC", click);
     const railTabs = await p2.evaluate(() => TABS.map((t) => t.id));
     const count = await p2.locator("#tabs .tab-btn").count();
     for (let i = 0; i < count; i++) {
@@ -164,6 +278,13 @@ const REACH = `(sel) => {
       if ((await p2.evaluate(() => App.state.tab)) !== railTabs[i]) fail(`side menu "${railTabs[i]}" did not open its page`);
     }
     if (count !== railTabs.length) fail(`side menu shows ${count} of ${railTabs.length} pages`);
+    let helpedPc = 0;
+    for (const id of railTabs) {
+      await p2.evaluate((t) => App.navigate(t), id);
+      await p2.waitForTimeout(400);
+      if (await checkHelp(p2, "PC", id, click)) helpedPc++;
+    }
+    if (helpedPc === railTabs.length) pass(`PC: Help explains each of the ${helpedPc} pages`);
     if (!(await p2.isVisible(".m-tabs"))) pass(`wide screen: side menu works (${railTabs.length} pages), no tab bar`);
     else fail("wide screen shows the phone tab bar");
     await pc.close();

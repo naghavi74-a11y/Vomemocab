@@ -44,6 +44,8 @@ module.exports = async function checkUpdates(distDir, pass, fail) {
       await pg.waitForFunction(() => typeof App !== "undefined" && App.state && document.querySelector(".m-tabs [data-tab]"), null, { timeout: 20000 });
       return pg;
     };
+    // Someone new sees the tutorial first; here it is about what comes after.
+    await ctx.addInitScript(() => localStorage.setItem("vmTutorial", "1"));
     const has = (pg, n) =>
       pg
         .waitForFunction((v) => document.querySelector('meta[name="test-version"]')?.content === String(v) && typeof App !== "undefined" && App.state && document.querySelector(".m-tabs [data-tab]"), n, { timeout: 25000 })

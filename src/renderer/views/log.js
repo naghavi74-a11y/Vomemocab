@@ -10,7 +10,7 @@ window.Views.log = {
     root.appendChild(container);
 
     container.innerHTML = `
-      <div style="display:flex; align-items:center; justify-content:space-between;">
+      <div style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px 14px;">
         <h1>Activity log</h1>
         <div class="btn-row">
           <label class="checkbox-row" style="border:none;padding:0;">
