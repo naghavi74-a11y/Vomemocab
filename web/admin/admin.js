@@ -1,6 +1,6 @@
-// The owner's AI-key page: sign in with an email code, then save the API keys
-// of the AI companies, choose the model every user gets, and set the daily
-// limit. It talks only to the app's server (Supabase "admin" function); keys
+// The owner's AI-key page: sign in with an email code, then keep a list of API
+// keys. Key 1 answers every user; when it runs out, the next one takes over.
+// The page talks only to the app's server (Supabase "admin" function); keys
 // never come back to the page, only their last 4 characters.
 (function () {
   "use strict";
@@ -148,242 +148,416 @@
   }
 
   // ---------------- the dashboard ----------------
-  const ui = { st: null, pick: null, models: [], freeOnly: false, busy: "", msg: null };
+  const $ = (id) => document.getElementById(id);
+  const ui = { st: null, form: null, busy: null, ask: null, note: null };
+  // busy: { id, what } while a key is checked or moved; ask: the key about to be
+  // removed; note: a message under the list; form: the open "add / change" form.
+
+  const STATUS = {
+    ok: ["good", "Ready"],
+    new: ["good", "Ready"],
+    empty: ["bad", "Out of credit"],
+    daily: ["mid", "Today's limit reached"],
+    busy: ["mid", "Too many requests"],
+    refused: ["bad", "Key refused"],
+    model: ["bad", "Model not available"],
+    down: ["mid", "Not answering"],
+    small: ["mid", "Long requests fail"],
+  };
+  const company = (id) => ui.st.providers.find((p) => p.id === id) || { id, label: id, keyPlaceholder: "" };
+  const shortName = (id) => company(id).label.replace(/ \(.*\)$/, "");
+  const works = (k) => ["ok", "new", "small"].includes(k.status);
+  const clock = (iso) => new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  const banner = (n) => (n ? `<div class="banner ${n.kind}" role="status"><span>${esc(n.text)}</span></div>` : "");
+  const ARROW = (d) =>
+    `<svg width="14" height="14" viewBox="0 0 7 7" shape-rendering="crispEdges" aria-hidden="true" ${d ? 'style="transform:scaleY(-1)"' : ""}><path d="M3 0h1v7H3zM2 1h1v1H2zM4 1h1v1H4zM1 2h1v1H1zM5 2h1v1H5zM0 3h1v1H0zM6 3h1v1H6z" fill="currentColor"/></svg>`;
 
   async function load() {
     renderWho();
     main.innerHTML = `<p class="muted"><span class="spinner"></span> Loading…</p>`;
     try {
       ui.st = await call("state");
-      ui.pick = ui.pick || ui.st.settings.provider || ui.st.providers[0].id;
-      render();
+      ui.form = ui.st.list.length ? null : newForm();
+      main.innerHTML = `
+        <h1>AI keys</h1>
+        <p class="muted">The AI every Vomemocab user gets. Users never see these keys.</p>
+        <div class="card" id="c-now"></div>
+        <div class="card" id="c-list"></div>
+        <div class="card" id="c-form"></div>
+        <div class="card" id="c-limit"></div>`;
+      renderAll();
+      renderLimit();
     } catch (e) {
       if (session) main.innerHTML = `<div class="banner error">${esc(e.message)}</div>`;
     }
   }
+  function renderAll() {
+    renderNow();
+    renderList();
+    renderForm();
+  }
 
-  function render() {
-    const st = ui.st;
-    const s = st.settings;
-    const p = st.providers.find((x) => x.id === ui.pick) || st.providers[0];
-    const saved = st.keys[p.id];
-    const inUse = st.providers.find((x) => x.id === s.provider);
-    const list = ui.freeOnly ? ui.models.filter((m) => m.free) : ui.models;
-    const freeCount = ui.models.filter((m) => m.free).length;
-    main.innerHTML = `
-      <h1>AI keys</h1>
-      <p class="muted">The AI every Vomemocab user gets. Users never see these keys: the app's server uses them for them.</p>
+  // ---- who is answering ----
+  function renderNow() {
+    const { list, usage } = ui.st;
+    const at = list.findIndex((k) => k.answering);
+    const k = list[at];
+    const ready = list.filter((x) => works(x) && x.model && !x.restUntil).length;
+    let b;
+    if (!list.some((x) => x.model)) b = `<div class="banner warn"><span>No AI yet. Add a key below.</span></div>`;
+    else if (at < 0)
+      b = `<div class="banner error"><span><strong>No key is working.</strong> Users can't get AI answers. Add credit or another key, then press <em>Check</em>.</span></div>`;
+    else if (at === 0 && k.status === "small")
+      b = `<div class="banner warn"><span>Key 1 is answering: <strong>${esc(k.model)}</strong> (${esc(shortName(k.provider))}), but some requests were too long for it.${list.length > 1 ? " The next key answers those." : " Add a backup key, or choose a bigger model."}</span></div>`;
+    else if (at === 0) b = `<div class="banner success"><span>Key 1 is answering: <strong>${esc(k.model)}</strong> (${esc(shortName(k.provider))}).</span></div>`;
+    else
+      b = `<div class="banner warn"><span>Key ${at === 1 ? "1 can't answer" : `1 to ${at} can't answer`} right now. <strong>Key ${at + 1} has taken over</strong>: ${esc(k.model)} (${esc(shortName(k.provider))}).</span></div>`;
+    $("c-now").innerHTML = `
+      <div class="card-title-row"><h2>Now</h2></div>
+      ${b}
+      <div class="adm-stats">
+        <div class="adm-stat"><b>${ready}</b><span>of ${list.length} keys ready</span></div>
+        <div class="adm-stat"><b>${usage.requestsToday}</b><span>AI requests today</span></div>
+        <div class="adm-stat"><b>${usage.usersToday}</b><span>people used AI today</span></div>
+        <div class="adm-stat"><b>${usage.accounts == null ? "–" : usage.accounts}</b><span>accounts</span></div>
+      </div>`;
+  }
 
-      <div class="card">
-        <div class="card-title-row"><h2>In use</h2></div>
-        ${
-          s.provider && s.model
-            ? `<div class="banner success" style="margin-bottom:14px;"><span>Everyone uses <strong>${esc(s.model)}</strong> via ${esc(inUse ? inUse.label : s.provider)}.</span></div>`
-            : `<div class="banner warn" style="margin-bottom:14px;"><span>No AI chosen yet. Save a key below, pick a model and press <em>Use this model for everyone</em>.</span></div>`
-        }
-        <div class="adm-stats">
-          <div class="adm-stat"><b>${st.usage.requestsToday}</b><span>AI requests today</span></div>
-          <div class="adm-stat"><b>${st.usage.usersToday}</b><span>people used AI today</span></div>
-          <div class="adm-stat"><b>${st.usage.accounts == null ? "–" : st.usage.accounts}</b><span>accounts</span></div>
-        </div>
-        <div class="adm-inline" style="margin-top:16px;">
-          <div class="field"><label for="limit">AI requests per person per day</label>
-            <input id="limit" type="number" min="1" max="10000" value="${esc(s.daily_limit)}" /></div>
-          <button class="secondary" id="btn-limit">Save limit</button>
-        </div>
-        <p class="muted" style="margin-top:6px;font-size:12px;">A study sheet or a chat reply is one request. An exam or a day's practice takes several.</p>
+  // ---- the keys, in order ----
+  function rowHtml(k, i, n) {
+    const busy = ui.busy && ui.busy.id === k.id ? ui.busy.what : "";
+    const off = ui.busy ? "disabled" : "";
+    const [tone, text] = !k.model ? ["mid", "No model chosen"] : k.answering && k.status !== "small" ? ["now", "Answering now"] : STATUS[k.status] || STATUS.down;
+    const failed = k.model && !works(k);
+    const why = failed || (k.model && k.status === "small");
+    return `<li class="adm-item ${k.answering ? "is-now" : ""} ${failed ? "is-off" : ""}" data-id="${esc(k.id)}">
+      <span class="adm-n" aria-label="Key ${i + 1}">${i + 1}</span>
+      <div class="adm-what">
+        <strong>${esc(k.model || shortName(k.provider)).replace(/\//g, "/<wbr>")}</strong>
+        <span class="muted">${esc(shortName(k.provider))} · …${esc(k.last4)}${k.model ? ` · ${k.usedToday} answer${k.usedToday === 1 ? "" : "s"} today` : ""}</span>
       </div>
-
-      <div class="card">
-        <div class="card-title-row"><h2>API keys</h2></div>
-        ${
-          Object.keys(st.keys).length
-            ? `<div class="adm-keys">${st.providers
-                .filter((x) => st.keys[x.id])
-                .map(
-                  (x) => `<div class="adm-key ${x.id === s.provider ? "in-use" : ""}">
-                    <span class="k-name">${esc(x.label)}</span>
-                    ${x.id === s.provider ? `<span class="pill">in use</span>` : ""}
-                    <span class="k-tail">…${esc(st.keys[x.id].last4)}</span>
-                  </div>`
-                )
-                .join("")}</div>`
-            : `<p class="muted">No keys saved yet.</p>`
-        }
+      <span class="adm-pill ${tone}">${text}</span>
+      <div class="adm-move">
+        <button class="secondary" data-do="up" aria-label="Move key ${i + 1} up" title="Move up" ${off || (i === 0 ? "disabled" : "")}>${ARROW(0)}</button>
+        <button class="secondary" data-do="down" aria-label="Move key ${i + 1} down" title="Move down" ${off || (i === n - 1 ? "disabled" : "")}>${ARROW(1)}</button>
       </div>
+      ${
+        why
+          ? `<p class="adm-why">${esc(shortName(k.provider))} answered: “${esc((k.error || "").slice(0, 200))}” ${k.status === "small" ? "It still answers shorter requests." : k.restUntil ? `Next try at ${clock(k.restUntil)}.` : "It is tried again with the next request."}</p>`
+          : ""
+      }
+      ${
+        ui.ask === k.id
+          ? `<div class="adm-ask"><span>Remove key ${i + 1}?${n === 1 ? " Users will have no AI." : ""}</span>
+               <button class="danger" data-do="yes">Remove the key</button><button class="secondary" data-do="no">Keep it</button></div>`
+          : `<div class="adm-acts">
+               ${k.model ? `<button class="secondary" data-do="check" ${off}>${busy === "check" ? '<span class="spinner"></span> Checking…' : "Check"}</button>` : ""}
+               <button class="secondary" data-do="change" ${off}>${k.model ? "Change" : "Choose a model"}</button>
+               <button class="danger" data-do="remove" ${off}>Remove</button></div>`
+      }
+    </li>`;
+  }
 
-      <div class="card">
-        <div class="card-title-row"><h2>Add or change a key</h2></div>
-        <div class="field">
-          <label for="provider-select">AI company</label>
-          <select id="provider-select">
-            ${st.providers
-              .map((x) => `<option value="${x.id}" ${x.id === p.id ? "selected" : ""}>${esc(x.label)}${st.keys[x.id] ? " — key saved" : ""}</option>`)
-              .join("")}
-          </select>
-        </div>
+  function renderList(focus) {
+    const { list } = ui.st;
+    $("c-list").innerHTML = `
+      <div class="card-title-row"><h2>Your keys</h2></div>
+      ${
+        list.length
+          ? `<p class="muted">Key 1 answers first. When a key runs out of credit or fails, the next one takes over.</p>
+             <ol class="adm-list">${list.map((k, i) => rowHtml(k, i, list.length)).join("")}</ol>`
+          : `<p class="muted">No keys yet.</p>`
+      }
+      <div class="adm-note">${banner(ui.note)}</div>
+      ${list.length && !ui.form ? `<div class="btn-row"><button class="primary" id="btn-add">Add a backup key</button></div>` : ""}`;
+    $("c-list").querySelectorAll("[data-do]").forEach((b) =>
+      b.addEventListener("click", () => act(b.dataset.do, b.closest("[data-id]").dataset.id))
+    );
+    if ($("btn-add"))
+      $("btn-add").addEventListener("click", () => {
+        ui.form = newForm();
+        ui.note = null;
+        renderList();
+        renderForm(true);
+      });
+    if (focus) {
+      const row = [...$("c-list").querySelectorAll("[data-id]")].find((x) => x.dataset.id === focus.id);
+      const el = row && focus.do.map((d) => row.querySelector(`[data-do="${d}"]:not(:disabled)`)).find(Boolean);
+      if (el) el.focus();
+    }
+  }
+
+  async function act(what, id) {
+    const { list } = ui.st;
+    const i = list.findIndex((k) => k.id === id);
+    const k = list[i];
+    if (!k) return;
+    ui.note = null;
+    if (what === "remove" || what === "no") {
+      ui.ask = what === "remove" ? id : null;
+      return renderList({ id, do: [what === "remove" ? "no" : "remove"] });
+    }
+    if (what === "change") {
+      ui.ask = null;
+      ui.form = newForm(k);
+      renderList();
+      renderForm(true);
+      return loadModels();
+    }
+    ui.busy = { id, what };
+    let args = { id };
+    let action = what;
+    if (what === "yes") action = "remove";
+    if (what === "up" || what === "down") {
+      action = "order";
+      const ids = list.map((x) => x.id);
+      const to = i + (what === "up" ? -1 : 1);
+      ids.splice(to, 0, ids.splice(i, 1)[0]);
+      args = { ids };
+      list.splice(to, 0, list.splice(i, 1)[0]);
+    }
+    if (what === "yes") ui.ask = null;
+    renderList({ id, do: [what] });
+    try {
+      const r = await call(action, args);
+      ui.st = r.state;
+      if (what === "check")
+        ui.note = r.works
+          ? { kind: "success", text: `Key ${i + 1} works: ${k.model} answered in ${r.seconds} s.` }
+          : { kind: "error", text: `Key ${i + 1} does not work${works(ui.st.list.find((x) => x.id === id) || k) ? `: ${r.message}` : "."}` }; // the list shows the reason
+      if (what === "yes") {
+        ui.note = { kind: "success", text: `Key ${i + 1} removed.` };
+        if (ui.form && ui.form.id === id) ui.form = null;
+        if (!ui.st.list.length) ui.form = newForm();
+      }
+    } catch (e) {
+      ui.note = { kind: "error", text: e.message };
+      try {
+        ui.st = await call("state");
+      } catch (e2) {
+        /* the message above is enough */
+      }
+    }
+    ui.busy = null;
+    if (!$("c-list")) return;
+    renderNow();
+    renderList({ id, do: what === "up" ? ["up", "down"] : what === "down" ? ["down", "up"] : [what] });
+    if (what === "yes") renderForm();
+  }
+
+  // ---- add or change a key ----
+  function newForm(k) {
+    return {
+      id: k ? k.id : null,
+      provider: k ? k.provider : ui.st.providers[0].id,
+      fromId: "",
+      key: "",
+      baseUrl: k ? k.baseUrl : "",
+      model: k ? k.model || "" : "",
+      models: [],
+      manual: false,
+      freeOnly: false,
+      busy: "",
+      note: null,
+    };
+  }
+
+  function renderForm(show) {
+    const f = ui.form;
+    const card = $("c-form");
+    card.hidden = !f;
+    if (!f) return void (card.innerHTML = "");
+    const { list } = ui.st;
+    const p = company(f.provider);
+    const old = f.id ? list.find((k) => k.id === f.id) : null;
+    const same = f.id ? [] : list.filter((k, i) => k.provider === p.id && list.findIndex((x) => x.provider === p.id && x.last4 === k.last4) === i);
+    const free = f.models.filter((m) => m.free).length;
+    const shown = f.freeOnly ? f.models.filter((m) => m.free) : f.models;
+    const off = f.busy ? "disabled" : "";
+    card.innerHTML = `
+      <div class="card-title-row"><h2>${old ? `Change key ${list.indexOf(old) + 1}` : list.length ? "Add a backup key" : "Add your first key"}</h2></div>
+      ${
+        old
+          ? `<p class="muted" style="margin-bottom:12px;">${esc(p.label)}</p>`
+          : `<div class="field"><label for="f-provider">AI company</label>
+               <select id="f-provider" ${off}>${ui.st.providers.map((x) => `<option value="${esc(x.id)}" ${x.id === p.id ? "selected" : ""}>${esc(x.label)}</option>`).join("")}</select></div>`
+      }
+      ${same.length && !f.fromId ? `<div class="banner info" style="margin-bottom:14px;"><span>You already have a key from ${esc(shortName(p.id))}. Keys from the same account share one credit balance, so a key from another company is a safer backup.</span></div>` : ""}
+      ${
+        same.length
+          ? `<div class="field"><label for="f-from">Key</label>
+               <select id="f-from" ${off}><option value="">A new key</option>${same.map((k) => `<option value="${esc(k.id)}" ${f.fromId === k.id ? "selected" : ""}>Saved key …${esc(k.last4)}, with another model</option>`).join("")}</select></div>`
+          : ""
+      }
+      ${
+        p.needsBaseUrl && !f.fromId
+          ? `<div class="field"><label for="f-base">Server address</label>
+               <input id="f-base" type="text" autocapitalize="off" spellcheck="false" placeholder="https://your-ai-service.com/v1" value="${esc(f.baseUrl)}" ${off} /></div>`
+          : ""
+      }
+      ${
+        f.fromId
+          ? ""
+          : `<div class="field"><label for="f-key">API key</label>
+               <input id="f-key" type="password" autocomplete="off" placeholder="${esc(old ? `…${old.last4} (saved, type to replace)` : p.keyPlaceholder || "")}" value="${esc(f.key)}" ${off} />
+               <p class="muted adm-hint">${esc(p.keyHint || "")} ${p.consoleUrl ? `<a href="${esc(p.consoleUrl)}" target="_blank" rel="noopener">Get a key</a>` : ""}</p></div>`
+      }
+      ${
+        f.models.length
+          ? `<div class="field"><label for="f-model">Model (${f.models.length} available${free ? `, ${free} free` : ""})</label>
+               ${free ? `<label class="option-label" style="margin-bottom:8px;"><input type="checkbox" id="f-free" ${f.freeOnly ? "checked" : ""} ${off} /><span>Show only free models</span></label>` : ""}
+               <select id="f-model" ${off}><option value="">Choose a model</option>${shown.map((m) => `<option value="${esc(m.id)}" ${m.id === f.model ? "selected" : ""}>${esc(m.label || m.id)}${m.free ? " — FREE" : ""}</option>`).join("")}</select></div>`
+          : f.manual
+          ? `<div class="field"><label for="f-model">Model name</label>
+               <input id="f-model" type="text" autocapitalize="off" spellcheck="false" value="${esc(f.model)}" ${off} /></div>`
+          : ""
+      }
+      <div class="adm-note">${banner(f.note)}</div>
+      <div class="btn-row">
         ${
-          p.needsBaseUrl
-            ? `<div class="field"><label for="baseurl-input">Server address</label>
-                 <input id="baseurl-input" type="text" placeholder="https://your-ai-service.com/v1" value="${esc(saved ? saved.baseUrl : "")}" /></div>`
-            : ""
+          f.models.length || f.manual
+            ? `<button class="primary" id="f-save" ${off}>${f.busy === "save" ? '<span class="spinner"></span> Testing…' : old ? "Test and save" : "Test and add"}</button>`
+            : `<button class="primary" id="f-load" ${off}>${f.busy === "load" ? '<span class="spinner"></span> Loading models…' : "Load models"}</button>`
         }
-        <div class="field">
-          <label for="key-input">API key for ${esc(p.label)}</label>
-          <input id="key-input" type="password" autocomplete="off"
-            placeholder="${esc(saved ? `•••• ${saved.last4} (saved — type to replace)` : p.keyPlaceholder)}" />
-          <p class="muted" style="margin-top:6px;font-size:12px;">${esc(p.keyHint || "")}
-            ${p.consoleUrl ? `<a href="${esc(p.consoleUrl)}" target="_blank" rel="noopener" style="color:var(--accent);">Get a key</a>` : ""}</p>
-        </div>
-        <div class="btn-row">
-          <button class="secondary" id="btn-save">${ui.busy === "save" ? '<span class="spinner"></span> Loading models…' : "Save key &amp; load models"}</button>
-          ${saved && p.id !== s.provider && !ui.forget ? `<button class="danger" id="btn-forget">Forget this key</button>` : ""}
-        </div>
-        ${
-          ui.forget && saved
-            ? `<div class="card" id="forget-ask" style="margin-top:14px;"><p style="margin:0 0 12px;">Forget the key for ${esc(p.label)}?</p>
-                 <div class="btn-row"><button class="danger" id="btn-forget-yes">Forget the key</button>
-                   <button class="secondary" id="btn-forget-no">Keep it</button></div></div>`
-            : ""
-        }
-        ${
-          ui.models.length
-            ? `<div class="field" style="margin-top:18px;">
-                 <label for="model-select">Model (${ui.models.length} available${freeCount ? `, ${freeCount} free` : ""})</label>
-                 ${
-                   freeCount
-                     ? `<label class="option-label" style="margin-bottom:8px;"><input type="checkbox" id="free-only" ${ui.freeOnly ? "checked" : ""} />
-                        <span>Show only free models</span></label>`
-                     : ""
-                 }
-                 <select id="model-select">
-                   ${list
-                     .map(
-                       (m) =>
-                         `<option value="${esc(m.id)}" ${m.id === (s.provider === p.id ? s.model : null) ? "selected" : ""}>${esc(m.label || m.id)}${m.free ? " — FREE" : ""}</option>`
-                     )
-                     .join("")}
-                 </select>
-               </div>
-               <div class="btn-row">
-                 <button class="primary" id="btn-use">${ui.busy === "use" ? '<span class="spinner"></span> Testing…' : "Use this model for everyone"}</button>
-               </div>
-               <p class="muted" style="margin-top:6px;font-size:12px;">The model answers a short test first; it is used only if it works.</p>`
-            : ui.manual && saved
-            ? `<div class="field" style="margin-top:18px;"><label for="model-select">Model name</label>
-                 <input id="model-select" type="text" autocapitalize="off" spellcheck="false" value="${esc(s.provider === p.id ? s.model : "")}" /></div>
-               <div class="btn-row"><button class="primary" id="btn-use">${ui.busy === "use" ? '<span class="spinner"></span> Testing…' : "Use this model for everyone"}</button></div>`
-            : ""
-        }
-        <div id="msg" style="margin-top:12px;">${ui.msg ? `<div class="banner ${ui.msg.kind}">${esc(ui.msg.text)}</div>` : ""}</div>
+        ${list.length ? `<button class="secondary" id="f-cancel" ${off}>Cancel</button>` : ""}
       </div>`;
 
-    const $ = (id) => document.getElementById(id);
-    const say = (kind, text) => {
-      ui.msg = { kind, text };
-      $("msg").innerHTML = `<div class="banner ${kind}">${esc(text)}</div>`;
+    const reset = () => Object.assign(f, { models: [], manual: false, note: null, model: old ? f.model : "" });
+    const on = (id, ev, fn) => $(id) && $(id).addEventListener(ev, fn);
+    on("f-provider", "change", (e) => {
+      Object.assign(f, { provider: e.target.value, fromId: "", key: "", baseUrl: "" });
+      reset();
+      renderForm();
+      $("f-provider").focus();
+    });
+    on("f-from", "change", (e) => {
+      f.fromId = e.target.value;
+      f.key = "";
+      reset();
+      renderForm();
+      if (f.fromId) loadModels();
+    });
+    // A different key or address needs its own list of models.
+    const typed = (field) => (e) => {
+      f[field] = e.target.value.trim();
+      if (!f.models.length && !f.manual) return;
+      const at = e.target.selectionStart;
+      reset();
+      renderForm();
+      const box = $(field === "key" ? "f-key" : "f-base");
+      box.focus();
+      box.setSelectionRange(at, at);
     };
-    $("provider-select").addEventListener("change", (e) => {
-      ui.pick = e.target.value;
-      ui.forget = false;
-      ui.models = [];
-      ui.manual = false;
-      ui.msg = null;
-      render();
-      if (ui.st.keys[ui.pick]) loadModels();
+    on("f-key", "input", typed("key"));
+    on("f-base", "input", typed("baseUrl"));
+    for (const id of ["f-key", "f-base"]) on(id, "keydown", (e) => e.key === "Enter" && $("f-load") && loadModels());
+    on("f-free", "change", (e) => {
+      f.freeOnly = e.target.checked;
+      renderForm();
+      $("f-free").focus();
     });
-    $("btn-save").addEventListener("click", async () => {
-      const key = $("key-input").value.trim();
-      const baseUrl = $("baseurl-input") ? $("baseurl-input").value.trim() : "";
-      if (!key && !saved) return say("error", "Paste the API key first.");
-      ui.busy = "save";
-      ui.msg = null;
-      render();
-      try {
-        const r = await call("saveKey", { provider: p.id, key, baseUrl });
-        ui.st = r.state;
-        ui.models = r.models || [];
-        ui.manual = !ui.models.length;
-        ui.msg = { kind: "success", text: ui.manual ? `Key saved. ${r.warning || "Type the model's name."}` : `Key saved. ${ui.models.length} models found — pick one below.` };
-      } catch (e) {
-        ui.msg = { kind: "error", text: e.message };
-      }
-      ui.busy = "";
-      render();
+    on("f-model", "input", (e) => (f.model = e.target.value.trim()));
+    on("f-load", "click", loadModels);
+    on("f-save", "click", save);
+    on("f-cancel", "click", () => {
+      ui.form = null;
+      renderForm();
+      renderList();
     });
-    if ($("btn-forget"))
-      $("btn-forget").addEventListener("click", () => {
-        ui.forget = true;
-        ui.msg = null;
-        render();
-        $("btn-forget-no").focus();
-      });
-    if ($("btn-forget-no"))
-      $("btn-forget-no").addEventListener("click", () => {
-        ui.forget = false;
-        render();
-        $("btn-forget").focus();
-      });
-    if ($("btn-forget-yes"))
-      $("btn-forget-yes").addEventListener("click", async () => {
-        ui.forget = false;
-        try {
-          const r = await call("deleteKey", { provider: p.id });
-          ui.st = r.state;
-          ui.models = [];
-          ui.msg = { kind: "success", text: "Key removed." };
-        } catch (e) {
-          ui.msg = { kind: "error", text: e.message };
-        }
-        render();
-      });
-    if ($("free-only"))
-      $("free-only").addEventListener("change", (e) => {
-        ui.freeOnly = e.target.checked;
-        render();
-      });
-    if ($("btn-use"))
-      $("btn-use").addEventListener("click", async () => {
-        const model = $("model-select").value.trim();
-        ui.busy = "use";
-        ui.msg = null;
-        render();
-        try {
-          const r = await call("use", { provider: p.id, model });
-          ui.st = r.state;
-          ui.msg = { kind: "success", text: `${model} answered in ${r.seconds} s. Everyone now uses it.` };
-        } catch (e) {
-          ui.msg = { kind: "error", text: `${model} did not work: ${e.message}` };
-        }
-        ui.busy = "";
-        render();
-      });
-    $("btn-limit").addEventListener("click", async () => {
-      try {
-        const r = await call("limit", { dailyLimit: $("limit").value });
-        ui.st = r.state;
-        ui.msg = { kind: "success", text: "Daily limit saved." };
-      } catch (e) {
-        ui.msg = { kind: "error", text: e.message };
-      }
-      render();
-    });
+    if (show) {
+      card.scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+      const first = $("f-provider") || $("f-key");
+      if (first) first.focus({ preventScroll: true });
+    }
   }
+
+  const formArgs = (f) => ({ id: f.id || undefined, provider: f.provider, fromId: f.fromId || undefined, key: f.key, baseUrl: f.baseUrl, model: f.model });
 
   async function loadModels() {
-    ui.busy = "save";
-    render();
-    try {
-      const r = await call("models", { provider: ui.pick });
-      ui.models = r.models || [];
-    } catch (e) {
-      ui.msg = { kind: "error", text: e.message };
+    const f = ui.form;
+    if (!f.id && !f.fromId && !f.key) {
+      f.note = { kind: "error", text: "Paste the API key first." };
+      return renderForm();
     }
-    ui.busy = "";
-    render();
+    f.busy = "load";
+    f.note = null;
+    renderForm();
+    try {
+      const r = await call("models", formArgs(f));
+      f.models = r.models || [];
+      f.manual = !f.models.length;
+      if (f.manual) f.note = { kind: "info", text: r.warning || "Type the model's name." };
+      else if (f.model && !f.models.some((m) => m.id === f.model)) f.models.unshift({ id: f.model, label: f.model });
+    } catch (e) {
+      f.note = { kind: "error", text: e.message };
+    }
+    f.busy = "";
+    if (ui.form === f && $("c-form")) renderForm();
   }
 
+  async function save() {
+    const f = ui.form;
+    if (!f.model) {
+      f.note = { kind: "error", text: f.manual ? "Type the model's name." : "Choose a model first." };
+      return renderForm();
+    }
+    f.busy = "save";
+    f.note = null;
+    renderForm();
+    try {
+      const r = await call("save", formArgs(f));
+      ui.st = r.state;
+      const n = f.id ? ui.st.list.findIndex((k) => k.id === f.id) + 1 : ui.st.list.length;
+      ui.note = { kind: "success", text: `${f.model} answered in ${r.seconds} s. ${f.id ? `Key ${n} is saved.` : n === 1 ? "It is key 1 and answers everyone now." : `It is key ${n} now.`}` };
+      ui.form = null;
+      if ($("c-list")) renderAll();
+      return;
+    } catch (e) {
+      f.note = { kind: "error", text: e.message };
+    }
+    f.busy = "";
+    if ($("c-form")) renderForm();
+  }
+
+  // ---- the daily limit ----
+  function renderLimit(note) {
+    $("c-limit").innerHTML = `
+      <div class="card-title-row"><h2>Daily limit</h2></div>
+      <div class="adm-inline">
+        <div class="field"><label for="limit">AI requests per person per day</label>
+          <input id="limit" type="number" min="1" max="10000" value="${esc(ui.st.settings.daily_limit)}" /></div>
+        <button class="secondary" id="btn-limit">Save limit</button>
+      </div>
+      <p class="muted adm-hint">A study sheet or a chat reply is one request. An exam or a day's practice takes several.</p>
+      <div class="adm-note">${banner(note)}</div>`;
+    $("btn-limit").addEventListener("click", async () => {
+      try {
+        ui.st = (await call("limit", { dailyLimit: $("limit").value })).state;
+        renderLimit({ kind: "success", text: "Daily limit saved." });
+      } catch (e) {
+        if ($("c-limit")) $("c-limit").querySelector(".adm-note").innerHTML = banner({ kind: "error", text: e.message });
+      }
+    });
+  }
+
+  // The list follows what happens with the keys while the page is open.
+  setInterval(async () => {
+    if (!session || !ui.st || !$("c-list") || ui.busy || ui.ask || document.visibilityState !== "visible") return;
+    const before = ui.st;
+    try {
+      const st = await call("state");
+      if (ui.st !== before || ui.busy || ui.ask || !$("c-list")) return;
+      ui.st = st;
+      const on = document.activeElement && document.activeElement.closest("#c-list [data-id]");
+      const doing = on && document.activeElement.dataset.do;
+      renderNow();
+      renderList(on ? { id: on.dataset.id, do: [doing] } : null);
+    } catch (e) {
+      /* the next round tries again */
+    }
+  }, 30000);
+
   if (!CFG.url) main.innerHTML = `<div class="banner error">The app's server address is missing.</div>`;
-  else if (session) load().then(() => ui.st && ui.st.settings.provider && ui.st.keys[ui.pick] && loadModels());
+  else if (session) load();
   else renderSignIn();
 })();
