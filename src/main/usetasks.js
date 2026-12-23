@@ -204,10 +204,11 @@ async function generateReading() {
   const targets = pickTargets(k.words);
   if (targets.length < k.min) return { error: `You need at least ${k.min} practised words with a study sheet for a reading passage.` };
   const user = `Target words (use each once, in the sense given):\n${targetList(targets)}`;
-  let data = await ai.callJson({ system: prompts.getPrompt("use_reading"), user, schema: READING_SCHEMA, maxTokens: 4000 });
+  let data = await ai.callJson({ feature: "tasks", system: prompts.getPrompt("use_reading"), user, schema: READING_SCHEMA, maxTokens: 4000 });
   let chk = checkReading(data, targets);
   if (chk.problems.length) {
     data = await ai.callJson({
+      feature: "tasks",
       system: prompts.getPrompt("use_reading"),
       user: `${user}\n\nYour previous version broke these rules — write the whole passage and questions again, fixing them:\n- ${chk.problems.join("\n- ")}`,
       schema: READING_SCHEMA,
@@ -248,10 +249,10 @@ async function generateTask(kind) {
     }
     return bad;
   };
-  let data = await ai.callJson({ system, user, schema: TASK_SCHEMA, maxTokens: 1500 });
+  let data = await ai.callJson({ feature: "tasks", system, user, schema: TASK_SCHEMA, maxTokens: 1500 });
   let bad = leaks(data);
   if (bad.length) {
-    data = await ai.callJson({ system, user: `${user}\n\nFix these problems and write it again:\n- ${bad.join("\n- ")}`, schema: TASK_SCHEMA, maxTokens: 1500 });
+    data = await ai.callJson({ feature: "tasks", system, user: `${user}\n\nFix these problems and write it again:\n- ${bad.join("\n- ")}`, schema: TASK_SCHEMA, maxTokens: 1500 });
     bad = leaks(data);
   }
   // Drop any word that still leaks; keep the task if enough remain.
@@ -369,7 +370,7 @@ async function submitTask(kind, text) {
     t.targets.map((x) => `- ${x.word}: ${x.idea}`).join("\n") +
     `\n\n${mistakes.knownTopicsText()}` +
     `\n\nThe learner's answer:\n${answer}`;
-  const m = await ai.callJson({ system: prompts.getPrompt("use_marking"), user, schema: MARK_SCHEMA, maxTokens: 3500 });
+  const m = await ai.callJson({ feature: "mark", system: prompts.getPrompt("use_marking"), user, schema: MARK_SCHEMA, maxTokens: 3500 });
   const words = t.targets.map((x) => {
     const r = ((m && m.words) || []).find((y) => String(y.word || "").toLowerCase() === x.word.toLowerCase()) || {};
     const form = findForm(answer, x.word);
@@ -441,6 +442,7 @@ async function fillRegister(limit = 60) {
   registerBusy = true;
   try {
     const data = await ai.callJson({
+      feature: "auto",
       system: prompts.getPrompt("register_classify"),
       user: todo.map(({ w, info }) => `- ${headword(w.word)}${info && info.meaning ? `: ${info.meaning}` : ""}`).join("\n"),
       schema: {

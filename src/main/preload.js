@@ -144,6 +144,7 @@ contextBridge.exposeInMainWorld("api", {
   inboxAddSentence: (payload) => ipcRenderer.invoke("inbox:addSentence", payload),
   inboxAddText: (payload) => ipcRenderer.invoke("inbox:addText", payload),
   // v32: account
+  accountPlan: () => ipcRenderer.invoke("account:plan"),
   accountStatus: () => ipcRenderer.invoke("account:status"),
   accountSendCode: (email) => ipcRenderer.invoke("account:sendCode", email),
   accountVerify: (payload) => ipcRenderer.invoke("account:verify", payload),

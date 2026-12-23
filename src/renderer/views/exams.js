@@ -936,14 +936,18 @@ function moreHtml(m, ctx) {
     </div>`;
 }
 
-function wireExplainMore(view, exam) {
+async function wireExplainMore(view, exam) {
   const { body, ctx } = view;
+  // v34: an account without "Explain more" keeps the explanations it already has.
+  const acc = window.api.accountStatus ? await window.api.accountStatus() : null;
+  const off = !!(acc && acc.usesAccountAi && acc.plan && acc.plan.off && acc.plan.off.explain);
   body.querySelectorAll(".more-btn").forEach((btn) => {
     const i = Number(btn.dataset.qi);
     const card = btn.closest(".correction-card");
     const slot = card.querySelector(".more-slot");
     const lab = btn.querySelector(".more-lab");
     const c = (exam.corrections || []).find((x) => x.questionIndex === i) || {};
+    if (off && !c.more) return btn.remove();
     const show = (more) => {
       slot.innerHTML = moreHtml(more, ctx);
       slot.hidden = false;
@@ -951,7 +955,8 @@ function wireExplainMore(view, exam) {
       lab.textContent = "Hide the full explanation";
       if (window.Motion && window.Motion.expand) window.Motion.expand(slot);
       const redo = slot.querySelector(".more-redo");
-      if (redo) redo.addEventListener("click", () => load(true));
+      if (redo && off) redo.remove();
+      else if (redo) redo.addEventListener("click", () => load(true));
     };
     const load = async (refresh) => {
       btn.disabled = true;

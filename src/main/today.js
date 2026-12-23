@@ -693,6 +693,7 @@ function start({ fresh = false } = {}) {
 async function checkSynonym(it, typed) {
   const data = await withTimeout(
     ai.callJson({
+      feature: "practice",
       system: prompts.getPrompt("today_synonym"),
       user: `Meaning: ${it.meaning}${it.pos ? ` (${it.pos})` : ""}\nSentence: ${it.cloze || "(none)"}\nTarget word: ${it.answer}\nThe learner typed: ${typed}`,
       schema: { type: "object", properties: { synonym: { type: "boolean" }, note: { type: "string" } }, required: ["synonym", "note"] },
@@ -710,6 +711,7 @@ async function markSentence(it, text, info) {
   const focus = it.focus && it.focus.length ? it.focus : [{ aspect: "meaning", label: "the meaning" }];
   const data = await withTimeout(
     ai.callJson({
+      feature: "practice",
       system: prompts.getPrompt("today_sentence"),
       user:
         `Target word: ${it.word}\nMeaning studied: ${it.meaning}${it.pos ? ` (${it.pos})` : ""}\n` +

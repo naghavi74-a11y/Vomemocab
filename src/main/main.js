@@ -681,6 +681,12 @@ function registerIpcHandlers() {
   const account = require("./account");
   const cloudSync = require("./cloudSync");
   ipcMain.handle("account:status", () => account.status());
+  // v34: Free or Pro, and what was used today (asked again each time Settings opens).
+  account.setHooks({ onPlanChange: () => broadcast("account:status", account.status()) });
+  ipcMain.handle("account:plan", async () => {
+    if (account.isSignedIn()) await account.aiConfig(true).catch(() => {});
+    return account.status();
+  });
   ipcMain.handle("account:sendCode", async (_evt, email) => {
     try {
       return await account.sendCode(email);
@@ -1116,10 +1122,14 @@ function registerIpcHandlers() {
     memory.refreshStatuses();
     return examOverview();
   });
-  ipcMain.handle("exam:generate", (_evt, { planId, timeLimitEnabled }) => {
+  ipcMain.handle("exam:generate", async (_evt, { planId, timeLimitEnabled }) => {
     const busy = rejectIfBusy("Generate exam");
     if (busy) return busy;
-    return startExamGeneration(planId, timeLimitEnabled);
+    // v34: an exam that today's AI cannot finish is not started.
+    const plan = examPlanner.getPlan(planId);
+    const why = plan ? await account.whyNot("exam", examEngine.estimate(plan)) : "";
+    if (why) return { error: why };
+    return rejectIfBusy("Generate exam") || startExamGeneration(planId, timeLimitEnabled);
   });
   ipcMain.handle("exam:flag", (_evt, payload) => flagQuestion(payload));
   // v28: "Explain more" on the answer sheet (AI, made once per question, then kept)

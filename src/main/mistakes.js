@@ -519,7 +519,7 @@ async function analyse() {
         .map((t) => `- ${t.title} (${t.count}×, last ${String(t.lastSeen).slice(0, 10)}): ${t.examples.slice(0, 3).map((e) => `"${e.wrong}" → "${e.right}"`).join("; ")}`)
         .join("\n") +
       `\n\nWord-choice notes:\n${ov.words.suggest.slice(0, 10).map((w) => `- ${w.word}: ${w.why}`).join("\n") || "none"}`;
-    const data = await ai.callJson({ system: prompts.getPrompt("mistake_analysis"), user, schema: ANALYSIS_SCHEMA, maxTokens: 2500 });
+    const data = await ai.callJson({ feature: "mistakes", system: prompts.getPrompt("mistake_analysis"), user, schema: ANALYSIS_SCHEMA, maxTokens: 2500 });
     const out = {
       summary: clip(data && data.summary, 1500),
       weaknesses: ((data && data.weaknesses) || []).slice(0, 5).map((w) => ({ title: clip(w.title, 120), why: clip(w.why, 400) })),
@@ -585,7 +585,7 @@ async function makeSheet(topicId) {
     `Topic: ${t.title}\nCategory: ${CATEGORY_LABEL[t.category] || t.category}\nRule as noted when marking: ${t.rule || "(none)"}\n\n` +
     `The learner's own sentences with this mistake:\n` +
     ms.map((m) => `- Sentence: ${m.sentence}\n  Wrong part: "${m.wrong_part}" → "${m.fix_part}"`).join("\n");
-  const data = await ai.callJson({ system: prompts.getPrompt("mistake_sheet"), user, schema: SHEET_SCHEMA, maxTokens: 3000 });
+  const data = await ai.callJson({ feature: "mistakes", system: prompts.getPrompt("mistake_sheet"), user, schema: SHEET_SCHEMA, maxTokens: 3000 });
   const sheet = {
     rule: clip(data && data.rule, 1500),
     yourSentences: ((data && data.yourSentences) || []).slice(0, 6).map((x) => ({ wrong: clip(x.wrong, 400), right: clip(x.right, 400), why: clip(x.why, 400) })),
@@ -720,6 +720,7 @@ async function fixStart(topicIds) {
     );
   });
   const data = await ai.callJson({
+    feature: "mistakes",
     system: prompts.getPrompt("mistake_fix_exam"),
     user: `Write the items for these ${topics.length} topic(s).\n\n${blocks.join("\n\n")}`,
     schema: FIX_SCHEMA,
@@ -802,6 +803,7 @@ async function fixAnswer({ itemId, answer }) {
   } else if (ai.isConfigured()) {
     try {
       const m = await ai.callJson({
+        feature: "mistakes",
         system: prompts.getPrompt("mistake_fix_mark"),
         user: `Topic: ${topic.title}\nTask: ${it.instruction}\nSentence given: ${it.sentence}\nModel answer: ${it.answer}\nOther accepted answers: ${it.accept.join(" | ") || "none"}\nThe learner wrote: ${a}`,
         schema: MARK_SCHEMA,

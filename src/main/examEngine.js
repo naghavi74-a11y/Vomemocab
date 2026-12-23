@@ -563,7 +563,7 @@ async function crossCheckDefinitions(items) {
     .map((it, k) => `[${k + 1}] ${it.stem}\n` + shuffled[k].map((o, j) => `  ${"ABCD"[j]}. ${o}`).join("\n"))
     .join("\n\n");
   try {
-    const data = await ai.callJson({ system: SOLVER_SYSTEM, user: text, schema: SOLVER_SCHEMA, maxTokens: 3000 });
+    const data = await ai.callJson({ feature: "exam", system: SOLVER_SYSTEM, user: text, schema: SOLVER_SCHEMA, maxTokens: 3000 });
     (data.answers || []).forEach((a) => {
       const k = Number(a.n) - 1;
       if (!(k >= 0 && k < items.length)) return;
@@ -599,6 +599,7 @@ async function runSection(section, targets, ctx) {
       : `Write ${targets.length} item(s), one per slot:`;
 
   const data = await ai.callJson({
+    feature: "exam",
     system,
     user: `${ctx.profile}${extra}\n\n${header}\n${targetLines(section, targets)}`,
     schema: def.schema,
@@ -646,6 +647,7 @@ async function runSection(section, targets, ctx) {
       .join("\n\n");
     try {
       const fix = await ai.callJson({
+        feature: "exam",
         system,
         user:
           `${ctx.profile}${extra}\n\nSome items you wrote broke the rules. Rewrite ONLY these ${failures.length} item(s), ` +
@@ -919,6 +921,15 @@ function distractorPool(examWords) {
  * Write the exam for a plan made by examPlanner (the same plan the student
  * previewed). Returns { questions, warnings }.
  */
+// v34: roughly what writing this exam takes (measured on real exams): each
+// level is one request with the learner's profile, Level 1 has a second request
+// that checks it, and some items are written again.
+function estimate(plan) {
+  const levels = Object.values(plan.levels || {}).filter((t) => t && t.length);
+  const items = levels.reduce((n, t) => n + t.length, 0);
+  return { requests: levels.length + 2, tokens: levels.length * 4500 + items * 400 + 2500 };
+}
+
 async function generate(plan) {
   const words = plan.words;
   const mode = plan.source;
@@ -1194,6 +1205,7 @@ async function explainMore(examId, questionIndex, { refresh = false } = {}) {
   const answer = (exam.answers || [])[questionIndex];
   try {
     const data = await ai.callJson({
+      feature: "explain",
       system: prompts.getPrompt("exam_explain"),
       user: `${explainItemText(q, questionIndex, answer, c)}\n\nExplain this question in full.`,
       schema: EXPLAIN_SCHEMA,
@@ -1242,6 +1254,7 @@ async function grade(exam, answers, words) {
     const ask = async (idxs) => {
       const text = idxs.map((i) => aiItemText(questions[i], i, String(answers[i] || "").trim())).join("\n\n");
       return ai.callJson({
+        feature: "mark",
         system: prompts.getPrompt("grading"),
         user: `${profile}\n\n${idxs.some((i) => questions[i].section === "writing") ? `${mistakes.knownTopicsText()}\n\n` : ""}Mark these ${idxs.length} item(s):\n\n${text}`,
         schema: GRADE_SCHEMA,
@@ -1327,6 +1340,7 @@ module.exports = {
   grade,
   computeScore,
   explainMore,
+  estimate,
   importanceScore,
   weakDimensions,
   FOCUS_ROTATION,

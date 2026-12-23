@@ -1,5 +1,8 @@
-// The owner's AI-key page: sign in with an email code, then keep a list of API
-// keys. Key 1 answers every user; when it runs out, the next one takes over.
+// The owner's panel: sign in with an email code, then three pages.
+//   AI keys: a list of API keys. Key 1 answers every user; when it runs out, the
+//            next one takes over.
+//   Users:   everyone with an account, and whether it is Free or Pro.
+//   Plans:   what Free and Pro may use per day, and which options they have.
 // The page talks only to the app's server (Supabase "admin" function); keys
 // never come back to the page, only their last 4 characters.
 (function () {
@@ -168,6 +171,7 @@
   const shortName = (id) => company(id).label.replace(/ \(.*\)$/, "");
   const works = (k) => ["ok", "new", "small"].includes(k.status);
   const clock = (iso) => new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  const short = (n) => ((n = Number(n) || 0) >= 999500 ? `${(n / 1e6).toFixed(1)}M` : n >= 9950 ? `${Math.round(n / 1000)}k` : n.toLocaleString("en-US"));
   const banner = (n) => (n ? `<div class="banner ${n.kind}" role="status"><span>${esc(n.text)}</span></div>` : "");
   const ARROW = (d) =>
     `<svg width="14" height="14" viewBox="0 0 7 7" shape-rendering="crispEdges" aria-hidden="true" ${d ? 'style="transform:scaleY(-1)"' : ""}><path d="M3 0h1v7H3zM2 1h1v1H2zM4 1h1v1H4zM1 2h1v1H1zM5 2h1v1H5zM0 3h1v1H0zM6 3h1v1H6z" fill="currentColor"/></svg>`;
@@ -178,19 +182,35 @@
     try {
       ui.st = await call("state");
       ui.form = ui.st.list.length ? null : newForm();
-      main.innerHTML = `
-        <h1>AI keys</h1>
-        <p class="muted">The AI every Vomemocab user gets. Users never see these keys.</p>
-        <div class="card" id="c-now"></div>
-        <div class="card" id="c-list"></div>
-        <div class="card" id="c-form"></div>
-        <div class="card" id="c-limit"></div>`;
-      renderAll();
-      renderLimit();
+      openPage(location.hash.slice(1));
     } catch (e) {
       if (session) main.innerHTML = `<div class="banner error">${esc(e.message)}</div>`;
     }
   }
+
+  // ---- the three pages ----
+  const PAGES = [
+    ["keys", "AI keys", "The AI every Vomemocab user gets. Users never see these keys."],
+    ["users", "Users", "Everyone with a Vomemocab account."],
+    ["plans", "Plans", "What Free and Pro accounts get."],
+  ];
+  function openPage(id, focus) {
+    const page = PAGES.find((p) => p[0] === id) || PAGES[0];
+    ui.page = page[0];
+    history.replaceState(null, "", "#" + page[0]);
+    main.innerHTML = `
+      <nav class="adm-tabs" aria-label="Pages">${PAGES.map(
+        (p) => `<button data-page="${p[0]}" ${p === page ? 'class="on" aria-current="page"' : ""}>${p[1]}</button>`
+      ).join("")}</nav>
+      <div><h1>${page[1]}</h1><p class="muted">${page[2]}</p></div>
+      ${{ keys: ["c-now", "c-list", "c-form"], users: ["c-totals", "c-give", "c-users"], plans: ["c-plans"] }[page[0]].map((c) => `<div class="card" id="${c}"></div>`).join("")}`;
+    main.querySelectorAll("[data-page]").forEach((b) => b.addEventListener("click", () => b.dataset.page !== ui.page && openPage(b.dataset.page, true)));
+    if (focus) main.querySelector(`[data-page="${page[0]}"]`).focus();
+    if (page[0] === "keys") renderAll();
+    else if (page[0] === "users") renderUsersPage();
+    else renderPlans();
+  }
+
   function renderAll() {
     renderNow();
     renderList();
@@ -199,7 +219,7 @@
 
   // ---- who is answering ----
   function renderNow() {
-    const { list, usage } = ui.st;
+    const { list, totals } = ui.st;
     const at = list.findIndex((k) => k.answering);
     const k = list[at];
     const ready = list.filter((x) => works(x) && x.model && !x.restUntil).length;
@@ -217,9 +237,9 @@
       ${b}
       <div class="adm-stats">
         <div class="adm-stat"><b>${ready}</b><span>of ${list.length} keys ready</span></div>
-        <div class="adm-stat"><b>${usage.requestsToday}</b><span>AI requests today</span></div>
-        <div class="adm-stat"><b>${usage.usersToday}</b><span>people used AI today</span></div>
-        <div class="adm-stat"><b>${usage.accounts == null ? "–" : usage.accounts}</b><span>accounts</span></div>
+        <div class="adm-stat"><b>${short(totals.requestsToday)}</b><span>AI requests today</span></div>
+        <div class="adm-stat"><b>${short(totals.tokensToday)}</b><span>tokens today</span></div>
+        <div class="adm-stat"><b>${short(totals.usersToday)}</b><span>people used AI today</span></div>
       </div>`;
   }
 
@@ -519,24 +539,198 @@
     if ($("c-form")) renderForm();
   }
 
-  // ---- the daily limit ----
-  function renderLimit(note) {
-    $("c-limit").innerHTML = `
-      <div class="card-title-row"><h2>Daily limit</h2></div>
+  // ---- users ----
+  const list = { search: "", rows: [], total: 0, busy: null, note: null, give: "", giveNote: null, run: 0 };
+  const day = (iso) => new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+
+  function renderUsersPage() {
+    list.note = list.giveNote = null;
+    renderTotals();
+    renderGive();
+    $("c-users").innerHTML = `
+      <div class="card-title-row"><h2>All users</h2></div>
+      <div class="field"><label for="u-search">Find by email</label>
+        <input id="u-search" type="text" inputmode="email" autocapitalize="off" autocomplete="off" spellcheck="false" value="${esc(list.search)}" /></div>
+      <div id="u-list"><p class="muted"><span class="spinner"></span> Loading…</p></div>`;
+    let timer;
+    $("u-search").addEventListener("input", (e) => {
+      list.search = e.target.value.trim();
+      clearTimeout(timer);
+      timer = setTimeout(() => loadUsers(), 250);
+    });
+    loadUsers();
+  }
+
+  function renderTotals() {
+    const t = ui.st.totals;
+    $("c-totals").innerHTML = `<div class="adm-stats" style="margin-top:0;">
+        <div class="adm-stat"><b>${short(t.accounts)}</b><span>accounts</span></div>
+        <div class="adm-stat"><b>${short(t.pro)}</b><span>with Pro</span></div>
+        <div class="adm-stat"><b>${short(t.usersToday)}</b><span>people used AI today</span></div>
+        <div class="adm-stat"><b>${short(t.tokensMonth)}</b><span>tokens in 30 days</span></div>
+      </div>`;
+  }
+
+  function renderGive() {
+    $("c-give").innerHTML = `
+      <div class="card-title-row"><h2>Give Pro to a friend</h2></div>
       <div class="adm-inline">
-        <div class="field"><label for="limit">AI requests per person per day</label>
-          <input id="limit" type="number" min="1" max="10000" value="${esc(ui.st.settings.daily_limit)}" /></div>
-        <button class="secondary" id="btn-limit">Save limit</button>
+        <div class="field adm-grow"><label for="give-email">Email</label>
+          <input id="give-email" type="text" inputmode="email" autocomplete="off" autocapitalize="off" spellcheck="false" value="${esc(list.give)}" /></div>
+        <button class="primary" id="btn-give" ${list.busy === "give" ? "disabled" : ""}>${list.busy === "give" ? '<span class="spinner"></span> Saving…' : "Give Pro"}</button>
       </div>
-      <p class="muted adm-hint">A study sheet or a chat reply is one request. An exam or a day's practice takes several.</p>
-      <div class="adm-note">${banner(note)}</div>`;
-    $("btn-limit").addEventListener("click", async () => {
-      try {
-        ui.st = (await call("limit", { dailyLimit: $("limit").value })).state;
-        renderLimit({ kind: "success", text: "Daily limit saved." });
-      } catch (e) {
-        if ($("c-limit")) $("c-limit").querySelector(".adm-note").innerHTML = banner({ kind: "error", text: e.message });
+      <p class="muted adm-hint">It must be the email they log in with. A friend without an account gets Pro at the first login.</p>
+      <div class="adm-note">${banner(list.giveNote)}</div>`;
+    const go = async () => {
+      const email = (list.give = $("give-email").value.trim().toLowerCase());
+      if (!/^\S+@\S+\.\S+$/.test(email)) {
+        list.giveNote = { kind: "error", text: "Enter an email address." };
+        renderGive();
+        return $("give-email").focus();
       }
+      list.busy = "give";
+      renderGive();
+      try {
+        ui.st = (await call("setPlan", { email, plan: "pro" })).state;
+        list.giveNote = { kind: "success", text: `${email} has Pro now.` };
+        list.give = "";
+      } catch (e) {
+        list.giveNote = { kind: "error", text: e.message };
+      }
+      list.busy = null;
+      if (!$("c-give")) return;
+      renderGive();
+      renderTotals();
+      loadUsers();
+    };
+    $("btn-give").addEventListener("click", go);
+    $("give-email").addEventListener("keydown", (e) => e.key === "Enter" && go());
+  }
+
+  async function loadUsers(more) {
+    const run = ++list.run;
+    try {
+      const r = await call("users", { search: list.search, off: more ? list.rows.length : 0 });
+      if (run !== list.run) return; // a newer search is on its way
+      list.rows = more ? list.rows.concat(r.users.filter((u) => !list.rows.some((x) => x.email === u.email))) : r.users;
+      list.total = Math.max(r.total, list.rows.length);
+      list.note = null;
+    } catch (e) {
+      if (run !== list.run) return;
+      list.note = { kind: "error", text: e.message };
+    }
+    renderUsers();
+  }
+
+  function renderUsers(focus) {
+    const box = $("u-list");
+    if (!box) return;
+    const mine = ((session && session.email) || "").toLowerCase();
+    box.innerHTML = `
+      ${
+        list.rows.length
+          ? `<ul class="adm-list">${list.rows
+              .map(
+                (u) => `<li class="adm-user" data-email="${esc(u.email)}">
+                  <div class="adm-what"><strong>${esc(u.email).replace("@", "<wbr>@")}${u.email === mine ? ' <span class="adm-you">you</span>' : ""}</strong>
+                    <span class="muted">${u.joined ? `Joined ${day(u.joined)}` : "Has not logged in yet"}</span>
+                    ${
+                      !u.joined
+                        ? ""
+                        : Number(u.tokens_month) || Number(u.requests_today)
+                        ? `<span class="muted">Today: ${short(u.requests_today)} request${Number(u.requests_today) === 1 ? "" : "s"}, ${short(u.tokens_today)} tokens</span><span class="muted">30 days: ${short(u.tokens_month)} tokens</span>`
+                        : `<span class="muted">No AI used in 30 days</span>`
+                    }</div>
+                  <div class="adm-seg" role="group" aria-label="Account of ${esc(u.email)}">
+                    ${["free", "pro"].map((p) => `<button data-plan="${p}" class="${u.plan === p ? "on" : ""}" aria-pressed="${u.plan === p}" ${list.busy ? "disabled" : ""}>${p === "pro" ? "Pro" : "Free"}</button>`).join("")}
+                  </div>
+                </li>`
+              )
+              .join("")}</ul>`
+          : `<p class="muted">${list.search ? "No user has this in the email." : "No users yet."}</p>`
+      }
+      <div class="adm-note">${banner(list.note)}</div>
+      ${list.rows.length < list.total ? `<div class="btn-row" style="margin-top:14px;"><button class="secondary" id="u-more">Show more (${list.total - list.rows.length})</button></div>` : ""}`;
+    box.querySelectorAll("[data-plan]").forEach((b) => b.addEventListener("click", () => setPlan(b.closest("[data-email]").dataset.email, b.dataset.plan)));
+    if ($("u-more")) $("u-more").addEventListener("click", () => loadUsers(true));
+    if (focus) {
+      const row = [...box.querySelectorAll("[data-email]")].find((x) => x.dataset.email === focus.email);
+      if (row) row.querySelector(`[data-plan="${focus.plan}"]`).focus();
+    }
+  }
+
+  async function setPlan(email, plan) {
+    const u = list.rows.find((x) => x.email === email);
+    if (!u || u.plan === plan || list.busy) return;
+    const before = u.plan;
+    u.plan = plan;
+    list.busy = email;
+    list.note = null;
+    renderUsers();
+    try {
+      ui.st = (await call("setPlan", { email, plan })).state;
+      list.note = { kind: "success", text: `${email} has ${plan === "pro" ? "Pro" : "Free"} now.` };
+      if ($("c-totals")) renderTotals();
+    } catch (e) {
+      u.plan = before;
+      list.note = { kind: "error", text: e.message };
+    }
+    list.busy = null;
+    renderUsers({ email, plan });
+  }
+
+  // ---- plans ----
+  function renderPlans(note, draft) {
+    const { plans, features, totals } = ui.st;
+    const P = draft || Object.fromEntries(plans.map((p) => [p.id, p]));
+    const cost = (id) => (totals.byFeature && Number(totals.byFeature[id])) || 0;
+    const num = (key, label, step) => `<div class="adm-prow"><span class="adm-plabel" id="l-${key}">${label}</span>
+        ${["free", "pro"].map((id) => `<input type="number" min="0" step="${step}" id="p-${id}-${key}" aria-labelledby="h-${id} l-${key}" value="${esc(P[id][key])}" />`).join("")}</div>`;
+    const row = (f) => `<div class="adm-prow"><span class="adm-plabel" id="l-${f.id}">${esc(f.label)}${cost(f.id) ? `<small>${short(cost(f.id))} tokens in 30 days</small>` : ""}</span>
+        ${["free", "pro"]
+          .map((id) =>
+            f.always
+              ? `<span class="adm-always">always</span>`
+              : `<label class="adm-check"><input type="checkbox" id="p-${id}-f-${f.id}" aria-labelledby="h-${id} l-${f.id}" ${(P[id].features || {})[f.id] === false ? "" : "checked"} /></label>`
+          )
+          .join("")}</div>`;
+    const shown = features.filter((f) => f.id !== "other" || cost("other"));
+    $("c-plans").innerHTML = `
+      <div class="adm-ptable">
+        <div class="adm-prow adm-phead"><span></span><b id="h-free">Free</b><b id="h-pro">Pro</b></div>
+        <h2>Limits for one person</h2>
+        ${num("requests", "AI requests per day", 1)}
+        ${num("tokens", "Tokens per day", 1000)}
+        <p class="muted adm-hint">Roughly: a study sheet takes 10,000 tokens, an exam with its marking 40,000 (about 8 requests), a chat message 9,000 or more.</p>
+        <h2>Options</h2>
+        ${shown.filter((f) => !f.always).map(row).join("")}
+        ${shown.filter((f) => f.always).map(row).join("")}
+      </div>
+      <div class="adm-note">${banner(note)}</div>
+      <div class="btn-row" style="margin-top:18px;"><button class="primary" id="btn-plans">Save plans</button></div>`;
+    const read = () =>
+      Object.fromEntries(
+        ["free", "pro"].map((id) => [
+          id,
+          {
+            requests: $(`p-${id}-requests`).value,
+            tokens: $(`p-${id}-tokens`).value,
+            features: Object.fromEntries(features.filter((f) => !f.always).map((f) => [f.id, $(`p-${id}-f-${f.id}`).checked])),
+          },
+        ])
+      );
+    $("btn-plans").addEventListener("click", async () => {
+      const d = read();
+      const b = $("btn-plans");
+      b.disabled = true;
+      b.innerHTML = '<span class="spinner"></span> Saving…';
+      try {
+        ui.st = (await call("savePlans", { plans: d })).state;
+        if ($("c-plans")) renderPlans({ kind: "success", text: "Saved. The apps follow within a minute." });
+      } catch (e) {
+        if ($("c-plans")) renderPlans({ kind: "error", text: e.message }, d);
+      }
+      if ($("btn-plans")) $("btn-plans").focus({ preventScroll: true });
     });
   }
 

@@ -24,6 +24,7 @@ function driverFor(provider) {
 // v32: "vomemocab" is the AI that comes with the user's account: no key here,
 // the login is used instead, and the server decides the company and model.
 const isAccount = (id) => id === "vomemocab";
+account.setHooks({ usesAccountAi: () => isAccount(config.providerId) });
 
 function isConfigured() {
   if (isAccount(config.providerId)) return !!(config.modelId && account.isSignedIn());
@@ -81,11 +82,11 @@ function resolve(providerId, baseUrlOverride) {
 
 // v32: like resolve(), for any provider including the account AI (which needs
 // the server's current choice and a fresh login token).
-async function resolveFor(providerId, baseUrlOverride) {
+async function resolveFor(providerId, baseUrlOverride, feature) {
   if (isAccount(providerId)) {
     const a = await account.aiAccess();
     const provider = { id: "vomemocab", label: "Vomemocab AI", shortLabel: "Vomemocab AI", kind: a.kind, jsonMode: a.jsonMode, fallbackModels: [] };
-    return { provider, driver: driverFor(provider), apiKey: a.token, baseURL: a.baseURL, model: a.model, isAccount: true };
+    return { provider, driver: driverFor(provider), apiKey: a.token, baseURL: a.baseURL, headers: feature ? { "x-vm-feature": feature } : undefined, model: a.model, isAccount: true };
   }
   return Object.assign(resolve(providerId, baseUrlOverride), { model: config.modelId });
 }
@@ -237,14 +238,17 @@ function callJson(args) {
   return tracked(() => callJsonInner(args));
 }
 
-async function callJsonInner({ system, user, schema, maxTokens }) {
+// v34: `feature` says what the request is for (sheet, exam, explain, mark,
+// practice, tasks, mistakes, auto, chat). The server uses it for the Free and
+// Pro accounts; it is not sent to any AI company.
+async function callJsonInner({ system, user, schema, maxTokens, feature }) {
   if (!isConfigured()) throw new Error("No AI model is configured. Open Settings and select one.");
   // v26: every instruction is adapted to the language being learned, here, in one place.
   const lang = require("./lang");
   system = lang.adaptSystem(system);
   schema = lang.adaptSchema(schema);
-  const r = await resolveFor(config.providerId);
-  const { provider, driver, apiKey, baseURL } = r;
+  const r = await resolveFor(config.providerId, null, feature);
+  const { provider, driver, apiKey, baseURL, headers } = r;
   const model = r.model;
 
   // Belt-and-braces: describe the required shape in the prompt too, so even
@@ -263,6 +267,7 @@ async function callJsonInner({ system, user, schema, maxTokens }) {
       text = await driver.chatJson({
         apiKey,
         baseURL,
+        headers,
         model,
         system: systemWithJson,
         user,
@@ -446,6 +451,7 @@ async function generateStudySheet(words, learnerContext, contexts) {
     .filter((w) => met[w] && String(met[w]).trim())
     .map((w) => `- ${w}: "${String(met[w]).trim()}"`);
   const data = await callJson({
+    feature: "sheet",
     system: prompts.getPrompt("sheet"),
     user:
       (learnerContext ? learnerContext + "\n\n" : "") +
@@ -534,6 +540,7 @@ async function generateExam(words, mode, learnerContext, config, priorityWords) 
   const guidance = examConfig.buildGuidance(config, words.length, priorityWords);
 
   const data = await callJson({
+    feature: "exam",
     system: prompts.getPrompt("exam") + " " + modeGuidance + guidance,
     user:
       (learnerContext ? learnerContext + "\n\n" : "") +
@@ -587,6 +594,7 @@ async function gradeExam(questions, answers, learnerContext) {
     .join("\n\n");
 
   return callJson({
+    feature: "mark",
     system: prompts.getPrompt("grade"),
     user: (learnerContext ? learnerContext + "\n\n" : "") + `Grade this exam:\n\n${qa}`,
     schema: GRADE_SCHEMA,
@@ -602,10 +610,11 @@ function chat(args) {
   return tracked(() => chatInner(args));
 }
 
+const CHAT_MEMORY = 8;
 async function chatInner({ contextText, learnerContext, history, userMessage }) {
   if (!isConfigured()) throw new Error("No AI model is configured. Open Settings and select one.");
-  const r = await resolveFor(config.providerId);
-  const { provider, driver, apiKey, baseURL, model } = r;
+  const r = await resolveFor(config.providerId, null, "chat");
+  const { provider, driver, apiKey, baseURL, headers, model } = r;
 
   const systemParts = [require("./lang").adaptSystem(prompts.getPrompt("chat"))];
   if (learnerContext) systemParts.push(learnerContext);
@@ -616,17 +625,21 @@ async function chatInner({ contextText, learnerContext, history, userMessage }) 
   }
   const system = systemParts.join("\n\n");
 
-  const priorTurns = (history || []).map((m) => ({ role: m.role, content: m.content }));
+  // v34: only the last messages are sent again; every message costs tokens.
+  let recent = (history || []).slice(-CHAT_MEMORY);
+  while (recent.length && recent[0].role !== "user") recent = recent.slice(1);
+  const priorTurns = recent.map((m) => ({ role: m.role, content: m.content }));
   const convo = [...priorTurns, { role: "user", content: userMessage }];
 
   try {
     if (provider.kind === "anthropic") {
-      return await driver.chatText({ apiKey, baseURL, model, system, messages: convo });
+      return await driver.chatText({ apiKey, baseURL, headers, model, system, messages: convo });
     }
     // OpenAI-compatible: system goes in as the first message.
     return await driver.chatText({
       apiKey,
       baseURL,
+      headers,
       model,
       messages: [{ role: "system", content: system }, ...convo],
     });

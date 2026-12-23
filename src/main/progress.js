@@ -168,6 +168,7 @@ async function freshHelp(wordId) {
     .map((e) => `- ${e.question_type}: answered "${e.user_answer || ""}"${e.correct_answer ? `, right answer "${e.correct_answer}"` : ""}`)
     .join("\n");
   const data = await ai.callJson({
+    feature: "sheet",
     system: prompts.getPrompt("problem_word"),
     user: `Word: ${w.word}\nSense studied: ${info.meaning}\nOld memory hook: ${info.hook || "(none)"}\n${w.context ? `The learner met it in: "${w.context}"\n` : ""}Their mistakes:\n${mistakes || "(none logged)"}`,
     schema: {
@@ -198,6 +199,7 @@ async function freshHelp(wordId) {
 // Ask the AI how valuable each word is. lines = "- word: sense" strings.
 async function rateValue(lines) {
   const data = await ai.callJson({
+    feature: "auto",
     system: prompts.getPrompt("word_value"),
     user: lines.join("\n"),
     schema: {

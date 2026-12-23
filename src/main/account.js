@@ -129,8 +129,18 @@ async function signOut() {
   }
   update({ access: null, refresh: null, expires: 0 });
   aiCache = null;
+  update({ plan: null });
   logger.info("account", "Logged out.");
   return { ok: true };
+}
+
+// Is the app's own AI (the one with Free and Pro limits) the AI in use? Set by
+// aiService; with a personal API key the plans do not limit anything.
+let usesAccountAi = () => false;
+let onPlanChange = () => {};
+function setHooks(h) {
+  if (h.usesAccountAi) usesAccountAi = h.usesAccountAi;
+  if (h.onPlanChange) onPlanChange = h.onPlanChange;
 }
 
 function status() {
@@ -141,6 +151,8 @@ function status() {
     email: s.email || null,
     lastSync: s.lastSync || null,
     syncError: s.syncError || null,
+    plan: isSignedIn() ? s.plan || null : null, // v34: { id, name, off, limits, used, day }
+    usesAccountAi: usesAccountAi(),
   };
 }
 
@@ -158,7 +170,36 @@ async function aiConfig(fresh) {
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error((j.error && j.error.message) || `HTTP ${r.status}`);
   aiCache = { at: Date.now(), cfg: j };
+  if (j.plan) {
+    const plan = Object.assign({ day: new Date().toISOString().slice(0, 10) }, j.plan);
+    if (JSON.stringify(plan) !== JSON.stringify(load().plan)) {
+      update({ plan });
+      onPlanChange();
+    }
+  }
   return j;
+}
+
+// v34: why a feature cannot be used now with the app's AI ("" when it can).
+// need: what a big job like an exam will take, so that it is not started when
+// it could not be finished today.
+async function whyNot(feature, need) {
+  if (!usesAccountAi() || !isSignedIn()) return "";
+  let plan;
+  try {
+    plan = (await aiConfig(true)).plan;
+  } catch (e) {
+    return ""; // the request itself will say what is wrong
+  }
+  if (!plan) return "";
+  if (plan.off && plan.off[feature]) return plan.off[feature];
+  if (!need) return "";
+  const { limits, used } = plan;
+  if (need.requests > limits.requests || need.tokens > limits.tokens)
+    return `This is too big for a ${plan.name} account. Choose fewer questions.`;
+  if (used.requests + need.requests > limits.requests || used.tokens + need.tokens > limits.tokens)
+    return "There is not enough AI left today for this. Choose fewer questions, or try again tomorrow.";
+  return "";
 }
 const cachedAiModel = () => (aiCache && aiCache.cfg && aiCache.cfg.model) || null;
 
@@ -191,6 +232,8 @@ module.exports = {
   aiAccess,
   cachedAiModel,
   forgetAiConfig,
+  whyNot,
+  setHooks,
   state: () => load(),
   update,
 };

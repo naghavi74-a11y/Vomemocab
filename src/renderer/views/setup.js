@@ -43,8 +43,11 @@ window.Views.setup = {
         state.account = st;
         const line = container.querySelector("#acc-sync");
         if (line) line.innerHTML = syncLine(ctx, st);
+        const plan = container.querySelector("#acc-plan");
+        if (plan) plan.innerHTML = planHtml(ctx, st);
       });
     }
+    if (account.signedIn && window.api.accountPlan) window.api.accountPlan().catch(() => {});
   },
 };
 
@@ -57,6 +60,23 @@ function syncLine(ctx, a) {
   return mins < 1 ? "Saved to your account just now." : mins < 60 ? `Saved to your account ${mins} min ago.` : `Saved to your account ${ctx.formatDate(a.lastSync)}.`;
 }
 
+// v34: Free or Pro, and how much of today's AI is used.
+function planHtml(ctx, a) {
+  const p = a.plan;
+  if (!p) return "";
+  const today = p.day === new Date().toISOString().slice(0, 10);
+  const part = (used, limit) => (limit > 0 ? used / limit : 1);
+  const share = today ? Math.min(1, Math.max(part(p.used.requests, p.limits.requests), part(p.used.tokens, p.limits.tokens))) : 0;
+  const pct = Math.round(share * 100);
+  const d = new Date();
+  const again = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1)).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
+  return `<span class="acc-tag ${p.id === "pro" ? "pro" : ""}">${p.id === "pro" ? "Pro account" : "Free account"}</span>
+    <div class="acc-use">
+      <div class="acc-bar" role="img" aria-label="${pct}%"><i style="width:${pct}%"></i></div>
+      <span class="muted">${pct >= 100 ? `All of today's AI is used. It starts again at ${again}.` : `AI used today: ${pct}%`}</span>
+    </div>`;
+}
+
 function accountCardHtml(ctx, state) {
   const a = state.account || {};
   if (!a.available) return "";
@@ -65,6 +85,7 @@ function accountCardHtml(ctx, state) {
       <div class="card-title-row"><h2>Account</h2></div>
       <p>Logged in as <strong data-i18n-skip>${ctx.esc(a.email || "")}</strong></p>
       <p class="muted" id="acc-sync" style="margin-top:4px;">${syncLine(ctx, a)}</p>
+      <div id="acc-plan">${planHtml(ctx, a)}</div>
       <div class="btn-row" style="margin-top:12px;">
         <button class="secondary" id="btn-acc-sync">Save now</button>
         <button class="secondary" id="btn-acc-out">Log out</button>

@@ -3,11 +3,12 @@
 const Anthropic = require("@anthropic-ai/sdk").default || require("@anthropic-ai/sdk");
 const logger = require("../logger");
 
-function makeClient({ apiKey, baseURL }) {
+function makeClient({ apiKey, baseURL, headers }) {
   // v31: the phone app (PWA) talks to the AI service straight from the page.
   // v32: baseURL is set for the account AI (the app's server passes it on).
   const opts = { apiKey, maxRetries: 1, dangerouslyAllowBrowser: typeof window !== "undefined" };
   if (baseURL) opts.baseURL = baseURL;
+  if (headers) opts.defaultHeaders = headers;
   return new Anthropic(opts);
 }
 
@@ -37,8 +38,8 @@ async function verifyModel({ apiKey, baseURL, model }) {
   );
 }
 
-async function chatJson({ apiKey, baseURL, model, system, user, schema, maxTokens }) {
-  const client = makeClient({ apiKey, baseURL });
+async function chatJson({ apiKey, baseURL, headers, model, system, user, schema, maxTokens }) {
+  const client = makeClient({ apiKey, baseURL, headers });
   const t0 = Date.now();
   logger.info("ai", `Sending request to ${model} (Anthropic structured output)…`);
   const response = await client.messages.create({
@@ -63,8 +64,8 @@ async function chatJson({ apiKey, baseURL, model, system, user, schema, maxToken
 
 // Plain-text conversation. Anthropic takes system separately from messages;
 // `messages` here is the role/content array WITHOUT any system entries.
-async function chatText({ apiKey, baseURL, model, system, messages, maxTokens }) {
-  const client = makeClient({ apiKey, baseURL });
+async function chatText({ apiKey, baseURL, headers, model, system, messages, maxTokens }) {
+  const client = makeClient({ apiKey, baseURL, headers });
   const t0 = Date.now();
   logger.info("chat", `Asking ${model} a question…`);
   const response = await client.messages.create(

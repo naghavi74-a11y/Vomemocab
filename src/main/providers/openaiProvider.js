@@ -5,11 +5,11 @@
 const OpenAI = require("openai").default || require("openai");
 const logger = require("../logger");
 
-function makeClient({ apiKey, baseURL }) {
+function makeClient({ apiKey, baseURL, headers }) {
   // maxRetries: 0 — we do our own fallback logic and want real errors fast,
   // not silent multi-minute retry loops.
   // v31: the phone app (PWA) talks to the AI service straight from the page.
-  return new OpenAI({ apiKey, baseURL, timeout: 120000, maxRetries: 0, dangerouslyAllowBrowser: typeof window !== "undefined" });
+  return new OpenAI({ apiKey, baseURL, timeout: 120000, maxRetries: 0, defaultHeaders: headers, dangerouslyAllowBrowser: typeof window !== "undefined" });
 }
 
 // Models that can never power this app (image/audio/video/embedding etc.) are
@@ -84,8 +84,8 @@ function isTimeout(err) {
 // strictest mode first and step down on rejection OR timeout (some Gemini
 // models hang on strict schema mode — observed live). The prompt always
 // describes the schema too, so even the weakest mode still produces usable JSON.
-async function chatJson({ apiKey, baseURL, model, system, user, schema, maxTokens, jsonMode }) {
-  const client = makeClient({ apiKey, baseURL });
+async function chatJson({ apiKey, baseURL, headers, model, system, user, schema, maxTokens, jsonMode }) {
+  const client = makeClient({ apiKey, baseURL, headers });
 
   const attempts = [];
   if (jsonMode === "schema") {
@@ -171,8 +171,8 @@ async function chatJson({ apiKey, baseURL, model, system, user, schema, maxToken
 }
 
 // Plain-text conversation (no JSON). `messages` is a full role/content array.
-async function chatText({ apiKey, baseURL, model, messages, maxTokens }) {
-  const client = makeClient({ apiKey, baseURL });
+async function chatText({ apiKey, baseURL, headers, model, messages, maxTokens }) {
+  const client = makeClient({ apiKey, baseURL, headers });
   const base = { model, messages };
   const t0 = Date.now();
   logger.info("chat", `Asking ${model} a question…`);

@@ -6,6 +6,15 @@ window.Chat = {
   // opts: { contextType: "sheet"|"exam", contextId: number, heading?: string }
   async mount(container, ctx, opts) {
     const { contextType, contextId } = opts;
+    // v34: an account without the chat sees only a conversation it already has.
+    const acc = window.api.accountStatus ? await window.api.accountStatus() : null;
+    const off = acc && acc.usesAccountAi && acc.plan && acc.plan.off && acc.plan.off.chat;
+    if (off && !(await window.api.chatHistory({ contextType, contextId })).length) {
+      const box = container.closest(".card");
+      if (box && box.children.length === 1) box.remove();
+      else container.remove();
+      return;
+    }
     container.innerHTML = `
       <div class="chat-box">
         <div class="chat-head">
@@ -13,10 +22,14 @@ window.Chat = {
           <button class="link-btn" id="chat-clear">Clear chat</button>
         </div>
         <div class="chat-messages" id="chat-messages"></div>
-        <div class="chat-input-row">
+        ${
+          off
+            ? `<p class="muted chat-off">${ctx.esc(off)}</p>`
+            : `<div class="chat-input-row">
           <textarea id="chat-input" rows="2" placeholder="Ask a question — e.g. 'Why is it &quot;convict of&quot; not &quot;convict for&quot;?'"></textarea>
           <button class="primary" id="chat-send">Send</button>
-        </div>
+        </div>`
+        }
         <div id="chat-error"></div>
       </div>
     `;
@@ -77,13 +90,15 @@ window.Chat = {
       }
     }
 
-    sendBtn.addEventListener("click", send);
-    input.addEventListener("keydown", (e) => {
-      if (e.key === "Enter" && !e.shiftKey) {
-        e.preventDefault();
-        send();
-      }
-    });
+    if (!off) {
+      sendBtn.addEventListener("click", send);
+      input.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" && !e.shiftKey) {
+          e.preventDefault();
+          send();
+        }
+      });
+    }
 
     container.querySelector("#chat-clear").addEventListener("click", async () => {
       if (!(await window.AppDialog.confirm("The saved chat history for this item will be deleted.", { title: "Clear this conversation?", ok: "Clear", danger: true }))) return;
