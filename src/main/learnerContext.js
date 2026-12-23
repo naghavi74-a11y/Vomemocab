@@ -139,9 +139,13 @@ function build(words, opts = {}) {
 
   parts.push("=== END LEARNER PROFILE ===");
 
-  // Standing notes: free text the user always wants the model to keep in mind.
-  const notes = db.getSetting("standing_notes");
-  if (notes && notes.trim()) {
+  // Standing notes: what the app's owner wants for every learner, and what this
+  // learner wrote (see prompts.js).
+  const prompts = require("./prompts");
+  const general = prompts.getOwnersNotes();
+  if (general) parts.push("\n=== STANDING INSTRUCTIONS (always follow these) ===\n" + general + "\n=== END STANDING INSTRUCTIONS ===");
+  const notes = prompts.getStandingNotes();
+  if (notes) {
     parts.push(
       "\n=== STANDING NOTES FROM THE STUDENT (always honour these) ===\n" +
         notes.trim() +

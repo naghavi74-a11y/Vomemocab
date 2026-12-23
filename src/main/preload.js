@@ -23,6 +23,7 @@ contextBridge.exposeInMainWorld("api", {
   onConnectionStatus: on("connection:status"),
 
   // jobs & activity log
+  logScreen: (e) => ipcRenderer.invoke("log:screen", e),
   currentJob: () => ipcRenderer.invoke("job:current"),
   onJobUpdate: on("job:update"),
   logAll: () => ipcRenderer.invoke("log:all"),

@@ -3,6 +3,7 @@
 // Needs: esbuild, sql.js, path-browserify, buffer, @anthropic-ai/sdk, openai
 import * as esbuild from "esbuild";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
@@ -119,6 +120,25 @@ if (fs.existsSync(path.join(here, "public", "icons"))) copyDir(path.join(here, "
 // ---- v32: the owner's AI-key page (admin.html) and the account server's address ----
 const cloud = req(path.join(root, "src", "main", "cloudConfig.js"));
 fs.writeFileSync(path.join(out, "admin-config.js"), `window.VOMEMOCAB_CLOUD = ${JSON.stringify({ url: cloud.url, anonKey: cloud.anonKey })};\n`);
+// v36: the app's own AI instructions for the panel's "AI setup" page, as learners of each language get them.
+{
+  const Module = req("node:module");
+  const load = Module._load;
+  const nowhere = path.join(os.tmpdir(), "vomemocab-build");
+  fs.mkdirSync(nowhere, { recursive: true });
+  Module._load = (r, ...a) => (r === "electron" ? { app: { getPath: () => nowhere } } : load(r, ...a));
+  const lang = req(path.join(mainDir, "lang.js"));
+  const { DEFAULTS, LABELS } = req(path.join(mainDir, "promptTexts.js"));
+  const texts = {};
+  // (the lines of a paragraph are joined: in the panel the text box wraps them)
+  const joined = (t) => t.split("\n").reduce((all, line, i, lines) => all + (i && lines[i - 1].length >= 60 && /^[^\s\-*•\d#]/.test(line) ? " " : i ? "\n" : "") + line, "");
+  for (const code of ["en", "de"]) {
+    lang.setActive(code);
+    texts[code] = Object.keys(DEFAULTS).map((key) => ({ key, label: lang.adaptText(LABELS[key]), text: joined(lang.adaptText(DEFAULTS[key])) }));
+  }
+  Module._load = load;
+  fs.writeFileSync(path.join(out, "admin-prompts.js"), `window.VOMEMOCAB_PROMPTS = ${JSON.stringify(texts)};\n`);
+}
 for (const f of ["admin.html", "admin.js", "admin.css"]) fs.copyFileSync(path.join(here, "admin", f), path.join(out, f));
 
 // ---- IPA dictionaries, split by first letter ----

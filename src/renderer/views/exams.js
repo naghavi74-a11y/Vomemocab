@@ -80,7 +80,7 @@ window.Views.exams = {
       body.innerHTML = `<div class="card"><div class="banner error">
         <strong>The exam could not be written.</strong> ${ctx.esc(e.detail.error)}
         <div class="btn-row" style="margin-top:10px;"><button class="secondary" id="err-back">Back to exam setup</button>
-        <span class="text-muted">Full details are in the Activity log.</span></div>
+        ${hasPage("log") ? `<span class="text-muted">Full details are in the Activity log.</span>` : ""}</div>
       </div></div>`;
       const b = body.querySelector("#err-back");
       if (b) b.addEventListener("click", () => renderModeSelection(view));

@@ -63,6 +63,8 @@ function syncLine(ctx, a) {
 // v34: Free or Pro, and how much of today's AI is used.
 function planHtml(ctx, a) {
   const p = a.plan;
+  if (a.owner) return `<span class="acc-tag pro">Owner account</span><div class="acc-use"><span class="muted">Every page and option, without a daily limit.</span></div>`;
+  if (a.signedIn && a.paused) return `<div class="banner error" style="margin-top:12px;">The AI is switched off for your account.</div>`;
   if (!p) return "";
   const today = p.day === new Date().toISOString().slice(0, 10);
   const part = (used, limit) => (limit > 0 ? used / limit : 1);
@@ -102,7 +104,8 @@ function accountCardHtml(ctx, state) {
            <div class="field" style="max-width:280px;"><label for="acc-code">Code</label>
              <input id="acc-code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="10" /></div>
            <div class="btn-row"><button class="primary" id="btn-acc-verify">Log in</button>
-             <button class="secondary" id="btn-acc-back">Use another email</button></div>`
+             <button class="secondary" id="btn-acc-back">Use another email</button></div>
+           <p class="field-hint">While you are logged in, the app's activity log is sent to us, so we can find out why something failed.</p>`
         : `<div class="field" style="max-width:360px;"><label for="acc-email">Email</label>
              <input id="acc-email" type="text" inputmode="email" autocomplete="email" autocapitalize="off" spellcheck="false" value="${ctx.esc(L.email || "")}" /></div>
            <div class="btn-row"><button class="primary" id="btn-acc-send">Send me a code</button></div>`

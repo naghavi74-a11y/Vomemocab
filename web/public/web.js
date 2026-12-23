@@ -112,7 +112,7 @@
     try {
       await window.api.inboxAddText({ text, source: "shared" });
     } catch (e) {
-      /* shown in the Activity log */
+      /* it is in the activity log */
     }
     const go = () => (typeof App !== "undefined" && App.state ? App.navigate("inbox") : setTimeout(go, 100));
     setTimeout(go, 300);

@@ -8,13 +8,15 @@
 // the app. No pixel font in here (tutorial.css): it is for reading.
 window.Tutorial = (() => {
   const SEEN = "vmTutorial";
-  const CHAPTERS = [
+  const ALL = [
     { name: "Collect", ids: ["inbox", "words"] },
     { name: "Learn", ids: ["sheets", "today"] },
     { name: "Check", ids: ["exams", "mistakes", "progress"] },
     { name: "Setup", ids: ["settings", "aisetup", "log"] },
   ];
-  const TOUR = ["welcome", ...CHAPTERS.flatMap((c) => c.ids), "finish"];
+  // Only the pages this account has (v36).
+  const chapters = () => ALL.map((c) => ({ name: c.name, ids: c.ids.filter((id) => TABS.some((t) => t.id === id)) }));
+  const tour = () => ["welcome", ...chapters().flatMap((c) => c.ids), "finish"];
 
   const esc = (s) => String(s == null ? "" : s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
   const icon = (id) => `<svg viewBox="0 0 12 12" shape-rendering="crispEdges" aria-hidden="true">${TAB_ICONS[id] || ""}</svg>`;
@@ -258,7 +260,7 @@ window.Tutorial = (() => {
   }
 
   const reduced = () => !!(window.Motion && window.Motion.reduced());
-  const stepId = () => (box.mode === "tour" ? TOUR[box.i] : box.id);
+  const stepId = () => (box.mode === "tour" ? box.steps[box.i] : box.id);
 
   function build(mode) {
     const el = document.createElement("div");
@@ -304,7 +306,7 @@ window.Tutorial = (() => {
       ${
         d.chapters
           ? `<dl class="tu-points tu-chapters">${d.chapters
-              .map(([name, say], i) => `<div><dt>${name}</dt><dd>${say}<span class="tu-pages">${CHAPTERS[i].ids.map((x) => `<span>${icon(x)}<em>${labelOf(x)}</em></span>`).join("")}</span></dd></div>`)
+              .map(([name, say], i) => `<div><dt>${name}</dt><dd>${say}<span class="tu-pages">${chapters()[i].ids.map((x) => `<span>${icon(x)}<em>${labelOf(x)}</em></span>`).join("")}</span></dd></div>`)
               .join("")}</dl>`
           : ""
       }
@@ -320,10 +322,10 @@ window.Tutorial = (() => {
 
   // The word's path: ten small steps in four chapters.
   function pathHtml(id) {
-    const at = TOUR.indexOf(id);
-    return `<div class="tu-path" role="img" aria-label="Step ${at + 1} of ${TOUR.length}">${CHAPTERS.map((c) => {
+    const at = box.steps.indexOf(id);
+    return `<div class="tu-path" role="img" aria-label="Step ${at + 1} of ${box.steps.length}">${chapters().map((c) => {
       const now = c.ids.includes(id);
-      return `<span class="tu-chap${now ? " now" : ""}"><span class="tu-dots">${c.ids.map((x) => `<i class="${x === id ? "now" : TOUR.indexOf(x) < at ? "past" : ""}"></i>`).join("")}</span><em>${c.name}</em></span>`;
+      return `<span class="tu-chap${now ? " now" : ""}"><span class="tu-dots">${c.ids.map((x) => `<i class="${x === id ? "now" : box.steps.indexOf(x) < at ? "past" : ""}"></i>`).join("")}</span><em>${c.name}</em></span>`;
     }).join("")}</div>`;
   }
 
@@ -449,7 +451,7 @@ window.Tutorial = (() => {
   // ---- open, move, close
   async function open(mode, id) {
     if (box) close(true);
-    const mine = (box = { mode, id, i: 0, env: null, el: null, back: document.activeElement });
+    const mine = (box = { mode, id, i: 0, steps: tour(), env: null, el: null, back: document.activeElement });
     mine.env = await look();
     if (box !== mine) return; // closed again meanwhile
     mine.el = build(mode);
@@ -492,7 +494,7 @@ window.Tutorial = (() => {
 
   function go(by) {
     if (!box || box.mode !== "tour") return;
-    const i = Math.max(0, Math.min(TOUR.length - 1, box.i + by));
+    const i = Math.max(0, Math.min(box.steps.length - 1, box.i + by));
     if (i === box.i) return;
     box.i = i;
     remember("1");
@@ -526,7 +528,7 @@ window.Tutorial = (() => {
       box.el.querySelector(".tu-btns .primary").click();
     } else if (ev.key === "ArrowRight" && box.mode === "tour") {
       ev.preventDefault();
-      if (window.Sfx && box.i < TOUR.length - 1) window.Sfx.play("next");
+      if (window.Sfx && box.i < box.steps.length - 1) window.Sfx.play("next");
       go(1);
     } else if (ev.key === "ArrowLeft" && box.mode === "tour") {
       ev.preventDefault();
@@ -596,5 +598,5 @@ window.Tutorial = (() => {
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", watch);
   else watch();
 
-  return { start: () => open("tour"), help: (id) => open("help", id), firstRun, close, cardHtml, isOpen: () => !!box, TOUR, CHAPTERS };
+  return { start: () => open("tour"), help: (id) => open("help", id), firstRun, close, cardHtml, isOpen: () => !!box, tour };
 })();

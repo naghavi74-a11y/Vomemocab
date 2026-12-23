@@ -225,7 +225,7 @@ function render(view) {
                  ${a.weaknesses && a.weaknesses.length ? `<div class="nm-sub">Work on</div><ul class="nm-plain">${a.weaknesses.map((w) => `<li><b>${ctx.esc(w.title)}</b> — ${ctx.esc(w.why)}</li>`).join("")}</ul>` : ""}
                  ${a.advice && a.advice.length ? `<div class="nm-sub">What to do</div><ul class="nm-plain">${a.advice.map((x) => `<li>${ctx.esc(x)}</li>`).join("")}</ul>` : ""}
                  <p class="nm-small">${ctx.esc(nmShortDate(a.at))}${a.model ? ` · ${ctx.esc(a.model)}` : ""} · ${ov.newSinceAnalysis} new mistake${ov.newSinceAnalysis === 1 ? "" : "s"} since. It updates by itself after every 10.</p>`
-              : `<p class="text-muted">${ov.aiOn ? "Press “Analyse now” for a written analysis of your patterns. It also runs by itself after every 10 new mistakes." : "Connect an AI model in AI setup to get a written analysis."}</p>`
+              : `<p class="text-muted">${ov.aiOn ? "Press “Analyse now” for a written analysis of your patterns. It also runs by itself after every 10 new mistakes." : "Connect an AI in Settings to get a written analysis."}</p>`
           }
           </div>
         </section>

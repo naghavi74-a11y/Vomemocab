@@ -7,6 +7,7 @@ const path = require("path");
 const { app } = require("electron");
 const cfg = require("./cloudConfig");
 const logger = require("./logger");
+const ownerSetup = require("./ownerSetup");
 
 const FILE = () => path.join(app.getPath("userData"), "account.json");
 
@@ -129,7 +130,7 @@ async function signOut() {
   }
   update({ access: null, refresh: null, expires: 0 });
   aiCache = null;
-  update({ plan: null });
+  update({ plan: null, me: null });
   logger.info("account", "Logged out.");
   return { ok: true };
 }
@@ -143,6 +144,14 @@ function setHooks(h) {
   if (h.onPlanChange) onPlanChange = h.onPlanChange;
 }
 
+// v36: one app for everyone; the server says what this account is. The owner
+// has every page. "AI setup" and "Activity log" are his, unless he gives one of
+// them to a user (his panel → Users). The last answer is kept for offline use.
+const PAGES = ["aisetup", "log"];
+const me = () => (isSignedIn() && load().me) || null;
+const isOwner = () => !!(me() && me().owner);
+const can = (page) => !PAGES.includes(page) || isOwner() || !!(me() && me().pages && me().pages[page]);
+
 function status() {
   const s = load();
   return {
@@ -153,6 +162,9 @@ function status() {
     syncError: s.syncError || null,
     plan: isSignedIn() ? s.plan || null : null, // v34: { id, name, off, limits, used, day }
     usesAccountAi: usesAccountAi(),
+    owner: isOwner(),
+    paused: !!(me() && me().paused), // no AI for this account
+    pages: Object.fromEntries(PAGES.map((p) => [p, can(p)])),
   };
 }
 
@@ -168,6 +180,14 @@ async function aiConfig(fresh) {
     throw new Error("No internet connection, or the Vomemocab server is unreachable.");
   }
   const j = await r.json().catch(() => ({}));
+  if (j.me) {
+    const { setup, ...mine } = j.me;
+    if (JSON.stringify(mine) !== JSON.stringify(load().me || null)) {
+      update({ me: mine });
+      onPlanChange();
+    }
+    if (!mine.owner) await ownerSetup.follow(setup, token);
+  }
   if (!r.ok) throw new Error((j.error && j.error.message) || `HTTP ${r.status}`);
   aiCache = { at: Date.now(), cfg: j };
   if (j.plan) {
@@ -219,6 +239,14 @@ function forgetAiConfig() {
   aiCache = null;
 }
 
+// With the app's own AI the account is asked about twice a minute (the light in
+// the menu). With a personal API key it is asked here.
+function watch() {
+  const ask = () => isSignedIn() && aiConfig(false).catch(() => {});
+  ask();
+  setInterval(ask, 5 * 60 * 1000 + 1000);
+}
+
 module.exports = {
   available,
   isSignedIn,
@@ -233,6 +261,9 @@ module.exports = {
   cachedAiModel,
   forgetAiConfig,
   whyNot,
+  isOwner,
+  can,
+  watch,
   setHooks,
   state: () => load(),
   update,

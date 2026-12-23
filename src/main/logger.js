@@ -2,8 +2,8 @@
 //
 // Every meaningful step (and every failure, with its FULL detail — HTTP status,
 // provider, model, raw response body) is recorded here and streamed live to the
-// renderer's "Activity log" tab, so the user can always see what the app is
-// doing and exactly where and why something stopped.
+// renderer's "Activity log" page (the owner's version), and sent to the owner's
+// panel (logShare.js), so it is always clear where and why something stopped.
 
 const MAX_ENTRIES = 1000;
 
@@ -49,9 +49,14 @@ function writeToFile(entry) {
 const entries = [];
 let seq = 0;
 let broadcastFn = null;
+let shareFn = null; // v36: logShare.js
 
 function setBroadcast(fn) {
   broadcastFn = fn;
+}
+
+function setShare(fn) {
+  shareFn = fn;
 }
 
 function toDetailString(detail) {
@@ -89,6 +94,13 @@ function log(level, source, message, detail) {
       /* window may be closing */
     }
   }
+  if (shareFn) {
+    try {
+      shareFn(entry);
+    } catch (e) {
+      /* the log itself goes on */
+    }
+  }
   return entry;
 }
 
@@ -120,4 +132,4 @@ function clear() {
   info("log", "Log cleared by user.");
 }
 
-module.exports = { setBroadcast, log, info, ok, warn, error, errDetail, all, clear };
+module.exports = { setBroadcast, setShare, log, info, ok, warn, error, errDetail, all, clear };

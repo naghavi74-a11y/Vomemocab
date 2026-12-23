@@ -86,9 +86,7 @@ function quitApp() {
   capture.teardown();
   tray.destroy();
   // v32: changes not yet in the account go up first (a few seconds at most).
-  require("./cloudSync")
-    .flush()
-    .finally(() => app.quit());
+  Promise.allSettled([require("./cloudSync").flush(), require("./logShare").flush()]).then(() => app.quit());
 }
 
 // Study sheets can be opened in their own wide windows (one per session).
@@ -680,6 +678,7 @@ function registerIpcHandlers() {
   // ---- v32: Vomemocab account (login with an email code; learning data kept in the account) ----
   const account = require("./account");
   const cloudSync = require("./cloudSync");
+  const logShare = require("./logShare");
   ipcMain.handle("account:status", () => account.status());
   // v34: Free or Pro, and what was used today (asked again each time Settings opens).
   account.setHooks({ onPlanChange: () => broadcast("account:status", account.status()) });
@@ -701,8 +700,9 @@ function registerIpcHandlers() {
       if (!ai.isConfigured()) {
         ai.setConfig({ providerId: "vomemocab", modelId: "server" });
         pollConnection(true).then((st) => st.connected && startConnectionPolling());
-      }
+      } else account.aiConfig(true).catch(() => {});
       broadcast("account:status", account.status());
+      logShare.send();
       cloudSync.check({ atStart: false }).catch(() => {});
       return r;
     } catch (e) {
@@ -711,7 +711,9 @@ function registerIpcHandlers() {
   });
   ipcMain.handle("account:signOut", async () => {
     await cloudSync.flush();
+    await logShare.flush();
     const r = await account.signOut();
+    logShare.forget();
     if (ai.getConfig().providerId === "vomemocab") pollConnection(false);
     broadcast("account:status", account.status());
     return r;
@@ -725,6 +727,10 @@ function registerIpcHandlers() {
   // ---- Jobs & log ----
   ipcMain.handle("job:current", () => jobs.getCurrent());
   ipcMain.handle("log:all", () => logger.all());
+  // v36: something went wrong in a page itself (not in an AI call).
+  ipcMain.handle("log:screen", (_evt, e) => {
+    logger.error("screen", String((e && e.message) || "Unknown problem"), e && e.detail);
+  });
   ipcMain.handle("log:clear", () => {
     logger.clear();
     return { ok: true };
@@ -1509,7 +1515,11 @@ if (!gotLock) {
     jobs.setBroadcast(broadcast);
     registerIpcHandlers();
     createWindow();
-    logger.info("app", "App started.");
+    logger.info("app", `App started (version ${require("./version")}).`);
+    require("./account").watch();
+    require("./logShare").start();
+    if (process.platform !== "web")
+      process.on("unhandledRejection", (e) => logger.error("app", `Unexpected problem: ${(e && e.message) || e}`, e && e.stack));
 
     // v32: keep the learning data in the user's account (once the window can show questions).
     const startSync = () =>

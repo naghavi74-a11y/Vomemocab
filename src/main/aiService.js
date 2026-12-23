@@ -296,9 +296,10 @@ async function callJsonInner({ system, user, schema, maxTokens, feature }) {
       `${model} answered, but the answer was not valid JSON — cannot use it.`,
       "First 1500 characters of what the model actually returned:\n" + String(text).slice(0, 1500)
     );
+    if (r.isAccount) throw new Error("The AI's answer could not be read. Please try again.");
     throw new Error(
       `${provider.label} (${model}) returned a response that wasn't valid JSON. ` +
-        `The raw response is in the Activity log. Smaller models often struggle with structured output — try a stronger model in Settings.`
+        `Smaller models often struggle with structured output — try a stronger model in Settings.`
     );
   }
 }

@@ -1727,7 +1727,20 @@
 "{n} more days for \"{n} this week\"": "Noch {1} Tage bis „{2} diese Woche“",
 "2 more days for \"3 this week\"": "Noch 2 Tage bis „3 diese Woche“",
 "{n} more day for \"{n} this week\"": "Noch {1} Tag bis „{2} diese Woche“",
-"1 more day for \"3 this week\"": "Noch 1 Tag bis „3 diese Woche“"
+"1 more day for \"3 this week\"": "Noch 1 Tag bis „3 diese Woche“",
+"The chat with the AI is switched off for your account.": "Der Chat mit der KI ist für dein Konto ausgeschaltet.",
+"“Explain more” is switched off for your account.": "„Mehr erklären“ ist für dein Konto ausgeschaltet.",
+"Exams are switched off for your account.": "Prüfungen sind für dein Konto ausgeschaltet.",
+"The weekly tasks are switched off for your account.": "Die Wochenaufgaben sind für dein Konto ausgeschaltet.",
+"Mistake analysis and practice are switched off for your account.": "Die Fehleranalyse und die Fehlerübungen sind für dein Konto ausgeschaltet.",
+"The AI is switched off for your account.": "Die KI ist für dein Konto ausgeschaltet.",
+"Owner account": "Inhaber-Konto",
+"Every page and option, without a daily limit.": "Alle Seiten und Optionen, ohne Tageslimit.",
+"While you are logged in, the app's activity log is sent to us, so we can find out why something failed.": "Solange du angemeldet bist, wird das Protokoll der App an uns gesendet, damit wir herausfinden können, warum etwas nicht funktioniert hat.",
+"The AI's answer could not be read. Please try again.": "Die Antwort der KI konnte nicht gelesen werden. Bitte versuche es noch einmal.",
+"No AI model is connected — open Settings.": "Keine KI verbunden – öffne die Einstellungen.",
+"Connect an AI in Settings first.": "Verbinde zuerst in den Einstellungen eine KI.",
+"Connect an AI in Settings to get a written analysis.": "Verbinde in den Einstellungen eine KI, um eine schriftliche Analyse zu bekommen."
 },
 "patterns": {
 "request, on top of your history — e.g. {x}, or “explain grammar simply”.": "Anfrage gesendet wird, zusätzlich zu deinem Verlauf – z. B. {x} oder „erkläre Grammatik einfach“.",

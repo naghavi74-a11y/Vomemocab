@@ -14,6 +14,8 @@
 // At both sizes the tutorial: it starts once for someone new, explains every
 // section with the light on its place in the menu, and never uses the pixel
 // font; every page has a Help button that explains only that page.
+// v36: "AI setup" and "Activity log" are missing for a normal user; an account
+// that has them gets them in the menu, and they work.
 // Then update.cjs checks that a new version reaches a phone that has the old one.
 // Exit code 1 if anything fails.
 
@@ -81,7 +83,7 @@ async function checkTour(pg, size, press) {
   const open = await pg.waitForSelector(".tu .tu-box", { timeout: 8000 }).then(() => true, () => false);
   if (!open) return fail(`${size}: the tutorial does not start for someone new`);
   pass(`${size}: the tutorial starts by itself for someone new`);
-  const steps = await pg.evaluate(() => Tutorial.TOUR);
+  const steps = await pg.evaluate(() => Tutorial.tour());
   const before = fails.length;
   for (let i = 0; i < steps.length; i++) {
     await pg.waitForTimeout(550);
@@ -147,6 +149,32 @@ async function checkHelp(pg, size, id, press) {
   await pg.waitForTimeout(300);
   if (await pg.evaluate(() => Tutorial.isOpen() || document.querySelector(".tu"))) return fail(`${size}: Help on "${id}" does not close`);
   return true;
+}
+
+// "AI setup" and "Activity log": away for a normal user, there for the owner.
+const OWN_PAGES = ["aisetup", "log"];
+async function checkOwnerPages(pg, size, shown, press, open) {
+  const before = fails.length;
+  const mine = await shown();
+  if (mine.some((id) => OWN_PAGES.includes(id))) fail(`${size}: a normal user sees ${mine.join(", ")}`);
+  if (await pg.evaluate((ids) => Tutorial.tour().some((x) => ids.includes(x)), OWN_PAGES)) fail(`${size}: the tutorial of a normal user explains the owner's pages`);
+  await pg.evaluate(() => App.navigate("settings"));
+  await pg.evaluate(() => App.navigate("log"));
+  if ((await pg.evaluate(() => App.state.tab)) !== "settings") fail(`${size}: a normal user can open the activity log`);
+  // the server says: this is the owner
+  await pg.evaluate(() => (setPages({ pages: { aisetup: true, log: true } }), App.renderTabs()));
+  const all = await shown();
+  if (!OWN_PAGES.every((id) => all.includes(id)) || all.length !== mine.length + 2) fail(`${size}: the owner sees ${all.join(", ")}`);
+  if (!(await pg.evaluate((ids) => ids.every((x) => Tutorial.tour().includes(x)), OWN_PAGES))) fail(`${size}: the owner's tutorial misses his pages`);
+  for (const id of OWN_PAGES) {
+    await open(id);
+    await pg.waitForTimeout(600);
+    if ((await pg.evaluate(() => App.state.tab)) !== id) fail(`${size}: "${id}" does not open for the owner`);
+    (await pg.evaluate(`(${REACH})("#view-root button, #view-root input, #view-root select, #view-root textarea")`)).forEach((c) => fail(`${size}: page "${id}": ${c}`));
+    await checkHelp(pg, size, id, press);
+  }
+  await pg.evaluate(() => (setPages(null), App.renderTabs()));
+  if (fails.length === before) pass(`${size}: AI setup and Activity log only for the owner`);
 }
 
 (async () => {
@@ -259,6 +287,17 @@ async function checkHelp(pg, size, id, press) {
     else fail("phone: Settings does not start the tutorial");
     await tap('.tu [data-tu="close"]');
     await pg.waitForTimeout(300);
+    await checkOwnerPages(
+      pg,
+      "phone",
+      () => pg.$$eval(".m-tabs [data-tab], .m-more-item[data-tab]", (bs) => bs.map((b) => b.dataset.tab)),
+      tap,
+      async (id) => {
+        await tap(".m-tabs [data-more]");
+        await pg.waitForTimeout(350);
+        await tap(`.m-more-item[data-tab="${id}"]`);
+      }
+    );
     if (errors.length) errors.forEach((e) => fail("page error: " + e));
     await ctx.close();
 
@@ -285,6 +324,13 @@ async function checkHelp(pg, size, id, press) {
       if (await checkHelp(p2, "PC", id, click)) helpedPc++;
     }
     if (helpedPc === railTabs.length) pass(`PC: Help explains each of the ${helpedPc} pages`);
+    await checkOwnerPages(
+      p2,
+      "PC",
+      () => p2.evaluate(() => TABS.slice(0, document.querySelectorAll("#tabs .tab-btn").length).map((t) => t.id)),
+      click,
+      async (id) => p2.locator("#tabs .tab-btn").nth(await p2.evaluate((x) => TABS.findIndex((t) => t.id === x), id)).click()
+    );
     if (!(await p2.isVisible(".m-tabs"))) pass(`wide screen: side menu works (${railTabs.length} pages), no tab bar`);
     else fail("wide screen shows the phone tab bar");
     await pc.close();

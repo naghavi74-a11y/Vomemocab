@@ -30,7 +30,7 @@ function statePillLabel(state) {
 }
 
 // Side menu (v13): three groups, each item with a small line icon.
-const TABS = [
+const ALL_TABS = [
   { id: "today", label: "Today", group: "Practice" },
   { id: "progress", label: "Progress", group: "Practice" },
   { id: "mistakes", label: "New mistakes", group: "Practice" },
@@ -42,6 +42,22 @@ const TABS = [
   { id: "log", label: "Activity log", group: "Setup" },
   { id: "settings", label: "Settings", group: "Setup" },
 ];
+
+// v36: the pages of this account. "AI setup" and "Activity log" belong to the
+// app's owner; other accounts have them only if he switches them on for them.
+// TABS is the menu everywhere (side menu, phone, tutorial).
+const TABS = [];
+let pagesOff = { aisetup: true, log: true };
+function setPages(status) {
+  const pages = (status && status.pages) || {};
+  const off = { aisetup: !pages.aisetup, log: !pages.log };
+  const same = TABS.length && off.aisetup === pagesOff.aisetup && off.log === pagesOff.log;
+  pagesOff = off;
+  if (!same) TABS.splice(0, TABS.length, ...ALL_TABS.filter((t) => !off[t.id]));
+  return !same;
+}
+setPages(null);
+const hasPage = (id) => TABS.some((t) => t.id === id);
 
 // v19: pixel icons on a 12x12 grid ("acc" pixels turn sun-yellow on the active tab).
 const TAB_ICONS = {
@@ -77,6 +93,7 @@ const App = {
     if (window.Sfx) window.Sfx.music("intro") || window.Sfx.play("done");
     // v24: stat numbers count to their value when they appear.
     if (window.Motion) window.Motion.watchCounts(document.getElementById("view-root"), () => this.state.tab);
+    if (window.api.accountStatus) setPages(await window.api.accountStatus());
     this.renderTabs();
     this._wireGlobalIpc();
 
@@ -99,6 +116,7 @@ const App = {
   },
 
   navigate(tabId) {
+    if (!hasPage(tabId)) return;
     const order = TABS.map((t) => t.id);
     const from = order.indexOf(this.state.tab);
     this.state.tab = tabId;
@@ -251,6 +269,13 @@ const App = {
         this.refreshMascot();
       });
     }
+    // v36: the account was logged in or out, or the owner changed its pages.
+    if (window.api.onAccountStatus)
+      window.api.onAccountStatus((st) => {
+        if (!setPages(st)) return;
+        if (hasPage(this.state.tab)) this.renderTabs();
+        else this.navigate("today");
+      });
     window.api.onJobUpdate((job) => {
       // v25: longer AI work starts with "computing" bleeps and ends with a jingle.
       if (window.Sfx) {
@@ -300,5 +325,18 @@ const App = {
     });
   },
 };
+
+// v36: a problem in a page itself also goes into the activity log (each one once).
+{
+  const told = new Set();
+  const tell = (message, detail) => {
+    message = String(message || "");
+    if (!message || /ResizeObserver loop/.test(message) || told.has(message) || told.size > 20) return;
+    told.add(message);
+    if (window.api && window.api.logScreen) window.api.logScreen({ message: `${message} (page: ${App.state.tab})`, detail: detail ? String(detail) : null }).catch(() => {});
+  };
+  window.addEventListener("error", (e) => tell(e.message, e.error && e.error.stack));
+  window.addEventListener("unhandledrejection", (e) => tell((e.reason && e.reason.message) || e.reason, e.reason && e.reason.stack));
+}
 
 window.addEventListener("DOMContentLoaded", () => App.init());

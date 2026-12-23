@@ -92,7 +92,7 @@ window.FixExam = (() => {
               <li>A wrong answer comes back later in the exam until you get it right.</li>
               <li>A topic is <b>fixed</b> after a good result (3 of 4 right the first time) on 3 different days. If the mistake shows up again in your writing, it reopens.</li>
             </ul>
-            ${plan.aiOn ? "" : `<div class="banner error">Connect an AI model in AI setup first.</div>`}
+            ${plan.aiOn ? "" : `<div class="banner error">Connect an AI in Settings first.</div>`}
             <button class="primary fx-start" id="fx-start" ${sel.size && plan.aiOn ? "" : "disabled"}>Start the exam</button>
             <div id="fx-err"></div>
           </aside>

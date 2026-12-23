@@ -280,7 +280,7 @@ async function fillInboxValue(limit = 40) {
       } else todo.push(p);
     }
     if (!todo.length) return { filled, waiting: 0 };
-    if (!ai.isConfigured()) return { filled, waiting: todo.length, noAi: true, error: "No AI model is connected — open AI setup." };
+    if (!ai.isConfigured()) return { filled, waiting: todo.length, noAi: true, error: "No AI model is connected — open Settings." };
     const batch = todo.slice(0, limit);
     try {
       const rated = await rateValue(

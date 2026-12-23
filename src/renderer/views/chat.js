@@ -86,7 +86,7 @@ window.Chat = {
         messagesEl.appendChild(bubble("assistant", res.reply.content));
         scrollDown();
       } else {
-        errorEl.innerHTML = `<div class="banner error">${ctx.esc(res.error)} <span class="text-muted">(see Activity log for detail)</span></div>`;
+        errorEl.innerHTML = `<div class="banner error">${ctx.esc(res.error)}${hasPage("log") ? ` <span class="text-muted">(see Activity log for detail)</span>` : ""}</div>`;
       }
     }
 
