@@ -23,7 +23,7 @@ window.Art = (() => {
 
   const sw = (w) => `stroke="${INK}" stroke-width="${w}" stroke-linecap="round"`;
 
-  // v26: native pixel sprites (24 x 24) for the three Today stages, drawn
+  // v26: native pixel sprites (24 x 24) for the parts of the daily practice, drawn
   // pixel by pixel instead of a line drawing squeezed into pixels.
   // One letter per pixel; "." is empty. Colours: PX_PAL.
   const PX_PAL = {"K": "#17213A", "W": "#FFFFFF", "S": "#E6ECF3", "r": "#F2704E", "R": "#C9512F", "q": "#FFB49E", "Q": "#FFE4DB", "b": "#3D9BE9", "B": "#2373BD", "t": "#A9D3F7", "T": "#DCEEFD", "p": "#E5578C", "P": "#B83A6A", "m": "#F5A9C4", "g": "#22B07D", "G": "#16805A", "l": "#8EE0C0", "y": "#FFC23D", "o": "#D99A00", "Y": "#FFE3A1"};
@@ -105,6 +105,32 @@ window.Art = (() => {
       "...........KlK..........",
       "...........KK...........",
       "..........KK............",
+    ],
+    send: [
+      "........................",
+      "........................",
+      "..KKKKKKKKKKKKKKK.......",
+      ".KWWWWWWWWWWWWWWWK......",
+      ".KWWWWWWWWWWWWWWWK......",
+      ".KWSSSSSSSSSSSWWWK......",
+      ".KWWWWWWWWWWWWWWWK......",
+      ".KWSSSSSSSSWWWWWWK......",
+      ".KWWWWWWWWWWWWWWWK......",
+      ".KWWWWWWWWWWWWWWWK......",
+      "..KKWWKKKKKKKKKKK.......",
+      "...KWK..KKKKKKKKKKKKKK..",
+      "...KK..KllllllllllllllK.",
+      ".......KllllllllllGGllK.",
+      ".......KlllllllllGGlllK.",
+      ".......KlGGlllllGGllllK.",
+      ".......KllGGlllGGlllllK.",
+      ".......KlllGGlGGllllllK.",
+      ".......KllllGGGlllllllK.",
+      ".......KllllllllllllllK.",
+      "........KKKKKKKKKKKllK..",
+      "..................KllK..",
+      "...................KlK..",
+      "....................KK..",
     ],
   };
 

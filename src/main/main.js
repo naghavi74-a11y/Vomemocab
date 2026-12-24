@@ -234,6 +234,22 @@ function formatSheet(sheetRow) {
   return { ...sheetRow, entries: JSON.parse(sheetRow.content) };
 }
 
+// ---------------------------------------------------------------- daily practice
+
+async function prepareToday() {
+  let marked = 0;
+  let made = 0;
+  try {
+    marked = (await today.markWaitingTexts()).marked;
+    if (marked) logger.ok("today", `Marked ${marked} text(s) written while the AI could not be reached.`);
+    made = (await today.prepare()).made;
+    if (made) logger.ok("today", `New practice sentences and questions for ${made} word(s) are ready.`);
+  } catch (e) {
+    logger.warn("today", `Practice questions could not be made now: ${e.message}`);
+  }
+  return { marked, made };
+}
+
 // ---------------------------------------------------------------- sheet flow
 
 function startSheetGeneration(sessionId, sessionName) {
@@ -274,6 +290,7 @@ function startSheetGeneration(sessionId, sessionName) {
     } finally {
       jobs.end();
     }
+    prepareToday(); // more sentences for the new words, in the background
   })();
 }
 
@@ -810,6 +827,12 @@ function registerIpcHandlers() {
     check: progress.checkStatus(),
   }));
   ipcMain.handle("today:audio", (_evt, itemId, opts) => today.itemAudio(itemId, opts || {}));
+  // v37: new sentences and "Which would you send?" questions, and texts written
+  // while the AI could not be reached. Quiet: it is tried again another time.
+  ipcMain.handle("today:prepare", () => prepareToday());
+  ipcMain.handle("today:markedTexts", () => today.markedTexts());
+  ipcMain.handle("today:skipListening", () => today.skipListening());
+  ipcMain.handle("today:otherSituation", () => today.otherSituation());
 
   // ---- Weekly use tasks (reading, writing, speaking) ----
   ipcMain.handle("use:status", () => usetasks.status());
@@ -926,7 +949,11 @@ function registerIpcHandlers() {
       return { filled: 0, error: e.message };
     }
   });
-  ipcMain.handle("today:start", (_evt, opts) => today.start(opts || {}));
+  ipcMain.handle("today:start", () => {
+    const r = today.start();
+    prepareToday(); // the questions of Part 4, while the first parts are done
+    return r;
+  });
   ipcMain.handle("today:answer", (_evt, payload) => today.answer(payload || {}));
   // v26: the language being learned (one database each) and its voice.
   ipcMain.handle("lang:info", () => ({ ...require("./lang").info(), languages: require("./lang").list() }));

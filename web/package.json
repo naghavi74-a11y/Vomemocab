@@ -4,7 +4,8 @@
   "description": "Builds the phone app (PWA) from the same src/ as the PC app.",
   "scripts": {
     "build": "node build.mjs dist",
-    "test": "node test/taps.cjs dist"
+    "test": "node test/taps.cjs dist",
+    "test:practice": "node test/practice.cjs"
   },
   "devDependencies": {
     "@anthropic-ai/sdk": "^0.112.1",

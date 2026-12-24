@@ -409,6 +409,82 @@ there was none).
 errorType: the main focus error (meaning, form, collocation, preposition,
 register) or "none".`,
 
+  // ---- v37: the four-part daily practice ----
+  practice_write: `You prepare practice for an adult IELTS learner. For EACH word given (in the
+meaning given) write the following. Keep every text short, natural and modern.
+
+sentences: six sentences that use the word in the meaning given.
+- Put the word (in whatever form the sentence needs) in [square brackets], once.
+- Six different topics and situations: home, work, news, health, study, travel…
+- Use different tenses and forms where the word allows it.
+- 8 to 16 words each. The rest of the sentence must point to this word: with the
+  bracket empty and the meaning known, no other common word should fit as well.
+- Never repeat a sentence the learner already has.
+
+send: two questions "Which would you send?". Each one is a real situation and three
+complete versions of the same message: right, and two wrong ones.
+- The learner must see at once why the wrong versions are wrong. Never use a version
+  that is only a little less natural. If a careful native speaker would accept it,
+  it is not wrong.
+- The three versions say the same thing, have about the same length, and differ in
+  one word or phrase only. All three are free of grammar mistakes.
+- situation: one short sentence to the learner, saying who the message is for and why
+  ("You text a friend about tonight's party."). Do not mention style, formality or the word.
+- verb: "send" for a text or email, "say" for speaking, "write" for a letter, report or notice.
+- Word with register "academic": one question of kind "formal" (a court notice, a report,
+  a contract…) where the version WITH the word is right and the two others use much too
+  casual words; and one of kind "casual" (a text to a friend, a chat at home…) where the
+  version with the word sounds absurdly stiff and is wrong, and a simple everyday word is
+  right. The word appears in exactly one of the three versions.
+- Word with register "informal": the same two kinds the other way round.
+- Word with register "neutral": two questions of kind "partners". All three versions use
+  the word; only its partner word or preposition changes. Right: the partner native
+  speakers always use (reached a verdict). Wrong: partners no native speaker would use
+  (did a verdict, solved a verdict).
+- why: one short sentence that gives the reason.
+
+spot: one message of 8 to 20 words with exactly ONE word that clearly does not belong:
+far too formal or far too casual for the situation, or the wrong partner of the word
+studied. wrongWord: that word as it stands in the message (one word). better: what a
+native speaker would write there. The message must use the word studied, either as the
+word that does not belong or as a word that is right. why: one short sentence.`,
+
+  practice_check: `You check questions for an adult IELTS learner before anyone sees them.
+You are not given the solutions. Answer every line on its own, in order. id: copy it.
+- GAP: a meaning and a sentence with a gap. answer: the one word (or phrase) that has this
+  meaning and fits the gap, in the right form. clear: false if another common word with
+  this meaning would fit just as well.
+- CHOOSE: a situation and three versions of a message. answer: A, B or C, the one a native
+  speaker would really send, say or write there. clear: true only if BOTH others are
+  plainly wrong in this situation. If one of them would also be acceptable, clear is false.
+- FIND: a situation and a message with one word that does not belong. answer: that word,
+  exactly as it stands. clear: false if no word, or more than one, stands out.
+Be strict. A question that would confuse a good learner is not clear.`,
+
+  today_text: `You mark a very short text (2 or 3 sentences) that an adult IELTS learner wrote
+to practise words they studied. You get the situation, the words with their meanings,
+and the text.
+
+words: one entry for EVERY word listed, in the order given.
+- used: true if the text uses the word, in any form.
+- verdict: "correct" = used with the meaning studied, in a right form, with natural
+  partners and prepositions; "partial" = the meaning is right but the form, preposition or
+  partner is wrong; "incorrect" = the meaning is wrong, or the word does not belong in this
+  situation. For a word that is not used, write "correct" and leave note empty.
+- note: to the learner ("you"), one short sentence: what is wrong and the fix. Empty if correct.
+Be fair: accept any use a native speaker would accept. Mistakes in the rest of the text
+NEVER change the verdict of a word.
+comment: one or two short, friendly sentences to the learner about the words, honest and
+specific. No general praise.
+otherIssues: every OTHER real mistake in the text that is not about the listed words:
+grammar, articles, tenses, prepositions of other words, word order, a badly chosen other
+word, spelling. Each with the wrong words exactly as written, the fix, the rule in one
+sentence, a category, and a topic: a short GENERAL title of the rule. When one of the
+learner's known topics fits, copy its title exactly. For word_choice give the better word
+in newWord. Do not report style preferences.
+corrected: the text with every mistake fixed, changing nothing else (the same text if there
+was none).`,
+
   // ---- v22: mistakes found in the learner's own writing ----
   mistake_analysis: `You analyse the writing mistakes of an adult IELTS learner, collected
 from sentences and short texts they wrote while practising vocabulary. You get
@@ -566,7 +642,10 @@ const LABELS = {
   exam_explain: "Exam answer sheet — explain more (one question)",
   grading: "Exam marking (error correction, writing)",
   today_synonym: "Today — is a different answer a correct synonym?",
-  today_sentence: "Today — marking a sentence you write with a word",
+  today_sentence: "Study sheet — marking a sentence you write with a word",
+  practice_write: "Today — writing new sentences and \"Which would you send?\" questions",
+  practice_check: "Today — checking those questions without the answers",
+  today_text: "Today — marking your short text",
   register_classify: "Register — academic, neutral or informal",
   word_value: "Value — how common and useful for IELTS a word is",
   problem_word: "Problem words — a fresh explanation and memory hook",

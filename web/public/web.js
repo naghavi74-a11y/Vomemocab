@@ -94,10 +94,11 @@
 
   // While typing, the keyboard needs the space of the tab bar.
   const typing = (el) => el && (el.matches("textarea, select, [contenteditable='true']") || (el.matches("input") && !/^(checkbox|radio|range|button|submit|file)$/.test(el.type)));
-  document.addEventListener("focusin", (e) => document.documentElement.classList.toggle("kb-open", typing(e.target)));
-  document.addEventListener("focusout", () =>
-    setTimeout(() => document.documentElement.classList.toggle("kb-open", typing(document.activeElement)), 50)
-  );
+  // It comes back a moment after typing ends: at once, it would slide under the
+  // finger that is tapping a button there, and the tap would be lost.
+  const typingEnds = () => setTimeout(() => document.documentElement.classList.toggle("kb-open", typing(document.activeElement)), 300);
+  document.addEventListener("focusin", (e) => (typing(e.target) ? document.documentElement.classList.add("kb-open") : typingEnds()));
+  document.addEventListener("focusout", typingEnds);
 
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") toggleMore(false);

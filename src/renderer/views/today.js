@@ -1,6 +1,7 @@
-// Today — the short daily practice (Phase 2 of the learning-science audit).
-// Home: what is due, a Start button, daily settings. Session: one item at a
-// time, answer with "I'm sure" or "I'm guessing", feedback, then Next.
+// Today — the daily practice in four short parts (v37).
+// Home: the four parts, a Start button, the reminder. Session: one question at
+// a time, answer with "I'm sure" or "I'm guessing", feedback, then Next. Each
+// part ends with its own result; after the last one, extra rounds.
 
 window.Views = window.Views || {};
 
@@ -40,72 +41,118 @@ function plural(n, one, many) {
   return `${n} ${n === 1 ? one : many || one + "s"}`;
 }
 
+// v37: the four parts of the day.
+const PART = {
+  choose: { title: "Choose", spot: "meaning", text: "Pick the right meaning, or the right word." },
+  type: { title: "Type", spot: "recall", text: "Write the word into a sentence, from memory." },
+  listen: { title: "Listen", spot: "listening", text: "Hear a sentence, then answer." },
+  use: { title: "Use", spot: "send", text: "Which message would you send? Then a short text of your own." },
+};
+const partText = (p) => (p.key === "listen" && p.typed ? "This device has no voice, so you type these words." : p.key === "use" && !p.text ? "Which message would you send?" : PART[p.key].text);
+/** "8 questions", "3 questions and a short text" */
+function partSize(p) {
+  if (!p.text) return plural(p.questions, "question");
+  return p.questions ? `${plural(p.questions, "question")} and a short text` : "A short text";
+}
+
+// The day as a pixel sun in four quarters: one lights up with each finished part.
+function daySun(done, size, lightNow = -1) {
+  const N = 20;
+  const c = (N - 1) / 2;
+  const quarters = ["", "", "", ""];
+  for (let y = 0; y < N; y++)
+    for (let x = 0; x < N; x++) {
+      if ((x === 9 || x === 10) || (y === 9 || y === 10)) continue; // the gap between the quarters
+      const r = Math.hypot(x - c, y - c);
+      if (r > 9.6) continue;
+      const q = y < c ? (x < c ? 0 : 1) : x < c ? 3 : 2; // clockwise from the top left
+      const edge = r > 8.4;
+      quarters[q] += `<rect x="${x}" y="${y}" width="1" height="1" class="${edge ? "e" : "f"}"/>`;
+    }
+  const n = done.filter(Boolean).length;
+  return `<svg class="day-sun" width="${size}" height="${size}" viewBox="0 0 ${N} ${N}" shape-rendering="crispEdges" role="img" aria-label="${n} of 4 parts done">${quarters
+    .map((r, i) => `<g class="${done[i] ? "on" : ""}${i === lightNow ? " now" : ""}">${r}</g>`)
+    .join("")}</svg>`;
+}
+// A part with nothing in it lights up together with the last one.
+const litParts = (parts) => {
+  const all = parts.every((p) => p.done || p.empty);
+  return parts.map((p) => p.done || (p.empty && all));
+};
+
 function renderHome(view, s) {
   const { container, ctx } = view;
-  const sess = s.session;
-  const doneToday = sess && sess.finished;
   const st = s.settings;
   const p = s.practice || { week: [], streak: 0, daysThisWeek: 0 };
-  const stages = s.stages || { listen: 0, use: 0, newPreview: [] };
-  const voice =
-    window.LANG.code !== "en"
-      ? `a ${window.LANG.name}` // v26: one voice per language other than English
-      : { en_US: "an American", en_GB: "a British", mix: "a British or American" }[st.listenAccent] || "an American";
+  const parts = s.parts || [];
+  const full = parts.filter((x) => !x.empty);
+  const doneN = full.filter((x) => x.done).length;
+  const nextI = parts.findIndex((x) => !x.done && !x.empty);
+  const extraOpen = !!(s.session && s.session.kind === "extra" && !s.session.finished);
+  const more = s.more && s.more.size ? s.more : null;
 
   // ---- the practice card ----
   let practice;
-  if (s.queueLength) {
-    const stage = (n, spot, title, text, extra) => `
-      <li class="tp-stage">
-        <div class="tp-stage-top">${window.Art.spot(spot, 60)}<span class="tp-stage-num">${n}</span></div>
-        <h3>${title}</h3>
-        <p>${text}</p>
-        ${extra || ""}
-      </li>`;
-    const reviewTxt = s.reviews
-      ? `${plural(s.reviews, "word")} due. Each one comes back just before you'd forget it.`
-      : "Nothing due for review right now.";
-    const newTxt = s.newWords
-      ? `${plural(s.newWords, "word")} to meet, most useful first. Each gets a short card and two quick checks.`
-      : s.newWaiting
-      ? "No new words today: you've met today's quota."
-      : "No new words waiting. Add some on the Words tab or from your Inbox.";
-    const preview = stages.newPreview && stages.newPreview.length
-      ? `<div class="tp-words">${stages.newPreview.map((w) => `<span>${ctx.esc(w)}</span>`).join("")}${s.newWords > stages.newPreview.length ? `<span>+${s.newWords - stages.newPreview.length}</span>` : ""}</div>`
-      : "";
-    const lu = [];
-    if (stages.listen) lu.push(`${plural(stages.listen, "listening item")} in ${voice} voice`);
-    if (stages.use) lu.push(`${plural(stages.use, "question")} on using your words`);
-    const luTxt = lu.length ? `${lu.join(", then ")}.` : "Listening starts once a word's recall lasts a few days.";
+  if (s.state !== "empty") {
+    const rows = parts
+      .map((x, i) => {
+        const now = i === nextI;
+        const cards = x.cards && !x.done ? `<span class="tp-part-new">${plural(x.cards, "new word")} first</span>` : "";
+        const body = x.empty
+          ? `<p>Nothing for this part today.</p>`
+          : x.done
+          ? `<p>${x.result.right} of ${x.result.asked} right the first time${x.result.fixed ? `, ${x.result.fixed} fixed` : ""}</p>`
+          : `<p class="tp-part-size">${partSize(x)} · ${x.minutes} min</p><p>${partText(x)}</p>${cards}`;
+        return `
+        <li class="tp-part${x.done ? " done" : ""}${now ? " now" : ""}${x.empty ? " none" : ""}">
+          <div class="tp-part-top">${window.Art.spot(PART[x.key].spot, 48)}${x.done ? `<span class="tp-part-ok">${checkIcon()}Done</span>` : `<span class="tp-stage-num">${i + 1}</span>`}</div>
+          <div class="tp-part-body"><h3>${PART[x.key].title}</h3>${body}</div>
+        </li>`;
+      })
+      .join("");
+    const need = Math.max(0, s.need - doneN);
+    const msg =
+      s.state === "done"
+        ? more
+          ? `Full day. ${moreText(more)}`
+          : "Full day. Nothing useful is left for today: your words need some time now."
+        : doneN && !need
+        ? `${doneN} of ${full.length} parts done. Your streak is safe.`
+        : doneN
+        ? `${doneN} of ${full.length} parts done. ${need === 1 ? "One more keeps your streak." : `${need} more keep your streak.`}`
+        : full.length > 2
+        ? "Any two parts keep your streak. All four make a full day."
+        : "Short today: finish it for a full day.";
+    const label = extraOpen ? "Go on with your round" : s.state === "done" ? (more ? "Keep going" : "") : s.state === "open" && parts[nextI].begun ? `Go on with part ${nextI + 1}` : `Start part ${nextI + 1}`;
     practice = `
-      <ol class="tp-stages">
-        ${stage(1, "recall", "Review", reviewTxt, s.reviews ? `<div class="tp-chips">${window.Art.chip("recall")}${window.Art.chip("meaning")}</div>` : "")}
-        ${stage(2, "meaning", "New words", newTxt, preview)}
-        ${stage(3, "listening", "Listen and use", luTxt, stages.listen || stages.use ? `<div class="tp-chips">${stages.listen ? window.Art.chip("listening") : ""}${stages.use ? window.Art.chip("use") : ""}</div>` : "")}
-      </ol>
+      <ol class="tp-parts">${rows}</ol>
       <div class="tp-bar">
-        <span>${doneToday ? "You've practised today already. This round is extra." : s.reviews ? "The words closest to slipping come first." : "Ready when you are."}</span>
-        <button class="primary tp-start" id="btn-start">${doneToday ? "Practise more" : "Start practice"} <kbd>Enter</kbd></button>
+        <span class="tp-bar-msg">${daySun(litParts(parts), 40)}<span>${msg}</span></span>
+        ${label ? `<button class="primary tp-start" id="btn-start" data-sfx="${s.state === "new" ? "@start" : "submit"}">${label} <kbd>Enter</kbd></button>` : ""}
       </div>`;
   } else {
-    const msg = doneToday
-      ? "You're done for today. New reviews appear as your words fall due."
-      : s.missing.length
-      ? "Nothing to practise yet: the words that are due need a study sheet first."
-      : "Nothing is due right now. New reviews appear as your words fall due.";
+    const msg = s.missing.length ? "Nothing to practise yet: your words need a study sheet first." : "Nothing is due right now, and there are no new words. Add some on the Words tab.";
     practice = `
       <div class="tp-empty">
-        ${doneToday ? window.Art.spot("sun", 84) : window.Brain.big(2, 96)}
-        <div>
-          <p class="tp-empty-msg">${ctx.esc(msg)}</p>
-          ${doneToday ? `<p class="text-muted">Today: ${plural(sess.stats.answered, "answer")}, ${sess.stats.firstTryRight} right the first time.</p>` : ""}
-          ${doneToday && sess.deeper ? `<button class="secondary small" id="btn-result" style="margin-top:12px;">See today's result</button>` : ""}
-        </div>
+        ${window.Brain.big(2, 96)}
+        <div><p class="tp-empty-msg">${ctx.esc(msg)}</p></div>
       </div>`;
   }
 
   const notes = [];
-  if (s.remainingDue) notes.push(`${plural(s.remainingDue, "more word")} ${s.remainingDue === 1 ? "is" : "are"} due after this round. Run another when you have time.`);
+  if (s.newPreview && s.newPreview.length && s.state !== "done")
+    notes.push(
+      `New today: <span class="tp-words">${s.newPreview.map((w) => `<span data-i18n-skip>${ctx.esc(w)}</span>`).join("")}${s.newWords > s.newPreview.length ? `<span>+${s.newWords - s.newPreview.length}</span>` : ""}</span>`
+    );
+  else if (s.state === "new" && !s.newWaiting)
+    notes.push(
+      s.olderWords
+        ? "No new words are waiting, so older words fill the free places. Add words on the Words tab to meet new ones."
+        : s.questions < 20
+        ? "No new words are waiting, so today is shorter. Add words on the Words tab to meet new ones."
+        : "No new words are waiting. Add some on the Words tab or from your Inbox."
+    );
+  if (s.remainingDue) notes.push(`${plural(s.remainingDue, "more word")} ${s.remainingDue === 1 ? "is" : "are"} due and will come next, in an extra round or tomorrow. New words wait until then.`);
   if (s.deferred && s.deferred.length)
     notes.push(
       `Waiting a few days so similar words don't get mixed up: ${s.deferred
@@ -113,7 +160,10 @@ function renderHome(view, s) {
         .map((d) => `${ctx.esc(d.word)}${d.because ? ` (close to ${ctx.esc(d.because)})` : ""}`)
         .join(", ")}${s.deferred.length > 4 ? "…" : ""}.`
     );
-  if (!s.aiOn) notes.push("No AI model is connected, so practice skips sentence writing. Everything else works offline.");
+  if (s.texts && s.texts.waiting) notes.push("Your last text is saved. It is marked as soon as the AI can be reached.");
+  if (s.texts && s.texts.ready) notes.push(`<button class="link-btn inline" id="btn-texts">Your saved text is marked: see it</button>`);
+  if (!s.aiOn) notes.push("No AI model is connected, so practice skips the short text. Everything else works offline.");
+  if (s.state === "done" && s.result) notes.push(`<button class="link-btn inline" id="btn-result">See today's result</button>`);
 
   // ---- missing study sheets ----
   const missingSessions = Array.from(new Set(s.missing.map((m) => m.sessionId)));
@@ -142,6 +192,8 @@ function renderHome(view, s) {
       : p.daysThisWeek >= 3
       ? `${p.daysThisWeek} of the last 7 days`
       : `${3 - p.daysThisWeek} more ${3 - p.daysThisWeek === 1 ? "day" : "days"} for "3 this week"`;
+  const sub =
+    s.state === "empty" ? "Nothing due" : s.state === "done" ? "All parts done" : `${plural(full.length - doneN, "short part")} · about ${plural(Math.max(1, s.minutes), "minute")}`;
 
   container.innerHTML = `
     <header class="today-head">
@@ -157,7 +209,7 @@ function renderHome(view, s) {
     <section class="card tp-card" aria-labelledby="tp-title">
       <div class="tp-sea">
         ${overallBrainHtml(s)}
-        <div class="tp-head"><h2 id="tp-title">Today's practice</h2><span>${s.queueLength ? `About ${plural(s.minutes, "minute")} · ${plural(s.queueLength, "item")} in three stages` : doneToday ? "Done for today" : "Nothing due"}</span></div>
+        <div class="tp-head"><h2 id="tp-title">Today's practice</h2><span>${sub}</span></div>
       </div>
       ${practice}
       ${notes.length ? `<div class="tp-notes">${notes.map((n) => `<p>${n}</p>`).join("")}</div>` : ""}
@@ -170,22 +222,24 @@ function renderHome(view, s) {
     ${exam}
     <details class="card today-how">
       <summary><h2>How it works</h2></summary>
-      <p>Each word comes back just before you are likely to forget it. You type the word from memory, and the hints fade as your memory grows: first a choice, then the first letter, then nothing, then a sentence of your own. Tap <strong>I'm guessing</strong> whenever you aren't sure. It keeps your schedule honest, and a missed word comes back a few items later until you get it right. Each time you remember a word after a longer gap, its brain grows and more of its connections light up, until it shines gold: mastered.</p>
+      <p>The day has four short parts with a fixed number of questions. Each word that is due is asked once, in the part that helps it most, and the app adds as many new words as fit. When no new words are left, older ones fill the free places.</p>
+      <p>A missed question comes back at the end of its part until you get it right, each time with another sentence and more help. These extra questions are not part of the fixed number, and only your first answer counts for the schedule. Tap <strong>I'm guessing</strong> whenever you aren't sure: it keeps your schedule honest.</p>
+      <p>Any two parts keep your streak, and all four make a full day. After that you can keep going: the words still due, new words, then harder questions. Each time you remember a word after a longer gap, its brain grows and more of its connections light up, until it shines gold: mastered.</p>
     </details>
-    <div class="card">
-      <div class="card-title-row"><h2>Daily settings</h2><span class="text-muted" id="set-status"></span></div>
+    ${
+      window.api.isWeb
+        ? ""
+        : `<div class="card">
+      <div class="card-title-row"><h2>Daily reminder</h2><span class="text-muted" id="set-status"></span></div>
       <div class="today-settings">
-        <label class="ts-field">New words per day
-          <input type="number" id="set-new" min="0" max="20" value="${st.newPerDay}" />
-        </label>
-        <label class="checkbox-row ts-check" ${window.api.isWeb ? "hidden" : ""}>
+        <label class="checkbox-row ts-check">
           <input type="checkbox" id="set-rem" ${st.reminderEnabled ? "checked" : ""} style="width:auto;margin:0;" />
-          <span>Daily reminder at</span>
+          <span>Remind me at</span>
           <select id="set-hour">${hours}</select>
         </label>
       </div>
-      <p class="text-muted" style="margin-top:8px;">${s.newWaiting ? `${plural(s.newWaiting, "new word")} waiting to be introduced.` : "No new words waiting — add some on the Words tab."}</p>
-    </div>
+    </div>`
+    }
   `;
 
   const go = container.querySelector("#btn-start");
@@ -193,10 +247,10 @@ function renderHome(view, s) {
     if (!go || go.disabled) return;
     go.disabled = true;
     // v25: the "ready, go" tune (a click on the button has already started it).
-    if (window.Sfx && !window.Sfx.musicPlaying()) window.Sfx.music("start");
-    const r = await window.api.todayStart({ fresh: !!doneToday });
+    if (s.state === "new" && window.Sfx && !window.Sfx.musicPlaying()) window.Sfx.music("start");
+    const r = await window.api.todayStart();
     if (r.empty) {
-      go.outerHTML = `<p class="text-muted">${ctx.esc(r.message)}</p>`;
+      go.outerHTML = `<p class="tp-bar-none">${ctx.esc(r.message)}</p>`;
       return;
     }
     renderSession(view, r.session);
@@ -211,7 +265,9 @@ function renderHome(view, s) {
     startNow();
   });
   const res = container.querySelector("#btn-result");
-  if (res) res.addEventListener("click", () => renderDone(view, sess));
+  if (res) res.addEventListener("click", () => renderDone(view, s.result));
+  const tx = container.querySelector("#btn-texts");
+  if (tx) tx.addEventListener("click", () => renderMarkedTexts(view));
   const ws = container.querySelector("#btn-write-sheets");
   if (ws)
     ws.addEventListener("click", async () => {
@@ -243,15 +299,19 @@ function renderHome(view, s) {
   container.querySelectorAll("[data-use]").forEach((b) =>
     b.addEventListener("click", () => openUseTask(view, b.dataset.use, b.dataset.mode))
   );
-  // Words from older sheets get their register (academic / neutral /
-  // informal) and value quietly in the background.
-  if (s.aiOn && s.missingRegister > 0 && !view.registerAsked) {
-    view.registerAsked = true;
-    window.api.useFillRegister().catch(() => {});
-  }
-  if (s.aiOn && s.missingValue > 0 && !view.valueAsked) {
-    view.valueAsked = true;
-    window.api.fillValue().catch(() => {});
+  // Quietly in the background: words from older sheets get their register
+  // (academic / neutral / informal) and value; then new sentences and
+  // questions are made, and texts written without the AI are marked.
+  if (s.aiOn && !view.backgroundAsked) {
+    view.backgroundAsked = true;
+    (async () => {
+      if (s.missingRegister > 0) await window.api.useFillRegister().catch(() => {});
+      if (s.missingValue > 0) await window.api.fillValue().catch(() => {});
+      if ((s.bank && s.bank.canFill) || (s.texts && s.texts.waiting)) {
+        const r = await window.api.todayPrepare().catch(() => null);
+        if (r && r.marked && view.alive && container.querySelector(".tp-card")) renderHome(view, await window.api.todaySummary());
+      }
+    })();
   }
   const bc = container.querySelector("#btn-check");
   if (bc) bc.addEventListener("click", () => ctx.app.navigate("progress"));
@@ -262,16 +322,23 @@ function renderHome(view, s) {
   const ex = container.querySelector("#btn-exam");
   if (ex) ex.addEventListener("click", () => ctx.app.navigate("exams"));
   const status = container.querySelector("#set-status");
-  const save = async () => {
-    await window.api.todaySetSettings({
-      newPerDay: Number(container.querySelector("#set-new").value),
-      reminderEnabled: container.querySelector("#set-rem").checked,
-      reminderHour: Number(container.querySelector("#set-hour").value),
-    });
-    status.textContent = "Saved";
-    setTimeout(() => (status.textContent = ""), 1500);
-  };
-  ["#set-new", "#set-rem", "#set-hour"].forEach((id) => container.querySelector(id).addEventListener("change", save));
+  if (status) {
+    const save = async () => {
+      await window.api.todaySetSettings({
+        reminderEnabled: container.querySelector("#set-rem").checked,
+        reminderHour: Number(container.querySelector("#set-hour").value),
+      });
+      status.textContent = "Saved";
+      setTimeout(() => (status.textContent = ""), 1500);
+    };
+    ["#set-rem", "#set-hour"].forEach((id) => container.querySelector(id).addEventListener("change", save));
+  }
+}
+
+/** What the next extra round brings. */
+function moreText(m) {
+  const list = [m.due ? `${plural(m.due, "word")} still due` : "", m.newWords ? plural(m.newWords, "new word") : "", m.older ? plural(m.older, "harder question") : ""].filter(Boolean);
+  return `Next round: ${list.join(", ")}.`;
 }
 
 function greeting() {
@@ -285,7 +352,7 @@ function weekStripHtml(week, big) {
   const label = (d) => new Date(d.day + "T12:00:00").toLocaleDateString(undefined, { weekday: "narrow" });
   const done = week.filter((d) => d.practised).length;
   return `<div class="week-strip${big ? " big" : ""}" role="img" aria-label="Practised on ${done} of the last 7 days">${week
-    .map((d) => `<span class="wd${d.practised ? " on" : ""}${d.today ? " today" : ""}">${label(d)}</span>`)
+    .map((d) => `<span class="wd${d.practised ? " on" : ""}${d.today ? " today" : ""}"${d.full ? ' title="Full day"' : ""}>${label(d)}</span>`)
     .join("")}</div>`;
 }
 
@@ -329,6 +396,97 @@ function depthCardHtml(s, ctx) {
     </section>`;
 }
 
+// ------------------------------------------------------------ a part is done
+
+// Words answered right, with the day they come back.
+function comebackHtml(words, ctx) {
+  if (!words || !words.length) return "";
+  const shown = words.slice(0, 8);
+  const when = (n) => (n == null ? "" : n <= 1 ? "tomorrow" : `in ${n} days`);
+  return `<div class="pt-words"><h2>Remembered</h2><ul>${shown
+    .map((w) => `<li><strong data-i18n-skip>${ctx.esc(w.word)}</strong><span>${when(w.back)}</span></li>`)
+    .join("")}</ul>${words.length > shown.length ? `<p class="text-muted">and ${plural(words.length - shown.length, "more word")}.</p>` : ""}</div>`;
+}
+
+function grewHtml(list, ctx, size = 110) {
+  const L = window.Brain.LEVELS;
+  return list
+    .map(
+      (w, i) => `<div class="done-brain" style="--d:${(0.5 + i * 0.18).toFixed(2)}s">${window.Brain.big(w.to, size, { from: w.from, anim: true, label: `${w.word}: ${L[w.from].label} to ${L[w.to].label}` })}<strong data-i18n-skip>${ctx.esc(w.word)}</strong><span>${L[w.from].label} → <b class="lv-${L[w.to].id}">${L[w.to].label}</b></span></div>`
+    )
+    .join("");
+}
+
+function renderPartDone(view, sess) {
+  const { container, ctx } = view;
+  const k = sess.lastPart;
+  const r = sess.parts[k].result;
+  const next = sess.parts[sess.nextPart];
+  const full = sess.parts.filter((p) => !p.empty);
+  const doneN = full.filter((p) => p.done).length;
+  const p = sess.practice || { streak: 0 };
+  const streak =
+    doneN < sess.need
+      ? `${sess.need - doneN === 1 ? "One more part keeps your streak." : `${sess.need - doneN} more parts keep your streak.`}`
+      : doneN === sess.need
+      ? `Your streak is safe: ${plural(p.streak, "day")} in a row.`
+      : full.length - doneN === 1
+      ? "One more part makes a full day."
+      : `${full.length - doneN} more parts make a full day.`;
+  if (window.Sfx && view.partSounded !== `${sess.id}:${k}`) {
+    view.partSounded = `${sess.id}:${k}`;
+    window.Sfx.play("done");
+    (r.grew || []).slice(0, 5).forEach((w, i) => setTimeout(() => view.alive && window.Sfx.play(w.to === 4 ? "mastered" : "levelup"), 900 + i * 420));
+  }
+  container.innerHTML = `
+    <section class="card pt-card" aria-labelledby="pt-title">
+      <div class="pt-top">
+        ${daySun(litParts(sess.parts), 120, k)}
+        <div>
+          <h1 id="pt-title">Part ${k + 1} done</h1>
+          <p class="pt-score">${r.right} of ${r.asked} right the first time${r.fixed ? `, ${r.fixed} fixed` : ""}</p>
+          <p class="pt-streak">${streak}</p>
+        </div>
+      </div>
+      ${r.grew && r.grew.length ? `<div class="pt-grew"><h2>${plural(r.grew.length, "word")} got stronger</h2><div class="done-brain-grid">${grewHtml(r.grew.slice(0, 6), ctx)}</div></div>` : ""}
+      ${comebackHtml(r.words, ctx)}
+      <div class="pt-next">
+        <div><strong>Part ${sess.nextPart + 1}: ${PART[next.key].title}</strong><span>${partSize(next)} · ${next.minutes} min</span></div>
+        <div class="btn-row"><button class="primary tp-start" id="btn-go">Start part ${sess.nextPart + 1} <kbd>Enter</kbd></button><button class="secondary" id="btn-stop" data-sfx="pause">Stop for now</button></div>
+      </div>
+    </section>`;
+  const go = async () => {
+    const b = container.querySelector("#btn-go");
+    if (b.disabled) return;
+    b.disabled = true;
+    const x = await window.api.todayStart();
+    renderSession(view, x.session);
+  };
+  container.querySelector("#btn-go").addEventListener("click", go);
+  container.querySelector("#btn-stop").addEventListener("click", async () => renderHome(view, await window.api.todaySummary()));
+  setKeys(view, (e) => {
+    if (e.key !== "Enter" || (document.activeElement && document.activeElement.tagName === "BUTTON")) return;
+    e.preventDefault();
+    go();
+  });
+  toTop(view, "#btn-go");
+}
+
+function toTop(view, focusSel) {
+  const up = () => {
+    const sc = view.container.closest("#view-root");
+    if (sc) sc.scrollTop = 0;
+    window.scrollTo(0, 0);
+  };
+  up();
+  if (!focusSel) return;
+  setTimeout(() => {
+    const b = view.container.querySelector(focusSel);
+    if (b) b.focus({ preventScroll: true });
+    up();
+  }, 30);
+}
+
 // ------------------------------------------------------------ practice done
 
 // v25: the sound of an answer, and a little run of notes for a streak of right answers.
@@ -336,7 +494,7 @@ function answerSound(view, it, fb) {
   const S = window.Sfx;
   if (!S) return;
   const st = fb.status;
-  if (st === "correct" || st === "right") {
+  if (st === "correct" || st === "right" || st === "saved") {
     view.combo = (view.combo || 0) + 1;
     S.play("correct");
     const c = view.combo;
@@ -352,81 +510,132 @@ function answerSound(view, it, fb) {
 
 function renderDone(view, sess) {
   const { container, ctx } = view;
+  const extra = sess.kind === "extra";
   // v25: a victory tune (a bigger fanfare when every answer was right the
   // first time); then each brain that grows gets a level-up sound, and a
   // mastered word its own little fanfare.
-  if (window.Sfx && !view.doneSounded) {
-    view.doneSounded = true;
+  if (window.Sfx && view.doneSounded !== sess.id) {
+    view.doneSounded = sess.id;
     const S = window.Sfx;
     const st0 = sess.stats || {};
     const perfect = st0.answered > 0 && st0.firstTryRight === st0.answered;
-    const len = S.music(perfect ? "fanfare" : "victory") || (S.play("done"), 0.5);
+    const len = extra ? (S.play("done"), 0.5) : S.music(perfect ? "fanfare" : "victory") || (S.play("done"), 0.5);
     const ups = (sess.deeper || []).slice(0, 6);
-    const startAt = Math.max(2600, len * 1000 + 200);
+    const startAt = Math.max(extra ? 900 : 2600, len * 1000 + 200);
     ups.forEach((w, i) => setTimeout(() => view.alive && S.play(w.to === 4 ? "mastered" : "levelup"), startAt + i * 420));
   }
-  setKeys(view, null);
   const L = window.Brain.LEVELS;
   const deeper = sess.deeper || [];
   const shown = deeper.slice(0, 12);
-  const brains = shown
-    .map(
-      (w, i) => `<div class="done-brain" style="--d:${(0.2 + i * 0.18).toFixed(2)}s">${window.Brain.big(w.to, 140, { from: w.from, anim: true, label: `${w.word}: ${L[w.from].label} to ${L[w.to].label}` })}<strong>${ctx.esc(w.word)}</strong><span>${L[w.from].label} → <b class="lv-${L[w.to].id}">${L[w.to].label}</b></span></div>`
-    )
-    .join("");
-  const more = deeper.length > shown.length ? `<p class="text-muted done-more">and ${plural(deeper.length - shown.length, "more word")}.</p>` : "";
+  const brains = grewHtml(shown, ctx, 140);
+  const rest = deeper.length > shown.length ? `<p class="text-muted done-more">and ${plural(deeper.length - shown.length, "more word")}.</p>` : "";
   const st = sess.stats || {};
-  const mins = sess.startedAt && sess.finishedAt ? Math.max(1, Math.round((new Date(sess.finishedAt) - new Date(sess.startedAt)) / 60000)) : null;
-  const mastered = deeper.filter((w) => w.to === 4);
+  const mastered = deeper.filter((w) => w.to === L.length - 1);
   const p = sess.practice || { week: [], streak: 0, daysThisWeek: 0 };
   const earned =
     p.daysThisWeek >= 7
       ? ["Earned: every day this week", "Seven days out of seven."]
       : p.daysThisWeek >= 3
-      ? [`Earned: ${p.daysThisWeek} days this week`, p.daysThisWeek < 7 ? `Next: every day this week (${7 - p.daysThisWeek} to go)` : ""]
+      ? [`Earned: ${p.daysThisWeek} days this week`, `Next: every day this week (${7 - p.daysThisWeek} to go)`]
       : ["Next: 3 days this week", `${3 - p.daysThisWeek} more ${3 - p.daysThisWeek === 1 ? "day" : "days"} to go`];
   const why = (m) =>
     m.status === "spelling"
       ? "Right word, check the spelling."
       : m.status === "idk"
-      ? "You didn't know it yet. It comes back with a hint."
+      ? "You didn't know it yet. It comes back tomorrow."
       : m.status === "partial"
-      ? "Nearly. See the fixes next time."
+      ? "Nearly. The meaning was right."
       : m.typed
       ? `You wrote "${ctx.esc(m.typed)}". It comes back soon.`
       : "It comes back soon.";
   const misses = (sess.misses || [])
-    .map((m) => `<div class="miss-row"><span class="miss-word">${ctx.esc(m.answer || m.word)}</span><span>${why(m)}</span></div>`)
+    .map((m) => `<div class="miss-row"><span class="miss-word" data-i18n-skip>${ctx.esc(m.answer || m.word)}</span><span>${why(m)}</span></div>`)
     .join("");
+  const words = extra && sess.parts[0].result ? sess.parts[0].result.words : [];
+  const more = sess.more && sess.more.size ? sess.more : null;
+  const title = extra ? "Round done" : sess.full ? "Full day" : "Practice done";
 
   container.innerHTML = `
-    <section class="done-brains" aria-label="Words that got stronger today">
-      <div class="done-brains-head"><span>Memory strength after today</span><strong>${deeper.length ? `${plural(deeper.length, "word")} got stronger` : "Your words held their strength"}</strong></div>
-      ${deeper.length ? `<div class="done-brain-grid">${brains}</div>${more}` : `<p class="text-muted">No word moved up a level this time. Words move up when you remember them after a longer gap, so keep coming back on the days they are due.</p>`}
-    </section>
     <header class="done-head">
-      <h1>Practice done</h1>
+      <div class="done-title">${extra ? "" : daySun(litParts(sess.parts), 72, sess.lastPart)}<h1>${title}</h1></div>
       <ul class="done-facts">
         <li>${checkIcon()}${st.firstTryRight || 0} of ${plural(st.answered || 0, "answer")} right the first time</li>
+        ${st.fixed ? `<li>${checkIcon()}${st.fixed} fixed</li>` : ""}
         ${mastered.length ? `<li>${upIcon()}${mastered.map((w) => ctx.esc(w.word)).join(", ")} ${mastered.length === 1 ? "is" : "are"} now mastered</li>` : deeper.length ? `<li>${upIcon()}${plural(deeper.length, "word")} got stronger</li>` : ""}
-        ${mins ? `<li>${clockIcon()}${plural(mins, "minute")}</li>` : ""}
+        <li>${clockIcon()}${plural(sess.minutes, "minute")}</li>
       </ul>
     </header>
+    <div class="btn-row done-go">
+      ${more ? `<button class="primary tp-start" id="btn-more">${extra ? "Another round" : "Keep going"}</button>` : ""}
+      <button class="${more ? "secondary" : "primary tp-start"}" id="btn-home">Back to Today${more ? "" : " <kbd>Enter</kbd>"}</button>
+      <span class="text-muted">${more ? moreText(more) : "Nothing useful is left for today: your words need some time now."}</span>
+    </div>
+    ${
+      extra && !deeper.length
+        ? ""
+        : `<section class="done-brains" aria-label="Words that got stronger today">
+      <div class="done-brains-head"><span>Memory strength after ${extra ? "this round" : "today"}</span><strong>${deeper.length ? `${plural(deeper.length, "word")} got stronger` : "Your words held their strength"}</strong></div>
+      ${deeper.length ? `<div class="done-brain-grid">${brains}</div>${rest}` : `<p class="text-muted">No word moved up a level this time. Words move up when you remember them after a longer gap, so keep coming back on the days they are due.</p>`}
+    </section>`
+    }
     <div class="today-grid">
-      <section class="card">
+      ${
+        extra
+          ? `<section class="card">${comebackHtml(words, ctx) || "<h2>Remembered</h2><p>No word this time. They come back tomorrow.</p>"}</section>`
+          : `<section class="card">
         <h2>${p.streak ? `${plural(p.streak, "day")} in a row` : "Practice streak"}</h2>
         ${weekStripHtml(p.week, true)}
         <div class="earned">${window.Art.spot("sun", 46, 4)}<div><strong>${earned[0]}</strong><span>${earned[1]}</span></div></div>
-      </section>
+      </section>`
+      }
       <section class="card">
         <h2>${misses ? "Look again at" : "Nothing missed"}</h2>
         ${misses || `<p>Every answer was right the first time. Well done.</p>`}
       </section>
-    </div>
-    <div class="btn-row"><button class="primary tp-start" id="btn-home">Back to Today <kbd>Enter</kbd></button></div>`;
+    </div>`;
   const home = async () => renderHome(view, await window.api.todaySummary());
   container.querySelector("#btn-home").addEventListener("click", home);
-  setTimeout(() => { container.querySelector("#btn-home").focus({ preventScroll: true }); const sc = container.closest("#view-root") || document.scrollingElement; if (sc) sc.scrollTop = 0; container.scrollIntoView({ block: "start" }); }, 30);
+  const mb = container.querySelector("#btn-more");
+  if (mb)
+    mb.addEventListener("click", async () => {
+      mb.disabled = true;
+      const r = await window.api.todayStart();
+      if (r.empty) return home();
+      renderSession(view, r.session);
+    });
+  setKeys(view, null);
+  toTop(view, more ? "#btn-more" : "#btn-home");
+}
+
+// Texts that were marked later, when the AI could be reached again.
+async function renderMarkedTexts(view) {
+  const { container, ctx } = view;
+  const list = await window.api.todayMarkedTexts();
+  if (!view.alive) return;
+  container.innerHTML = `
+    <h1>Your saved ${list.length === 1 ? "text" : "texts"}</h1>
+    ${list
+      .map((t) => `<section class="card"><p class="text-muted">${ctx.esc(new Date(t.at).toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" }))}</p><p class="tq-situation">${ctx.esc(t.situation)}</p>${textResultHtml(t.result, ctx)}</section>`)
+      .join("")}
+    <div class="btn-row"><button class="primary tp-start" id="btn-home">Back to Today</button></div>`;
+  container.querySelector("#btn-home").addEventListener("click", async () => renderHome(view, await window.api.todaySummary()));
+  setKeys(view, null);
+  toTop(view, "#btn-home");
+}
+
+const TEXT_VERDICT = { correct: ["good", "Used correctly"], partial: ["warn", "Right meaning, with a mistake"], incorrect: ["bad", "Used wrongly"], missing: ["neutral", "Not used"] };
+function textResultHtml(r, ctx) {
+  const n = (r.otherIssues || []).length;
+  return `
+    <div class="use-words">${r.words
+      .map((w) => {
+        const [cls, label] = TEXT_VERDICT[w.verdict] || TEXT_VERDICT.missing;
+        return `<div class="use-word fb-${cls}"><div><strong data-i18n-skip>${ctx.esc(w.word)}</strong> <span class="use-verdict">${label}</span></div>${w.note ? `<div class="text-muted">${ctx.esc(w.note)}</div>` : ""}</div>`;
+      })
+      .join("")}</div>
+    ${r.comment ? `<p class="fb-expl">${ctx.esc(r.comment)}</p>` : ""}
+    ${window.SentenceFeedback.compare(r.original, r.corrected, { yours: "Your text" })}
+    ${n ? `<p class="sfb-saved">${plural(n, "other mistake")} ${n === 1 ? "was" : "were"} saved to New mistakes. ${n === 1 ? "It does" : "They do"} not count here.</p>` : ""}`;
 }
 
 function checkIcon() {
@@ -444,14 +653,18 @@ function clockIcon() {
 const TYPE_LABEL = {
   intro: "New word",
   choose_meaning: "Choose the meaning",
+  choose_word: "Choose the word",
   recall_cued: "Type the word",
   recall_free: "Type the word",
-  use_sentence: "Use it in a sentence",
   dictation: "Listen and type the word",
   listen_meaning: "Listen to the sentence",
-  register_choice: "Where does it fit?",
+  listen_gap: "Listen and type the missing word",
+  send: "Which would you send?",
+  spot: "One word doesn't belong",
+  copy: "Look, then type it",
+  write_text: "A short text",
 };
-const CHOICE_TYPES = ["choose_meaning", "listen_meaning", "register_choice"];
+const CHOICE_TYPES = ["choose_meaning", "choose_word", "listen_meaning", "send", "spot"];
 
 const SLOW_ICON =
   '<svg class="slow-ico" viewBox="0 0 12 9" width="18" height="14" aria-hidden="true" shape-rendering="crispEdges">' +
@@ -508,22 +721,29 @@ function choiceOptionsHtml(it, ctx) {
       </div>`;
 }
 
+// The bar shows the planned questions only. What comes back after a mistake is
+// counted apart, as "to fix".
 function progressHtml(sess) {
-  const total = sess.total || 0;
-  const cur = Math.min(sess.pos + 1, total);
-  // One segment per item while they fit; a smooth bar for long sessions.
-  const bar =
-    total && total <= 40
-      ? `<div class="seg-bar" role="progressbar" aria-valuemin="0" aria-valuemax="${total}" aria-valuenow="${sess.pos}" aria-label="Item ${cur} of ${total}">${Array.from(
-          { length: total },
-          (_, i) => `<span class="${i < sess.pos ? "done" : i === sess.pos ? "now" : ""}"></span>`
-        ).join("")}</div>`
-      : `<div class="seg-bar smooth" role="progressbar" aria-valuemin="0" aria-valuemax="${total}" aria-valuenow="${sess.pos}" aria-label="Item ${cur} of ${total}"><span style="width:${total ? Math.round((sess.pos / total) * 100) : 0}%"></span></div>`;
+  const pl = sess.place;
+  const extra = sess.kind === "extra";
+  const part = sess.parts[sess.part];
+  const total = pl.planned;
+  const now = pl.phase === "question" ? pl.n - 1 : -1;
+  const count =
+    pl.phase === "card" ? `New word ${pl.n} of ${pl.of}` : pl.phase === "fix" ? `To fix: ${pl.n} of ${pl.of}` : `${pl.n} of ${total}`;
+  const fixes = pl.phase === "question" && pl.toFix ? `<span class="today-tofix">+${pl.toFix} to fix</span>` : "";
+  const label = extra ? "Extra round" : `Part ${sess.part + 1} of ${sess.parts.length}: ${PART[part.key].title}`;
   return `
     <div class="today-bar">
       <button class="link-btn today-leave" id="btn-leave" data-sfx="pause"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M15 5 L8 12 L15 19" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>End for now</button>
-      ${bar}
-      <span class="today-count">${cur} of ${total}</span>
+      <div class="today-mid">
+        <span class="today-part">${label}</span>
+        <div class="seg-bar${pl.phase === "fix" ? " fixing" : ""}" role="progressbar" aria-valuemin="0" aria-valuemax="${total}" aria-valuenow="${pl.done}" aria-label="${count}">${Array.from(
+          { length: total },
+          (_, i) => `<span class="${i < pl.done ? "done" : i === now ? "now" : ""}"></span>`
+        ).join("")}</div>
+      </div>
+      <span class="today-count">${count}${fixes}</span>
     </div>`;
 }
 
@@ -531,19 +751,24 @@ function progressHtml(sess) {
 const SKILL_OF_TYPE = {
   intro: "meaning",
   choose_meaning: "meaning",
+  choose_word: "meaning",
   recall_cued: "recall",
   recall_free: "recall",
-  use_sentence: "use",
-  register_choice: "use",
+  copy: "recall",
+  send: "use",
+  spot: "use",
+  write_text: "use",
   dictation: "listening",
   listen_meaning: "listening",
+  listen_gap: "listening",
 };
 const BAND_NOTE = {
-  intro: "New word",
   recall_cued: "With the first letter",
   recall_free: "From memory",
   dictation: "Listening + spelling",
 };
+// "send" a text or email, "say" it aloud, "write" a notice or report.
+const SEND_Q = { send: "Which would you send?", say: "Which would you say?", write: "Which would you write?" };
 
 function answerButtons(disabled) {
   return `
@@ -556,11 +781,11 @@ function answerButtons(disabled) {
 
 function itemHtml(it, ctx) {
   const pos = it.pos ? `<span class="pos-tag">${ctx.esc(it.pos)}</span>` : "";
-  const retry = it.retry ? `<span class="today-retry">Again: try once more</span>` : "";
+  const retry = it.retry ? `<span class="today-retry">Again</span>` : "";
   const skill = SKILL_OF_TYPE[it.type] || "meaning";
   const sk = window.Art.SK[skill];
   const head = `<div class="tq-band" style="background:${sk.soft}">
-      <span class="tq-band-label"><span class="skill-dot" style="background:${sk.solid}"></span>${sk.label} · ${(TYPE_LABEL[it.type] || "").replace(/^./, (c) => c.toLowerCase())}</span>
+      <span class="tq-band-label"><span class="skill-dot" style="background:${sk.solid}"></span>${sk.label} · ${(it.type === "send" ? SEND_Q[it.verb] || SEND_Q.send : TYPE_LABEL[it.type] || "").replace(/^./, (c) => c.toLowerCase())}</span>
       <span class="tq-band-note">${retry || BAND_NOTE[it.type] || ""}</span>
     </div>`;
   if (it.type === "intro") {
@@ -572,60 +797,90 @@ function itemHtml(it, ctx) {
       ${it.context ? `<p class="today-yours"><span class="today-yours-label">Your sentence${it.source ? ` — ${ctx.esc(it.source)}` : ""}</span>“${ctx.esc(it.context)}”</p>` : ""}
       ${it.example ? `<p class="today-example">“${ctx.esc(it.example)}”</p>` : ""}
       ${it.keyPhrase ? `<p class="today-note"><strong>${ctx.esc(it.keyPhrase.label)}:</strong> ${ctx.esc(it.keyPhrase.text)}</p>` : ""}
-      <p class="text-muted">Say it aloud once. You'll be asked to recall it twice in this session.</p>
+      <p class="text-muted">Say it aloud once. You'll type it and hear it later today, in other sentences.</p>
       <div class="today-actions"><button class="primary" id="btn-got">Got it <kbd>Enter</kbd></button></div>`;
   }
   if (it.type === "choose_meaning") {
     return `
       ${head}
       <div class="today-word-row"><span class="today-word">${ctx.esc(it.word)}</span>${pos}</div>
-      <div class="option-row">
-        ${it.options
-          .map(
-            (o, k) => `
-          <label class="option-label"><input type="radio" name="tq" value="${ctx.esc(o)}" />
-            <span><strong>${"ABCD"[k]})</strong> ${ctx.esc(o)}</span></label>`
-          )
-          .join("")}
-      </div>
+      ${choiceOptionsHtml(it, ctx)}
       ${answerButtons(true)}`;
+  }
+  if (it.type === "choose_word") {
+    return `
+      ${head}
+      <p class="today-meaning">${ctx.esc(it.meaning)} ${pos}</p>
+      <div class="tq-words">${choiceOptionsHtml(it, ctx)}</div>
+      ${answerButtons(true)}`;
+  }
+  if (it.type === "send") {
+    return `
+      ${head}
+      <p class="tq-situation">${ctx.esc(it.situation)}</p>
+      <p class="tq-about">Your word: <strong data-i18n-skip>${ctx.esc(it.word)}</strong></p>
+      <div class="tq-msgs" role="radiogroup" aria-label="${SEND_Q[it.verb] || SEND_Q.send}">${it.options
+        .map((o) => `<label class="option-label tq-msg"><input type="radio" name="tq" value="${ctx.esc(o)}" /><span data-i18n-skip>${ctx.esc(o)}</span></label>`)
+        .join("")}</div>
+      ${answerButtons(true)}`;
+  }
+  if (it.type === "spot") {
+    const tap = window.api.isWeb ? "Tap" : "Click";
+    return `
+      ${head}
+      <p class="tq-situation">${ctx.esc(it.situation)}</p>
+      <p class="tq-about">${tap} the one word that sounds wrong here.</p>
+      <div class="tq-spot" role="radiogroup" aria-label="One word doesn't belong" data-i18n-skip>${it.text
+        .split(/\s+/)
+        .map((t) => `<label><input type="radio" name="tq" value="${ctx.esc(bareWord(t))}" /><span>${ctx.esc(t)}</span></label>`)
+        .join(" ")}</div>
+      ${answerButtons(true)}`;
+  }
+  if (it.type === "copy") {
+    return `
+      ${head}
+      <div class="today-word-row"><span class="today-word">${ctx.esc(it.word)}</span>${pos}${window.Pron.button(it.word)}</div>
+      <p class="today-meaning">${ctx.esc(it.meaning)}</p>
+      ${it.example ? `<p class="today-example">“${ctx.esc(it.example)}”</p>` : ""}
+      <input type="text" id="tq-input" class="today-input" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Type the word" placeholder="Type the word" />
+      <div class="today-actions"><button class="primary" data-conf="sure">Check <kbd>Enter</kbd></button></div>`;
   }
   if (it.type === "dictation") {
     return `
       ${head}
       <div class="today-listen"><button class="secondary listen-btn" data-play="1">▶ Play</button>${slowBtn()}<span class="text-muted">Listen, then type the word you hear. Play it as often as you like, or slowly if you can't catch it.</span></div>
-      <input type="text" id="tq-input" class="today-input" autocomplete="off" spellcheck="false" placeholder="Type what you hear" />
-      ${answerButtons(false)}`;
+      <input type="text" id="tq-input" class="today-input" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Type what you hear" placeholder="Type what you hear" />
+      ${answerButtons(false)}${NO_LISTEN}`;
+  }
+  if (it.type === "listen_gap") {
+    return `
+      ${head}
+      <div class="today-listen"><button class="secondary listen-btn" data-play="1">▶ Play the sentence</button>${slowBtn()}<span class="text-muted">Type the word that is missing below.</span></div>
+      ${gapHtml(it, ctx)}
+      ${answerButtons(false)}${NO_LISTEN}`;
   }
   if (it.type === "listen_meaning") {
     return `
       ${head}
       <div class="today-listen"><button class="secondary listen-btn" data-play="1">▶ Play the sentence</button>${slowBtn()}<span class="text-muted">One word in it is a word you studied. Which meaning do you hear? Too fast? Play it slowly.</span></div>
       ${choiceOptionsHtml(it, ctx)}
-      ${answerButtons(true)}`;
+      ${answerButtons(true)}${NO_LISTEN}`;
   }
-  if (it.type === "register_choice") {
+  if (it.type === "write_text") {
     return `
       ${head}
-      <div class="today-word-row"><span class="today-word">${ctx.esc(it.word)}</span>${pos}</div>
-      <p class="today-meaning" style="font-size:18px;">Where would you naturally use this word?</p>
-      ${choiceOptionsHtml(it, ctx)}
-      ${answerButtons(true)}`;
-  }
-  if (it.type === "use_sentence") {
-    return `
-      ${head}
-      <div class="today-word-row"><span class="today-word">${ctx.esc(it.word)}</span>${pos}</div>
-      <p class="today-meaning">${ctx.esc(it.meaning)}</p>
-      <p class="text-muted">Write one sentence of your own that uses this word naturally, about anything you like.</p>
-      ${it.focusLine ? `<p class="sfb-focusline">${ctx.esc(it.focusLine)}</p>` : ""}
-      <textarea id="tq-text" rows="3" placeholder="Your sentence…"></textarea>
+      <p class="tq-situation">${ctx.esc(it.situation)} <button class="link-btn inline tq-other" id="btn-other">Another situation</button></p>
+      <ul class="tq-textwords">${it.words
+        .map((w) => `<li data-word="${ctx.esc(w.word)}"><strong data-i18n-skip>${ctx.esc(w.word)}</strong><span>${ctx.esc(w.meaning)}</span></li>`)
+        .join("")}</ul>
+      <p class="tq-about">${it.need < it.words.length ? `Write 2 or 3 sentences with at least ${it.need} of these words.` : `Write 2 or 3 sentences with ${it.words.length === 1 ? "this word" : "these words"}.`} Only ${it.words.length === 1 ? "this word counts" : "these words count"} for the mark.</p>
+      <textarea id="tq-text" rows="4" aria-label="Your text" placeholder="Your text…"></textarea>
       <div class="today-actions">
-        <button class="primary" data-conf="sure">Check <kbd>Ctrl+Enter</kbd></button>
-        <button class="link-btn today-idk" data-idk="1">I don't know</button>
+        <button class="primary" data-conf="sure">Check my text <kbd>Ctrl+Enter</kbd></button>
+        <button class="link-btn today-idk" data-idk="1">Skip the text</button>
       </div>`;
   }
-  // recall
+  // recall_cued / recall_free
   const second = it.secondChance
     ? `<div class="banner info today-second">Right meaning — which word did you study? ${it.secondNote ? ctx.esc(it.secondNote) : ""}</div>`
     : "";
@@ -633,17 +888,22 @@ function itemHtml(it, ctx) {
     ${head}
     ${second}
     <p class="today-meaning">${ctx.esc(it.meaning)} ${pos}</p>
-    ${
-      it.cue
-        ? // Cued recall: type straight into the blank, one letter per line.
-          it.cloze && it.cloze.includes("_____")
-          ? `<p class="today-cloze">${ctx.esc(it.cloze).replace("_____", letterBoxesHtml(it.cue))}</p>`
-          : `<div class="today-cue">${letterBoxesHtml(it.cue)}</div>`
-        : `${it.cloze ? `<p class="today-cloze">${ctx.esc(it.cloze).replace("_____", '<span class="gap">_____</span>')}</p>` : ""}
-           <input type="text" id="tq-input" class="today-input" autocomplete="off" spellcheck="false" placeholder="Type the word" />`
-    }
+    ${gapHtml(it, ctx)}
     ${answerButtons(false)}`;
 }
+
+// The sentence with the gap: letters to fill in where some are given, else a field below.
+function gapHtml(it, ctx) {
+  const cloze = it.cloze && it.cloze.includes("_____") ? it.cloze : "";
+  if (it.cue)
+    // Type straight into the blank, one letter per line.
+    return cloze ? `<p class="today-cloze">${ctx.esc(cloze).replace("_____", letterBoxesHtml(it.cue))}</p>` : `<div class="today-cue">${letterBoxesHtml(it.cue)}</div>`;
+  return `${cloze ? `<p class="today-cloze">${ctx.esc(cloze).replace("_____", '<span class="gap">_____</span>')}</p>` : ""}
+    <input type="text" id="tq-input" class="today-input" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Type the word" placeholder="Type the word" />`;
+}
+// A word of a message without the punctuation around it.
+const bareWord = (t) => t.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "");
+const NO_LISTEN = `<p class="tq-nolisten"><button class="link-btn inline" id="btn-nolisten">Can't listen now? Type instead</button></p>`;
 
 // ---- letter boxes (cued recall) ----
 // The blank shows one line per missing letter and you type straight into it:
@@ -818,23 +1078,40 @@ const VERDICT = {
   wrong: ["bad", "Not quite"],
   idk: ["neutral", "Not known yet"],
   ok: ["good", ""],
+  saved: ["good", "Saved"],
 };
 
 function feedbackHtml(fb, it, ctx) {
-  const [cls, label] = VERDICT[fb.status] || VERDICT.wrong;
-  const showWord = fb.word && it.type !== "intro";
+  const nextBtn = `<button class="primary" id="btn-next">Next <kbd>Enter</kbd></button>`;
+  if (it.type === "write_text") {
+    const label = fb.skipped ? "Skipped" : fb.status === "saved" ? "Saved" : fb.status === "correct" ? "Your words are used well" : "Your text is marked";
+    const cls = fb.skipped ? "neutral" : fb.status === "saved" || fb.status === "correct" ? "good" : "warn";
+    const body = fb.text
+      ? textResultHtml(fb.text, ctx)
+      : `<p class="fb-expl">${fb.status === "saved" ? "The AI can't be reached right now. Your text is kept and marked later, and this part counts as done." : "Your words come back now as short questions instead."}</p>`;
+    return `<div class="today-feedback fb-${cls}"><div class="fb-verdict">${label}</div>${body}${fb.text && fb.retry ? `<p class="fb-note">A word that went wrong comes back now in a sentence with a gap.</p>` : ""}<div class="today-actions">${nextBtn}</div></div>`;
+  }
+  const [cls, label0] = VERDICT[fb.status] || VERDICT.wrong;
+  const label = it.retry && fb.status === "correct" ? "Fixed" : label0;
+  const showWord = fb.word && it.type !== "intro" && it.type !== "copy";
+  const right = ctx.esc(fb.correctAnswer);
   const answerLine =
-    CHOICE_TYPES.includes(it.type)
+    it.type === "send"
       ? fb.status !== "correct"
-        ? `<div class="fb-answer">${it.type === "register_choice" ? "" : `${ctx.esc(fb.word)} = `}${ctx.esc(fb.correctAnswer)}</div>`
+        ? `<div class="fb-answer fb-msg" data-i18n-skip>${right}</div>`
         : ""
-      : it.type === "use_sentence"
-      ? ""
+      : it.type === "spot"
+      ? `<div class="fb-answer" data-i18n-skip><s>${right}</s> → ${ctx.esc(fb.better || "")}</div>`
+      : CHOICE_TYPES.includes(it.type)
+      ? fb.status !== "correct"
+        ? `<div class="fb-answer">${it.type === "choose_word" ? right : `${ctx.esc(fb.word)} = ${right}`}</div>`
+        : ""
       : `<div class="fb-answer"><span class="today-word small">${ctx.esc(fb.correctAnswer || fb.word)}</span></div>`;
   const notes = [];
   if (fb.guessedRight) notes.push("You were guessing, so this counts as weaker evidence and the word comes back a little sooner.");
-  if (fb.sureWrong && it.type !== "use_sentence") notes.push("You were sure — worth a closer look. It comes back in two items.");
-  else if (fb.retry) notes.push("It comes back in a few items, so you can get it right once.");
+  if (fb.sureWrong && !it.retry) notes.push("You were sure, so this one is worth a closer look.");
+  if (fb.retry) notes.push(it.type === "copy" ? "Type it once more at the end of this part." : "It comes back at the end of this part, in another way and with more help.");
+  else if (fb.back != null && !it.retry) notes.push(fb.back <= 1 ? "Next time: tomorrow." : `Next time: in ${fb.back} days.`);
   // v25e: what the voice said, with Replay and follow-along.
   const heard = fb.heard
     ? `<div class="lf">
@@ -859,30 +1136,39 @@ function feedbackHtml(fb, it, ctx) {
       ${heard}
       ${fb.heard && it.type === "dictation" ? "" : answerLine}
       ${showWord ? `<div class="fb-pron">${window.Pron.button(fb.word)}</div>` : ""}
-      ${
-        it.type === "use_sentence" && fb.sentence && window.SentenceFeedback
-          ? window.SentenceFeedback.html(fb.sentence, fb.word, { explanation: fb.explanation })
-          : fb.explanation
-          ? `<p class="fb-expl">${ctx.esc(fb.explanation).replace(/\n/g, "<br>")}</p>`
-          : ""
-      }
+      ${fb.explanation ? `<p class="fb-expl">${ctx.esc(fb.explanation).replace(/\n/g, "<br>")}</p>` : ""}
       ${fb.extra && fb.extra.length ? `<ul class="fb-extra">${fb.extra.map((x) => `<li>${ctx.esc(x)}</li>`).join("")}</ul>` : ""}
       ${notes.map((n) => `<p class="fb-note">${n}</p>`).join("")}
       <div class="today-actions">
-        <button class="primary" id="btn-next">Next <kbd>Enter</kbd></button>
+        ${nextBtn}
         ${fb.canClaim ? `<button class="secondary" id="btn-claim">My word also fits this meaning</button>` : ""}
       </div>
     </div>`;
 }
 
+// After the answer: the right option in green, a wrong choice in red.
+function markOptions(itemEl, it, fb) {
+  if (!CHOICE_TYPES.includes(it.type)) return;
+  const right = String(fb.correctAnswer || "").toLowerCase();
+  itemEl.querySelectorAll('input[name="tq"]').forEach((r) => {
+    const box = r.closest("label");
+    if (r.value.toLowerCase() === right) box.classList.add("is-right");
+    else if (r.checked) box.classList.add("is-wrong");
+  });
+}
+// Does the text use the word, in any regular form? (the same rule as the marking)
+function usesWord(text, word) {
+  const t = String(word).toLowerCase();
+  const stem = t.length > 5 && !t.includes(" ") ? t.slice(0, t.length - 2) : t;
+  return new RegExp(`(^|[^\\p{L}])${stem.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`, "iu").test(text);
+}
+
 function renderSession(view, sess) {
   const { container, ctx } = view;
   if (!view.alive) return;
-  if (sess && sess.finished && sess.deeper) {
-    renderDone(view, sess);
-    return;
-  }
-  if (!sess || sess.finished || !sess.item) {
+  if (sess && sess.finished) return renderDone(view, sess);
+  if (sess && sess.paused) return renderPartDone(view, sess);
+  if (!sess || !sess.item) {
     window.api.todaySummary().then((s) => view.alive && renderHome(view, s));
     return;
   }
@@ -909,6 +1195,7 @@ function renderSession(view, sess) {
     if (window.Motion) window.Motion.enter(container.querySelector("#today-card"), 1);
     if (window.Sfx) window.Sfx.play("next");
   }
+  if (view.lastItemId !== it.id) toTop(view);
   view.lastItemId = it.id;
   const errEl = container.querySelector("#today-err");
   const input = bindLetterBoxes(container) || container.querySelector("#tq-input") || container.querySelector("#tq-text");
@@ -956,11 +1243,11 @@ function renderSession(view, sess) {
     itemEl.addEventListener("change", queueDraft);
     view.flushDraft = saveDraftNow;
   }
-  if (input && !it.pending) setTimeout(() => input.focus(), 30);
+  if (input && !it.pending) setTimeout(() => input.focus({ preventScroll: true }), 30);
 
   // v23: while the AI checks an answer, the thinking mascot shows it is working.
   const waitMsg =
-    it.type === "use_sentence" ? "Checking your sentence… this can take up to half a minute." : "Checking your answer…";
+    it.type === "write_text" ? "Checking your text… this can take up to half a minute." : "Checking your answer…";
   const lockItem = () =>
     itemEl.querySelectorAll("input, textarea, button").forEach((el) => {
       if (!el.hasAttribute("data-play")) el.disabled = true;
@@ -1003,7 +1290,9 @@ function renderSession(view, sess) {
       if (!el.hasAttribute("data-play")) el.disabled = true;
     });
     const pb = itemEl.querySelector("[data-play='1']");
-    if (pb) pb.textContent = it.type === "listen_meaning" ? "▶ Play the sentence again" : "▶ Play again";
+    if (pb) pb.textContent = it.type === "dictation" ? "▶ Play again" : "▶ Play the sentence again";
+    itemEl.querySelectorAll(".tq-nolisten, .tq-other").forEach((x) => x.remove());
+    markOptions(itemEl, it, fb);
     fbEl.innerHTML = feedbackHtml(fb, it, ctx);
     window.Pron.bind(fbEl);
     fbEl.querySelectorAll("[data-replay]").forEach((rp) =>
@@ -1099,6 +1388,29 @@ function renderSession(view, sess) {
       send({ answer: a, confidence: b.dataset.conf });
     })
   );
+  // The words of the text light up as they are used.
+  if (it.type === "write_text" && input) {
+    const chips = Array.from(itemEl.querySelectorAll("[data-word]"));
+    const paint = () => chips.forEach((c) => c.classList.toggle("used", usesWord(input.value, c.dataset.word)));
+    input.addEventListener("input", paint);
+    paint();
+  }
+  const other = itemEl.querySelector("#btn-other");
+  if (other)
+    other.addEventListener("click", async () => {
+      if (busy || showingFeedback) return;
+      saveDraftNow();
+      const r = await window.api.todayOtherSituation();
+      renderSession(view, r.session);
+    });
+  const nl = itemEl.querySelector("#btn-nolisten");
+  if (nl)
+    nl.addEventListener("click", async () => {
+      if (busy || showingFeedback) return;
+      window.Pron.stop();
+      const r = await window.api.todaySkipListening();
+      renderSession(view, r.session);
+    });
   const idkBtn = itemEl.querySelector("[data-idk]");
   if (idkBtn) idkBtn.addEventListener("click", () => send({ answer: TODAY_IDK, confidence: "sure" }));
 
@@ -1114,7 +1426,7 @@ function renderSession(view, sess) {
       send({ answer: "" });
       return;
     }
-    if (it.type === "use_sentence" && !(e.ctrlKey || e.metaKey)) return; // Enter = new line
+    if (it.type === "write_text" && !(e.ctrlKey || e.metaKey)) return; // Enter = new line
     const a = current();
     if (!a.trim()) return;
     e.preventDefault();

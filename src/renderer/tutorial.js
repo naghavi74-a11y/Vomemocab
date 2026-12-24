@@ -79,10 +79,11 @@ window.Tutorial = (() => {
     today: (e) => ({
       lead: "The most important page. Practise here every day: each word comes back just before you forget it.",
       points: [
-        ["Start practice", "Review old words, meet new ones, then listen and use them."],
+        ["Four short parts", "Choose, type, listen, use. Any two keep your streak, all four make a full day."],
+        ["A mistake", "The question comes back at the end of the part, with another sentence and more help, until you get it right."],
         ["I'm guessing", "Press this when you are not sure. The word then comes back sooner."],
+        ["Keep going", "After a full day: more words, new ones first, and harder questions."],
         e.tasks && ["This week", "A reading, a writing and a speaking task made with your words."],
-        ["Daily settings", e.web ? "Choose how many new words you meet each day." : "Choose how many new words you meet each day, and when the app reminds you."],
       ],
     }),
 
@@ -190,8 +191,8 @@ window.Tutorial = (() => {
       <div class="tus-q">${bars(128, 84)}<b>Show</b><span data-i18n-skip>${x.phrase}</span></div>`,
 
     today: () => `
-      <div class="tut-row">${["recall", "meaning", "listening"].map((k) => window.Art.spot(k, 72)).join(`<i></i>`)}</div>
-      <div class="tut-go"><i class="tu-bar"></i><b>Start practice</b></div>`,
+      <div class="tut-row">${["meaning", "recall", "listening", "send"].map((k) => window.Art.spot(k, 48)).join(`<i></i>`)}</div>
+      <div class="tut-go"><i class="tu-bar"></i><b>Start part 1</b></div>`,
 
     exams: () => ["1", "2", "3A", "3B"].map((n, i) => `<span class="tue-step s${i + 1}"><b>${n}</b></span>`).join("") + `<svg class="tue-flag" viewBox="0 0 12 14" shape-rendering="crispEdges"><rect x="1" y="0" width="1" height="14" fill="#17213A"/><rect x="2" y="1" width="8" height="1" fill="#FFC23D"/><rect x="2" y="2" width="7" height="2" fill="#FFC23D"/><rect x="2" y="4" width="8" height="1" fill="#FFC23D"/><rect x="2" y="5" width="8" height="1" fill="#D99A00"/></svg>`,
 

@@ -354,7 +354,8 @@ function metrics() {
   const mins = hist
     .filter((h) => h.startedAt && h.finishedAt)
     .slice(-30)
-    .map((h) => (new Date(h.finishedAt) - new Date(h.startedAt)) / 60000)
+    // v37: the time spent in the parts, without the breaks between them
+    .map((h) => (h.secs != null ? h.secs / 60 : (new Date(h.finishedAt) - new Date(h.startedAt)) / 60000))
     .filter((m) => m > 0 && m < 180)
     .sort((a, b) => a - b);
   const median = mins.length ? Math.round(mins[Math.floor(mins.length / 2)]) : null;
@@ -391,8 +392,8 @@ function metrics() {
     rows: [
       { key: "recall", label: "Recall on due reviews", value: pct(revRight, revTotal), unit: "%", detail: `${revRight} of ${revTotal} reviews in the last 30 days`, target: "85–90%", ok: revTotal ? pct(revRight, revTotal) >= 85 : null },
       { key: "retention", label: "30-day retention", value: lastCheck ? lastCheck.rate : null, unit: "%", detail: lastCheck ? `${lastCheck.correct} of ${lastCheck.total} words, monthly check of ${new Date(lastCheck.date).toLocaleDateString()}` : "Run the monthly retention check", target: "80% or more", ok: lastCheck ? lastCheck.rate >= 80 : null },
-      { key: "days", label: "Practice days", value: last7.size, unit: " of 7", detail: "finished Today sessions in the last 7 days", target: "5 or more", ok: hist.length ? last7.size >= 5 : null },
-      { key: "minutes", label: "Daily minutes", value: median, unit: " min", detail: "median Today session", target: "10–20 min", ok: median == null ? null : median >= 10 && median <= 20 },
+      { key: "days", label: "Practice days", value: last7.size, unit: " of 7", detail: "days with at least two parts, in the last 7 days", target: "5 or more", ok: hist.length ? last7.size >= 5 : null },
+      { key: "minutes", label: "Daily minutes", value: median, unit: " min", detail: "median daily practice", target: "10–20 min", ok: median == null ? null : median >= 10 && median <= 20 },
       { key: "backlog", label: "Review backlog", value: backlog, unit: "", detail: "words more than 2 days overdue", target: "close to 0", ok: backlog <= 5 },
       { key: "problems", label: "Problem words", value: problems, unit: "", detail: `${pct(problems, tested) || 0}% of practised words (forgotten 3+ times)`, target: "under 5%", ok: tested ? pct(problems, tested) < 5 : null },
       { key: "calibration", label: "Calibration", value: pct(sureRight, sure.length), unit: "%", detail: `${sureRight} of ${sure.length} "I'm sure" answers were right`, target: "90% or more", ok: sure.length ? pct(sureRight, sure.length) >= 90 : null },

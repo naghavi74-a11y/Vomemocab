@@ -278,6 +278,16 @@ function init() {
     // Estimated starting point for words whose earlier practice (Claude chats)
     // was never logged answer by answer. Set once by memory.migrate().
     "ALTER TABLE words ADD COLUMN prior_json TEXT",
+    // v37: one review schedule per word for the daily practice (memory.wordPlan).
+    "ALTER TABLE words ADD COLUMN plan_due TEXT",
+    "ALTER TABLE words ADD COLUMN plan_stability REAL",
+    "ALTER TABLE words ADD COLUMN plan_last TEXT",
+    // How hard the next question on the word is (0-6, today.js LADDER), the
+    // sentences used last, and its ready-made sentences and questions
+    // (practiceBank.js).
+    "ALTER TABLE words ADD COLUMN step INTEGER",
+    "ALTER TABLE words ADD COLUMN seen_json TEXT",
+    "ALTER TABLE words ADD COLUMN practice_json TEXT",
   ]) {
     try {
       db.exec(sql);
@@ -570,12 +580,22 @@ function wordIdsFirstSeenSince(sinceIso) {
     .map((r) => r.word_id);
 }
 
-// word id -> latest created_at of answers of one question type.
-function lastEventDates(questionType) {
+// word id -> question type of its latest answer in the daily practice.
+function lastPracticeTypes() {
   const map = {};
-  for (const r of db.prepare(`SELECT word_id, MAX(created_at) AS last FROM word_events WHERE question_type = ? GROUP BY word_id`).all(questionType))
-    map[r.word_id] = r.last;
+  const rows = db
+    .prepare(
+      `SELECT word_id, question_type FROM word_events WHERE id IN
+         (SELECT MAX(id) FROM word_events WHERE question_type LIKE 'today:%' AND (skill IS NULL OR skill != 'spelling') GROUP BY word_id)`
+    )
+    .all();
+  for (const r of rows) map[r.word_id] = String(r.question_type).slice(6);
   return map;
+}
+
+// Ids of words with any answer on or after `sinceIso`.
+function wordIdsAnsweredSince(sinceIso) {
+  return db.prepare(`SELECT DISTINCT word_id FROM word_events WHERE created_at >= ? AND question_type != 'claude-chat'`).all(sinceIso).map((r) => r.word_id);
 }
 
 function countTodayAnswersSince(sinceIso) {
@@ -1095,7 +1115,8 @@ module.exports = {
   countWordsFirstSeenSince,
   countTodayAnswersSince,
   wordIdsFirstSeenSince,
-  lastEventDates,
+  lastPracticeTypes,
+  wordIdsAnsweredSince,
   getEventsForWords,
   getOverallStats,
   deleteAllData,
