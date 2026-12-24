@@ -249,7 +249,7 @@ button.tp-start kbd, .today-actions kbd { font-family: var(--sans); font-size: 1
 .seg-bar.smooth { height: 8px; border-radius: 4px; background: #DCE4EC; overflow: hidden; }
 .seg-bar.smooth span { flex: none; display: block; height: 100%; background: var(--d3); border-radius: 0; }
 .today-count { font-size: 14px; color: var(--text-muted); font-weight: 400; }
-.today-card { position: relative; z-index: 1; width: 100%; max-width: 820px; margin: 0 auto; box-sizing: border-box; padding: 26px 32px 30px; border-radius: 28px; overflow: hidden; }
+.today-card { position: relative; z-index: 1; width: 100%; max-width: 820px; margin: 0 auto; box-sizing: border-box; padding: 26px 32px 30px; border-radius: 28px; overflow: hidden; overflow: clip; }
 .tq-band { margin: -26px -32px 22px; padding: 13px 32px; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .tq-band-label { display: inline-flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 600; color: var(--ink); }
 .tq-band-note { font-size: 13px; color: var(--text-muted); }
@@ -1115,6 +1115,13 @@ button.ex-go { width: 100%; justify-content: center; text-align: center; padding
 .pt-next span { font-size: 14px; color: var(--text-muted); }
 .pt-next .btn-row, .done-go { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
 .done-title { display: flex; align-items: center; gap: 18px; }
+@media (max-width: 760px) {
+  .today-bar { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px 12px; }
+  .today-bar .today-leave { justify-self: start; float: none; margin: 0; }
+  .today-bar .help-btn { grid-column: 2; grid-row: 1; }
+  .today-bar .today-mid { grid-column: 1 / -1; grid-row: 2; }
+  .today-bar .today-count { grid-column: 1 / -1; grid-row: 2; align-self: start; justify-self: end; flex-direction: row-reverse; align-items: center; gap: 8px; font-size: 13.5px; line-height: 18px; }
+}
 @media (max-width: 700px) {
   .pt-card { padding: 22px 18px; gap: 20px; }
   .pt-top { gap: 16px; align-items: flex-start; }

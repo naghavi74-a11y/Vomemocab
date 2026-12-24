@@ -304,6 +304,21 @@ async function weeks(days) {
   T.setAudioAvailable(true);
   nextDay();
   await weeks(Number(process.argv[2]) || 45);
+
+  // answered on a device that still has the version before v37: the answer
+  // arrives with the sync, but that version knows nothing about the schedule
+  {
+    const memory = require(path.join(SRC, "memory.js"));
+    nextDay();
+    const w = db.getAllWords().filter((x) => x.plan_due && x.plan_last).sort((a, b) => String(a.plan_due).localeCompare(String(b.plan_due)))[0];
+    const at = new Date().toISOString();
+    db.addWordEvent({ wordId: w.id, examId: null, questionType: "today:recall_free", difficulty: "production", prompt: "", userAnswer: w.word, correct: true, correctAnswer: w.word, explanation: "", skill: "recall", rating: 3, confidence: "sure" });
+    db.updateWord(w.id, { last_reviewed: at });
+    memory.refreshStatuses(true);
+    const n = db.getWordById(w.id);
+    assert(n.plan_last > w.plan_last && n.plan_due > w.plan_due, "the schedule follows the answer");
+    ok("answers from a device with an older version count");
+  }
   console.log("\nThe rules of the daily practice hold.");
 })().catch((e) => {
   console.error("FAIL", e);

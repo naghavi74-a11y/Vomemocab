@@ -27,6 +27,9 @@ jobs:
       # the run stops here and the old version stays online.
       - run: npx playwright install --with-deps chromium
         working-directory: web
+      # Weeks of simulated practice, on words and answers of an older version.
+      - run: node test/practice.cjs
+        working-directory: web
       - run: node test/taps.cjs dist
         working-directory: web
       - uses: actions/configure-pages@v5

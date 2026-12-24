@@ -343,8 +343,10 @@ function refreshStatuses(force = false) {
   h.exec("BEGIN");
   try {
     for (const w of db.getAllWords()) {
-      if (!w.plan_due && (skills[w.id] || []).length) {
-        // practised before v37 (or an older backup): work out its schedule once
+      // Practised before v37, or since then on a device that still has an older
+      // version (or in an older backup): work out its schedule.
+      const behind = w.plan_last && w.last_reviewed && dayKey(w.last_reviewed) > dayKey(w.plan_last);
+      if ((!w.plan_due || behind) && (skills[w.id] || []).length) {
         const plan = wordPlan(w, db.getWordEventsChrono(w.id));
         db.updateWord(w.id, plan);
         Object.assign(w, plan);

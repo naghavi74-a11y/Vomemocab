@@ -1090,7 +1090,7 @@
   const GROUPS = [
     ["Study sheets", /^sheet$/],
     ["Exams", /^(exam_|grading)/],
-    ["Today and Progress", /^(today_|problem_word)/],
+    ["Today and Progress", /^(today_|practice_|problem_word)/],
     ["This week", /^use_/],
     ["New mistakes", /^mistake_/],
     ["Words", /^(word_value|register_)/],

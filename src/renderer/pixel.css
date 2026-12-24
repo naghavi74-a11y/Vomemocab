@@ -190,6 +190,7 @@ button.danger, .danger {
   box-shadow: var(--px-line), 0 4px 0 0 #F3C7C3 !important;
 }
 button:disabled { box-shadow: var(--px-line) !important; transform: none !important; opacity: 0.55; }
+.link-btn:disabled { box-shadow: none !important; }
 .list-item, .problem, .pg-lv, .ms-cell, .done-brain, .done-brains, .today-card, .sheet-entry, .exam-question, .correction-card, .ex-hist-row, .ex-tile, .ex-busy {
   border-radius: 0 !important;
 }

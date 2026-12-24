@@ -112,6 +112,10 @@ html.is-web .m-tabs, html.is-web .m-more { display: none; }
 /* ---- page details on a phone ---- */
 @media (max-width: 760px) {
   html.is-web .today-head { align-items: flex-start; gap: 14px; }
+  html.is-web .tq-band { margin: -16px -16px 18px; padding: 11px 16px; }
+  html.is-web .letter-boxes { margin: 2px 0; max-width: 100%; }
+  html.is-web .lb-word { flex: 0 1 auto; min-width: 0; gap: 4px; }
+  html.is-web .letter-boxes input.lb-cell { flex: 0 1 auto; min-width: 12px; }
   html.is-web .today-head h1 { font-size: 30px; }
   html.is-web .today-streak { flex-wrap: wrap; gap: 10px; }
   html.is-web .tp-sea { height: 132px; }
@@ -123,6 +127,10 @@ html.is-web .m-tabs, html.is-web .m-more { display: none; }
   html.is-web .ex-tabs, html.is-web .ex-seg { display: flex; max-width: 100%; overflow-x: auto; scrollbar-width: none; }
   html.is-web .ex-tabs::-webkit-scrollbar, html.is-web .ex-seg::-webkit-scrollbar { display: none; }
   html.is-web .ex-tab, html.is-web .ex-seg button { flex: none; padding: 8px 14px; }
+}
+
+@media (max-width: 350px) {
+  html.is-web .rail-foot .connection-label { display: none; }
 }
 
 /* A new version is ready */

@@ -832,6 +832,8 @@
 "From memory": "Aus dem Gedächtnis",
 "Listening + spelling": "Hören + Rechtschreibung",
 "I'm sure": "Ich bin sicher",
+"Again: try once more": "Nochmal: versuch es noch einmal",
+"Say it aloud once. You'll be asked to recall it twice in this session.": "Sprich es einmal laut aus. In dieser Runde wirst du es zweimal abrufen müssen.",
 "Got it": "Verstanden",
 "Type what you hear": "Tippe, was du hörst",
 "▶ Play": "▶ Abspielen",
@@ -1414,6 +1416,7 @@
 "Exam — Level 3B: free writing": "Prüfung – Stufe 3B: Freies Schreiben",
 "Exam marking (error correction, writing)": "Prüfungsbewertung (Fehlerkorrektur, Schreiben)",
 "Today — is a different answer a correct synonym?": "Heute – ist eine andere Antwort ein richtiges Synonym?",
+"Today — marking a sentence you write with a word": "Heute – Bewertung eines Satzes, den du mit einem Wort schreibst",
 "Register — academic, neutral or informal": "Stilebene – akademisch, neutral oder umgangssprachlich",
 "Value — how common and useful for IELTS a word is": "Wert – wie häufig und nützlich ein Wort für IELTS ist",
 "Value — how common and useful for the Goethe-Zertifikat a word is": "Wert – wie häufig und nützlich ein Wort für das Goethe-Zertifikat ist",
@@ -1814,8 +1817,8 @@
 "Part {n} of {n}: Use": "Teil {1} von {2}: Anwenden",
 "Extra round": "Zusatzrunde",
 "New word {n} of {n}": "Neues Wort {1} von {2}",
-"To fix: {n} of {n}": "Zu korrigieren: {1} von {2}",
-"+{n} to fix": "+{1} zu korrigieren",
+"To fix: {n} of {n}": "Offen: {1} von {2}",
+"+{n} to fix": "+{1} offen",
 "Say it aloud once. You'll type it and hear it later today, in other sentences.": "Sprich es einmal laut aus. Später heute tippst und hörst du es, in anderen Sätzen.",
 "Meaning · choose the word": "Bedeutung · wähle das Wort",
 "Use · which would you send?": "Anwenden · was würdest du senden?",
@@ -1915,11 +1918,6 @@
 "{n} of {n} answers right the first time": "{1} von {2} Antworten beim ersten Versuch richtig"
 },
 "patterns": {
-"Full day. Next round: {x}.": "Voller Tag. Nächste Runde: {x}.",
-"Next round: {x}.": "Nächste Runde: {x}.",
-"Use at least {n} of your words. Not found yet: {x}. If you did use them, check again.": "Verwende mindestens {1} deiner Wörter. Noch nicht gefunden: {2}. Falls du sie doch benutzt hast, prüfe noch einmal.",
-"{x} still due, {x}": "{x} noch fällig, {x}",
-"{x} still due": "{x} noch fällig",
 "request, on top of your history — e.g. {x}, or “explain grammar simply”.": "Anfrage gesendet wird, zusätzlich zu deinem Verlauf – z. B. {x} oder „erkläre Grammatik einfach“.",
 "{x} pronunciation": "{x} Aussprache",
 "Hear {x} pronunciation of {x}": "{x} Aussprache von {x} anhören",
@@ -2192,6 +2190,11 @@
 "Ctrl+{x}": "Strg+{x}",
 "Ctrl + {x}": "Strg + {x}",
 "Shift+{x}": "Umschalt+{x}",
-"Shift + {x}": "Umschalt + {x}"
+"Shift + {x}": "Umschalt + {x}",
+"Full day. Next round: {x}.": "Voller Tag. Nächste Runde: {x}.",
+"Next round: {x}.": "Nächste Runde: {x}.",
+"Use at least {n} of your words. Not found yet: {x}. If you did use them, check again.": "Verwende mindestens {1} deiner Wörter. Noch nicht gefunden: {2}. Falls du sie doch benutzt hast, prüfe noch einmal.",
+"{x} still due, {x}": "{x} noch fällig, {x}",
+"{x} still due": "{x} noch fällig"
 }
 }
