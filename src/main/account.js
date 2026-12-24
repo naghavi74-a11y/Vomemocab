@@ -177,7 +177,7 @@ async function aiConfig(fresh) {
   try {
     r = await fetch(`${cfg.url}/functions/v1/ai/config`, { headers: { Authorization: `Bearer ${token}`, apikey: cfg.anonKey } });
   } catch (e) {
-    throw new Error("No internet connection, or the Vomemocab server is unreachable.");
+    throw Object.assign(new Error("No internet connection, or the Vomemocab server is unreachable."), { offline: true });
   }
   const j = await r.json().catch(() => ({}));
   if (j.me) {

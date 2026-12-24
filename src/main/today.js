@@ -915,7 +915,7 @@ function summary() {
     settings: getSettings(),
     aiOn: ai.isConfigured(),
     bank: bank.status(infoFor),
-    texts: { waiting: texts.filter((t) => t.status === "wait").length, ready: texts.filter((t) => t.status === "done" && !t.seen).length },
+    texts: { waiting: texts.filter((t) => t.status === "wait").length, ready: texts.filter((t) => t.status === "done" && !t.seen).length, all: texts.length },
     session: publicSession(),
     result: s && s.finished ? publicSession(s) : null, // to look at again
   };
@@ -1539,22 +1539,23 @@ async function answerText(s, it, p) {
     for (const w of it.words) it.retryScheduled = scheduleRetry(s, it, w.id) || it.retryScheduled;
   } else {
     let m = null;
+    let offline = false;
     try {
       m = await markText({ situation: it.situation, words: it.words, text });
     } catch (e) {
-      m = null;
+      offline = !!e.offline;
     }
     if (!m) {
       // The AI can't be reached (no internet, or its daily limit): keep the
       // text, count the part as done, and mark it another time.
       const t = loadTexts();
-      t.list.push({ id: it.id, at: new Date().toISOString(), day: s.day, situation: it.situation, words: it.words, text, status: "wait", tried: Date.now() });
+      t.list.push({ id: it.id, at: new Date().toISOString(), day: s.day, situation: it.situation, words: it.words, text, status: "wait", tried: Date.now(), fails: offline ? 0 : 1 });
       saveTexts(t);
       feedback = { status: "saved" };
     } else {
       const issues = keepTextResult(text, it.words, m);
       const t = loadTexts();
-      t.list.push({ id: it.id, at: new Date().toISOString(), day: s.day, situation: it.situation, words: it.words, text, status: "done", seen: true });
+      t.list.push({ id: it.id, at: new Date().toISOString(), day: s.day, situation: it.situation, words: it.words, text, status: "done", seen: true, result: publicText(text, m, issues) });
       saveTexts(t);
       const wrong = m.words.filter((w) => w.verdict === "incorrect" || w.verdict === "partial");
       for (const w of wrong) it.retryScheduled = scheduleRetry(s, it, w.id) || it.retryScheduled;
@@ -1575,22 +1576,33 @@ async function answerText(s, it, p) {
 }
 
 let marking = false;
-/** Mark the texts that were kept while the AI could not be reached. */
-async function markWaitingTexts() {
+/** When a text may be tried again: at once after a missing connection, later
+ *  and later when the AI was reached but gave no result (its daily limit). */
+const markAgainAt = (t) => (t.fails ? (t.tried || 0) + Math.min(360, 10 * 2 ** (t.fails - 1)) * 60000 : 0);
+
+/** Mark the texts that were kept while the AI could not be reached.
+ *  now: the learner asked for it, so the pause after a failure is skipped. */
+async function markWaitingTexts({ now = false } = {}) {
   if (marking || !ai.isConfigured()) return { marked: 0 };
+  const ids = loadTexts().list.filter((t) => t.status === "wait" && (now || Date.now() >= markAgainAt(t))).map((t) => t.id);
+  if (!ids.length) return { marked: 0 };
   marking = true;
   let marked = 0;
   try {
-    for (const { id } of loadTexts().list.filter((t) => t.status === "wait" && Date.now() - (t.tried || 0) > 10 * 60000)) {
+    for (const id of ids) {
       const item = loadTexts().list.find((t) => t.id === id);
+      if (!item || item.status !== "wait") continue; // marked on another device meanwhile
       let m;
       try {
         m = await markText(item);
       } catch (e) {
-        const t = loadTexts();
-        t.list.forEach((x) => (x.status === "wait" ? (x.tried = Date.now()) : 0));
-        saveTexts(t);
-        break;
+        if (!e.offline) {
+          const t = loadTexts();
+          const x = t.list.find((y) => y.id === id);
+          if (x) Object.assign(x, { tried: Date.now(), fails: (x.fails || 0) + 1 });
+          saveTexts(t);
+        }
+        return { marked, error: e.message, offline: !!e.offline };
       }
       const issues = keepTextResult(item.text, item.words, m, item.at);
       const t = loadTexts();
@@ -1605,13 +1617,15 @@ async function markWaitingTexts() {
   return { marked };
 }
 
-/** Texts marked later and not looked at yet; reading them marks them as seen. */
-function markedTexts() {
+/** The last short texts with their results, newest first. Reading them marks them as seen. */
+function texts() {
   const t = loadTexts();
-  const list = t.list.filter((x) => x.status === "done" && !x.seen && x.result);
-  list.forEach((x) => (x.seen = true));
-  if (list.length) saveTexts(t);
-  return list.map((x) => ({ at: x.at, situation: x.situation, result: x.result }));
+  const list = t.list.map((x) => ({ id: x.id, at: x.at, situation: x.situation, words: (x.words || []).map((w) => w.word), text: x.text, waiting: x.status === "wait", isNew: x.status === "done" && !x.seen, result: x.result || null }));
+  if (list.some((x) => x.isNew)) {
+    t.list.forEach((x) => (x.status === "done" ? (x.seen = true) : 0));
+    saveTexts(t);
+  }
+  return list.reverse();
 }
 
 /** Audio for the current listening item (the text never reaches the screen). */
@@ -1807,7 +1821,7 @@ module.exports = {
   otherSituation,
   prepare,
   markWaitingTexts,
-  markedTexts,
+  texts,
   reminderDue,
   markOwnSentence,
   itemAudio,

@@ -63,7 +63,7 @@ let aiFails = false;
 let calls = 0;
 ai.isConfigured = () => aiOn;
 ai.callJson = async ({ schema, user }) => {
-  if (aiFails) throw new Error("HTTP 429");
+  if (aiFails) throw Object.assign(new Error(aiFails), { offline: aiFails === "offline" });
   calls++;
   const p = schema.properties;
   if (p.items) {
@@ -253,15 +253,25 @@ async function weeks(days) {
   // the AI can't be reached
   today.start();
   while (daily().items[daily().pos].type !== "write_text") await step();
-  aiFails = true;
+  aiFails = "offline";
   const saved = await step();
   assert.equal(saved.result.status, "saved");
   assert(saved.session.full);
+  assert.equal(today.texts()[0].waiting, true);
+  assert(today.texts()[0].text, "the learner's own text can be read while it waits");
+  assert.equal((await today.markWaitingTexts()).offline, true, "still no connection");
+  aiFails = "HTTP 429"; // connected, but the AI says no: a pause before the next try
+  assert.equal((await today.markWaitingTexts()).error, "HTTP 429");
+  assert.deepEqual(await today.markWaitingTexts(), { marked: 0 });
+  assert.equal((await today.markWaitingTexts({ now: true })).error, "HTTP 429", "asked for by hand: no pause");
+  add(21 * 60000);
   aiFails = false;
-  nextDay();
-  assert.equal((await today.markWaitingTexts()).marked, 1);
-  assert.equal(today.markedTexts().length, 1);
-  ok("the AI can't be reached: the text is kept, the part counts, and it is marked later");
+  assert.equal((await today.markWaitingTexts()).marked, 1, "marked as soon as the AI answers again");
+  assert.equal(today.summary().texts.ready, 1);
+  assert.equal(today.texts()[0].isNew, true);
+  assert(today.texts()[0].result.words.length, "the answer can be read again");
+  assert.equal(today.summary().texts.ready, 0);
+  ok("the AI can't be reached: the text is kept, the part counts, it is marked when the connection is back and stays readable");
 
   // a new day after a pause; a part begun late can still be finished in the morning
   today.start();

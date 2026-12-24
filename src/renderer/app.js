@@ -314,6 +314,15 @@ const App = {
         if (window.Sfx) window.Sfx.play("notify"); // the daily reminder or the tray opened a page
         this.navigate(tab);
       });
+    // A short text kept without a connection is marked now (the Today page tells it itself).
+    if (window.api.onTextMarked)
+      window.api.onTextMarked(() => {
+        if (this.state.tab !== "today")
+          window.textMarkedToast(() => {
+            this.state.openTexts = true;
+            this.navigate("today");
+          });
+      });
     window.api.onInboxChanged(async () => {
       const before = this.state.inboxCount;
       this.state.inboxCount = await window.api.inboxCount();

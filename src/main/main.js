@@ -175,6 +175,7 @@ ai.setBusyListener((n) => broadcast("ai:busy", { busy: n > 0, count: n }));
 async function pollConnection(deep = false) {
   const status = await ai.checkConnection(deep);
   broadcast("connection:status", status);
+  if (status.connected) markTexts().catch((e) => logger.warn("today", `A saved text could not be marked: ${e.message}`));
   return status;
 }
 
@@ -236,12 +237,23 @@ function formatSheet(sheetRow) {
 
 // ---------------------------------------------------------------- daily practice
 
+/** Short texts written while the AI could not be reached: mark them and say so.
+ *  Runs whenever the connection light finds the AI (every 30 seconds). */
+async function markTexts(opts) {
+  const r = await today.markWaitingTexts(opts);
+  if (r.marked) {
+    logger.ok("today", `Marked ${r.marked} text(s) written while the AI could not be reached.`);
+    broadcast("today:textMarked", r.marked);
+  }
+  if (r.error && !r.offline) logger.warn("today", `A saved text could not be marked: ${r.error}`);
+  return r;
+}
+
 async function prepareToday() {
   let marked = 0;
   let made = 0;
   try {
-    marked = (await today.markWaitingTexts()).marked;
-    if (marked) logger.ok("today", `Marked ${marked} text(s) written while the AI could not be reached.`);
+    marked = (await markTexts()).marked;
     made = (await today.prepare()).made;
     if (made) logger.ok("today", `New practice sentences and questions for ${made} word(s) are ready.`);
   } catch (e) {
@@ -830,7 +842,8 @@ function registerIpcHandlers() {
   // v37: new sentences and "Which would you send?" questions, and texts written
   // while the AI could not be reached. Quiet: it is tried again another time.
   ipcMain.handle("today:prepare", () => prepareToday());
-  ipcMain.handle("today:markedTexts", () => today.markedTexts());
+  ipcMain.handle("today:texts", () => today.texts());
+  ipcMain.handle("today:markTexts", () => markTexts({ now: true }));
   ipcMain.handle("today:skipListening", () => today.skipListening());
   ipcMain.handle("today:otherSituation", () => today.otherSituation());
 

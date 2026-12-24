@@ -129,6 +129,11 @@ html.is-web .m-tabs, html.is-web .m-more { display: none; }
   html.is-web .ex-tab, html.is-web .ex-seg button { flex: none; padding: 8px 14px; }
 }
 
+@media (max-width: 760px) {
+  /* messages stay above the tab bar and use the screen's width */
+  html.is-web .mo-toast { width: calc(100vw - 32px); box-sizing: border-box; bottom: calc(84px + env(safe-area-inset-bottom)); justify-content: space-between; }
+}
+
 @media (max-width: 350px) {
   html.is-web .rail-foot .connection-label { display: none; }
 }

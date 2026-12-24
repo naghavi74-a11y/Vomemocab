@@ -284,7 +284,8 @@ async function callJsonInner({ system, user, schema, maxTokens, feature }) {
         continue;
       }
       if (r.isAccount && status === 409) account.forgetAiConfig(); // the owner just changed the AI
-      throw new Error(friendlyError(r, err));
+      // Without an HTTP status there was no answer at all: no connection.
+      throw Object.assign(new Error(friendlyError(r, err)), { offline: !status });
     }
   }
 

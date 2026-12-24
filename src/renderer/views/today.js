@@ -14,8 +14,19 @@ window.Views.today = {
     root.appendChild(container);
     const view = { container, ctx, alive: true, onKey: null };
 
+    if (window.api.onTextMarked)
+      view.offText = window.api.onTextMarked(async () => {
+        if (!view.alive) return;
+        if (container.querySelector(".tp-card")) renderHome(view, await window.api.todaySummary());
+        else if (container.querySelector(".st-list")) renderTexts(view);
+        else textMarkedToast(() => renderTexts(view));
+      });
     const s = await window.api.todaySummary();
-    if (s.session && !s.session.finished) renderSession(view, s.session);
+    // The message "Your short text is marked" on another page opens the texts.
+    const toTexts = ctx.app.state.openTexts;
+    ctx.app.state.openTexts = false;
+    if (toTexts) await renderTexts(view);
+    else if (s.session && !s.session.finished) renderSession(view, s.session);
     else renderHome(view, s);
 
     return () => {
@@ -24,10 +35,18 @@ window.Views.today = {
       view.alive = false;
       if (view.sheetListener) window.removeEventListener("app:sheet-ready", view.sheetListener);
       if (view.offDone) view.offDone();
+      if (view.offText) view.offText();
       if (view.onKey) document.removeEventListener("keydown", view.onKey);
     };
   },
 };
+
+/** Says on any page that a text kept earlier is marked now. */
+function textMarkedToast(open) {
+  if (window.Sfx) window.Sfx.play("notify");
+  if (window.Motion) window.Motion.toast("Your short text is marked.", { action: "See the answer", ms: 12000, onAction: open });
+}
+window.textMarkedToast = textMarkedToast;
 
 function setKeys(view, handler) {
   if (view.onKey) document.removeEventListener("keydown", view.onKey);
@@ -160,8 +179,10 @@ function renderHome(view, s) {
         .map((d) => `${ctx.esc(d.word)}${d.because ? ` (close to ${ctx.esc(d.because)})` : ""}`)
         .join(", ")}${s.deferred.length > 4 ? "…" : ""}.`
     );
-  if (s.texts && s.texts.waiting) notes.push("Your last text is saved. It is marked as soon as the AI can be reached.");
-  if (s.texts && s.texts.ready) notes.push(`<button class="link-btn inline" id="btn-texts">Your saved text is marked: see it</button>`);
+  const tx0 = s.texts || {};
+  if (tx0.waiting) notes.push("Your last text is saved. It is marked as soon as the AI can be reached.");
+  if (tx0.all && !tx0.ready) notes.push(`<button class="link-btn inline" id="btn-texts">Your short texts</button>`);
+  const news = tx0.ready ? `<div class="tp-news" role="status">${window.Art.spot("send", 40)}<span>Your short text is marked.</span><button class="primary" id="btn-texts">See the answer</button></div>` : "";
   if (!s.aiOn) notes.push("No AI model is connected, so practice skips the short text. Everything else works offline.");
   if (s.state === "done" && s.result) notes.push(`<button class="link-btn inline" id="btn-result">See today's result</button>`);
 
@@ -211,6 +232,7 @@ function renderHome(view, s) {
         ${overallBrainHtml(s)}
         <div class="tp-head"><h2 id="tp-title">Today's practice</h2><span>${sub}</span></div>
       </div>
+      ${news}
       ${practice}
       ${notes.length ? `<div class="tp-notes">${notes.map((n) => `<p>${n}</p>`).join("")}</div>` : ""}
     </section>
@@ -267,7 +289,7 @@ function renderHome(view, s) {
   const res = container.querySelector("#btn-result");
   if (res) res.addEventListener("click", () => renderDone(view, s.result));
   const tx = container.querySelector("#btn-texts");
-  if (tx) tx.addEventListener("click", () => renderMarkedTexts(view));
+  if (tx) tx.addEventListener("click", () => renderTexts(view));
   const ws = container.querySelector("#btn-write-sheets");
   if (ws)
     ws.addEventListener("click", async () => {
@@ -308,8 +330,7 @@ function renderHome(view, s) {
       if (s.missingRegister > 0) await window.api.useFillRegister().catch(() => {});
       if (s.missingValue > 0) await window.api.fillValue().catch(() => {});
       if ((s.bank && s.bank.canFill) || (s.texts && s.texts.waiting)) {
-        const r = await window.api.todayPrepare().catch(() => null);
-        if (r && r.marked && view.alive && container.querySelector(".tp-card")) renderHome(view, await window.api.todaySummary());
+        await window.api.todayPrepare().catch(() => null);
       }
     })();
   }
@@ -607,18 +628,42 @@ function renderDone(view, sess) {
   toTop(view, more ? "#btn-more" : "#btn-home");
 }
 
-// Texts that were marked later, when the AI could be reached again.
-async function renderMarkedTexts(view) {
+// The last short texts: what the learner wrote and the AI's answer to it.
+async function renderTexts(view) {
   const { container, ctx } = view;
-  const list = await window.api.todayMarkedTexts();
+  if (view.flushDraft) view.flushDraft(); // opened in the middle of a question
+  const list = await window.api.todayTexts();
   if (!view.alive) return;
+  const back = async () => {
+    const s = await window.api.todaySummary();
+    if (s.session && !s.session.finished) renderSession(view, s.session);
+    else renderHome(view, s);
+  };
   container.innerHTML = `
-    <h1>Your saved ${list.length === 1 ? "text" : "texts"}</h1>
-    ${list
-      .map((t) => `<section class="card"><p class="text-muted">${ctx.esc(new Date(t.at).toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" }))}</p><p class="tq-situation">${ctx.esc(t.situation)}</p>${textResultHtml(t.result, ctx)}</section>`)
-      .join("")}
+    <h1>Your short texts</h1>
+    <div class="st-list">${list
+      .map(
+        (t) => `<section class="card st-text">
+        <p class="text-muted">${ctx.esc(new Date(t.at).toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" }))}</p>
+        <p class="tq-situation">${ctx.esc(t.situation)}</p>
+        ${t.result ? textResultHtml(t.result, ctx) : `<blockquote class="st-own" data-i18n-skip>${ctx.esc(t.text)}</blockquote>`}
+        ${t.waiting ? `<div class="st-wait"><span>Not marked yet.</span><button class="secondary small" data-mark>Mark it now</button><span class="text-muted" role="status"></span></div>` : ""}
+      </section>`
+      )
+      .join("")}</div>
     <div class="btn-row"><button class="primary tp-start" id="btn-home">Back to Today</button></div>`;
-  container.querySelector("#btn-home").addEventListener("click", async () => renderHome(view, await window.api.todaySummary()));
+  container.querySelectorAll("[data-mark]").forEach((b) =>
+    b.addEventListener("click", async () => {
+      const say = b.nextElementSibling;
+      b.disabled = true;
+      say.textContent = "Marking…";
+      const r = await window.api.todayMarkTexts().catch((e) => ({ error: e.message }));
+      if (!view.alive || r.marked) return; // marked: the page is drawn again
+      b.disabled = false;
+      say.textContent = r.offline ? "The AI can't be reached right now." : r.error || "";
+    })
+  );
+  container.querySelector("#btn-home").addEventListener("click", back);
   setKeys(view, null);
   toTop(view, "#btn-home");
 }
@@ -1088,7 +1133,7 @@ function feedbackHtml(fb, it, ctx) {
     const cls = fb.skipped ? "neutral" : fb.status === "saved" || fb.status === "correct" ? "good" : "warn";
     const body = fb.text
       ? textResultHtml(fb.text, ctx)
-      : `<p class="fb-expl">${fb.status === "saved" ? "The AI can't be reached right now. Your text is kept and marked later, and this part counts as done." : "Your words come back now as short questions instead."}</p>`;
+      : `<p class="fb-expl">${fb.status === "saved" ? "The AI can't be reached right now. Your text is kept and marked as soon as the AI is back. You'll find the answer on Today. This part counts as done." : "Your words come back now as short questions instead."}</p>`;
     return `<div class="today-feedback fb-${cls}"><div class="fb-verdict">${label}</div>${body}${fb.text && fb.retry ? `<p class="fb-note">A word that went wrong comes back now in a sentence with a gap.</p>` : ""}<div class="today-actions">${nextBtn}</div></div>`;
   }
   const [cls, label0] = VERDICT[fb.status] || VERDICT.wrong;
