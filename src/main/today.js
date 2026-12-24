@@ -1,19 +1,23 @@
-// Today — the short daily practice loop (Phase 2 of the learning-science audit).
+// Today — the daily practice.
 //
-//  - A 10–15 minute queue: due words first, then a capped number of new words.
-//  - Recall is the default task: a meaning (and a sentence with a gap) and you
-//    type the word. A correct synonym gets a second chance: "right meaning —
-//    which word did you study?".
-//  - Tasks get harder across days as the memory grows (FSRS stability of the
-//    recall skill): recognition -> recall with a cue -> recall without a cue
-//    -> use in your own sentence. Recall always comes before sentence writing.
-//  - A missed item comes back a few items later until it is right once. Only
-//    the FIRST attempt of the day counts for the memory model.
+//  v37: four short parts with a fixed number of questions each (todayPlan.js):
+//  choose, type, listen, use. Every finished part counts for the day.
+//  - Each due word is asked once a day, in the part that helps it most, and the
+//    words of a part are mixed. (Before, the first word was often the same.)
+//  - A missed question comes back at the end of the same part until it is right,
+//    each time with another sentence and more help. These extra questions are
+//    not part of the fixed number, and only the FIRST answer counts for the
+//    memory model.
+//  - A word is asked in different sentences (pickSentence); more of them, and
+//    the "Which would you send?" questions, are made in advance by
+//    practiceBank.js.
+//  - After the daily practice, extra rounds go on with words still due, new
+//    words and harder questions (LADDER), never with what was asked that day.
 //  - One-tap confidence: "I'm sure" / "I'm guessing". Right-but-guessed counts
-//    as weaker evidence (Hard); sure-but-wrong gets a fuller explanation and
-//    comes back sooner.
-//  - Items are built offline from the study sheets, so the queue needs no AI.
-//    The AI is used only to check a possible synonym and to mark sentences.
+//    as weaker evidence (Hard).
+//  - Questions are built offline from the study sheets. The AI checks a possible
+//    synonym and marks the short text of Part 4 (one request a day). When it
+//    can't be reached, the text is kept and marked later.
 
 const db = require("./db");
 const memory = require("./memory");
@@ -21,31 +25,35 @@ const ai = require("./aiService");
 const prompts = require("./prompts");
 const similarity = require("./similarity");
 const mistakes = require("./mistakes");
+const plan = require("./todayPlan");
+const bank = require("./practiceBank");
+const SITUATIONS = require("./textSituations");
 
 const IDK = "__idk__";
 // listenAccent: voice for listening practice — "en_US", "en_GB" or "mix".
-const DEFAULTS = { newPerDay: 6, reminderEnabled: true, reminderHour: 19, listenAccent: "en_US" };
+const DEFAULTS = { reminderEnabled: true, reminderHour: 19, listenAccent: "en_US" };
 const LISTEN_ACCENTS = ["en_US", "en_GB", "mix"];
-const TARGET_SECONDS = 12 * 60; // aim inside the 10–15 minute window
-const MAX_REVIEWS = 30;
-const SECONDS = { intro: 25, choose_meaning: 15, recall_cued: 25, recall_free: 30, use_sentence: 90, dictation: 20, listen_meaning: 25, register_choice: 12 };
-const CUED_UNTIL_DAYS = 3; // recall stability below this: give a cue
-const FREE_UNTIL_DAYS = 14; // below this: recall without a cue; above: use in a sentence
-const SESSION_KEY = "today_session_v1";
+// Usual time per question, with reading the feedback.
+const SECONDS = { intro: 25, choose_meaning: 21, choose_word: 21, recall_cued: 35, recall_free: 38, listen_meaning: 35, listen_gap: 38, dictation: 30, send: 28, spot: 28, write_text: 210, copy: 15 };
+const CUED_UNTIL_DAYS = 3; // recall stability below this: the first letter is given
+const SESSION_KEY = "today_session_v2";
+const EXTRA_KEY = "today_extra_v1";
 const SKILL_OF = {
   choose_meaning: "meaning",
+  choose_word: "meaning",
   recall_cued: "recall",
   recall_free: "recall",
-  use_sentence: "use",
   dictation: "listening",
   listen_meaning: "listening",
-  register_choice: "use",
+  listen_gap: "listening",
+  send: "use",
+  spot: "use",
+  write_text: "use",
 };
-// Phase 4: the spoken form and register, in small doses inside the daily queue.
-const MAX_LISTENING = 4;
-const MAX_REGISTER = 2;
-const REGISTER_EVERY_DAYS = 21;
-const REGISTER_OPTIONS = { academic: "A formal essay or report", informal: "A chat with a friend", neutral: "Both — it is neutral" };
+// How hard a question is. A right answer moves a word one step up from it, a
+// wrong one a step back (words.step); extra rounds ask at the word's step.
+const LADDER = { choose_meaning: 0, choose_word: 0, recall_cued: 1, recall_free: 2, listen_meaning: 2, dictation: 2, listen_gap: 3, send: 4, spot: 5, write_text: 6 };
+const PICK = ["choose_meaning", "choose_word", "listen_meaning", "send", "spot"];
 let audioAvailable = null; // null = ask pronunciation.js
 function hasAudio() {
   if (audioAvailable != null) return audioAvailable;
@@ -71,10 +79,8 @@ function getSettings() {
 
 function setSettings(input) {
   const cur = getSettings();
-  const n = Number(input && input.newPerDay);
   const h = Number(input && input.reminderHour);
   const next = {
-    newPerDay: Number.isFinite(n) ? Math.max(0, Math.min(20, Math.round(n))) : cur.newPerDay,
     reminderEnabled: input && "reminderEnabled" in input ? !!input.reminderEnabled : cur.reminderEnabled,
     reminderHour: Number.isFinite(h) ? Math.max(0, Math.min(23, Math.round(h))) : cur.reminderHour,
     listenAccent: input && LISTEN_ACCENTS.includes(input.listenAccent) ? input.listenAccent : cur.listenAccent,
@@ -215,30 +221,83 @@ function infoFor(word, cache) {
   };
 }
 
+// The regular forms of a word (commence: commences, commenced, commencing…).
+function regularForms(t) {
+  const out = [t, `${t}s`, `${t}es`, `${t}d`, `${t}ed`, `${t}ing`, `${t}n`, `${t}en`];
+  if (/e$/.test(t)) out.push(`${t.slice(0, -1)}ing`);
+  if (/[^aeiou]y$/.test(t)) out.push(`${t.slice(0, -1)}ies`, `${t.slice(0, -1)}ied`);
+  if (/[aeiou][^aeiouwxy]$/.test(t)) out.push(`${t}${t.slice(-1)}ed`, `${t}${t.slice(-1)}ing`);
+  return out;
+}
+
 // A sentence from the sheet with the word replaced by a gap.
 function clozeFor(examples, word) {
   const target = headword(word.word).toLowerCase();
   const multi = target.split(/\s+/).length > 1;
+  const german = require("./lang").active() === "de";
   for (const ex of examples) {
     if (multi) {
       const i = ex.toLowerCase().indexOf(target);
       if (i >= 0) return { sentence: ex.slice(0, i) + "_____" + ex.slice(i + target.length), form: ex.substr(i, target.length) };
       continue;
     }
-    const stem = target.length > 5 ? target.slice(0, target.length - 2) : target;
-    const m = ex.match(new RegExp(`\\b(${escRe(stem)}[a-z]*)\\b`, "i"));
-    if (m) return { sentence: ex.replace(m[0], "_____"), form: m[1] };
+    let m = german ? null : ex.match(new RegExp(`\\b(${regularForms(target).map(escRe).join("|")})\\b`, "i"));
+    if (!m) {
+      const stem = target.length > 5 ? target.slice(0, target.length - 2) : target;
+      m = ex.match(new RegExp(`\\b(${escRe(stem)}[a-z]*)\\b`, "i"));
+      // "comment" is no form of "commence": all but the last letter must agree
+      if (m && !german && !m[1].toLowerCase().startsWith(target.slice(0, Math.max(stem.length, target.length - 1)))) m = null;
+    }
+    if (m) return { sentence: ex.slice(0, m.index) + "_____" + ex.slice(m.index + m[0].length), form: m[1] };
   }
   return null;
 }
 
-function cueFor(answer) {
+// ------------------------------------------------------------ a different sentence every time
+
+function markSeen(word, text) {
+  const code = bank.codeOf(text);
+  const list = [...bank.seenOf(word).filter((x) => x !== code), code].slice(-24);
+  word.seen_json = JSON.stringify(list);
+  db.updateWord(word.id, { seen_json: word.seen_json });
+}
+
+/** Every sentence that can be asked with this word: {s, f, gap}. */
+function sentencesOf(word, info) {
+  const out = [];
+  for (const g of bank.get(word).gaps) {
+    const gap = bank.gapped(g.s, g.f);
+    if (gap) out.push({ s: g.s, f: g.f, gap });
+  }
+  for (const x of info.examples || []) {
+    const c = clozeFor([x], word);
+    // the word a second time in the same sentence would give the answer away
+    if (c && !clozeFor([c.sentence], word)) out.push({ s: x, f: c.form, gap: c.sentence, own: x === info.context, card: x === info.context || x === info.example });
+  }
+  return out;
+}
+
+/** The sentence used longest ago, or never. noCard: not one shown on the word's card. */
+function pickSentence(word, info, { noCard = false } = {}) {
+  const seen = bank.seenOf(word);
+  let best = null;
+  for (const x of sentencesOf(word, info)) {
+    // the learner's own sentence stays on the card, unless there is no other
+    const score = (seen.indexOf(bank.codeOf(x.s)) + 1) + (x.own ? 40 : 0) + (noCard && x.card ? 100 : 0) + 0.5 * Math.random();
+    if (!best || score < best.score) best = { ...x, score };
+  }
+  return best;
+}
+
+/** What is given of the answer: level 1 = the first letter of each word, 2 = half of it. */
+function cueFor(answer, level = 1) {
   const words = String(answer).split(/\s+/);
+  const given = (w) => (level >= 2 ? Math.max(1, Math.min(w.length - 1, Math.ceil(w.length / 2))) : 1);
   const pattern = words.map((w) => w[0] + " " + "_ ".repeat(Math.max(0, w.length - 1)).trim()).join("   ");
   const letters = words.map((w) => w.length).join(" + ");
-  // shape: one string per word for the letter boxes — the first letter is
-  // given, "_" = a box to type in, "-" and "'" are shown as they are.
-  const shape = words.map((w) => w[0] + [...w.slice(1)].map((c) => (/[-']/.test(c) ? c : "_")).join(""));
+  // shape: one string per word for the letter boxes — letters are given,
+  // "_" = a box to type in, "-" and "'" are shown as they are.
+  const shape = words.map((w) => w.slice(0, given(w)) + [...w.slice(given(w))].map((c) => (/[-']/.test(c) ? c : "_")).join(""));
   return { first: words[0][0], pattern, text: `${letters} letters`, shape };
 }
 
@@ -249,21 +308,64 @@ function valueScore(w) {
   return freq + (w.academic ? 2 : 0) + (w.ielts_topic ? 2 : 0);
 }
 
-// ------------------------------------------------------------ the ladder
+// ------------------------------------------------------------ questions
 
-/** Which task a word gets today, from its memory (easy -> hard across days). */
-function taskFor(word, rows, aiOn) {
-  const by = Object.fromEntries(rows.map((r) => [r.skill, r]));
-  if (!word.times_tested && !rows.length) return "new";
-  const m = by.meaning;
-  const r = by.recall;
-  if (m && memory.skillStrength(m) < 40 && (!r || r.stability < CUED_UNTIL_DAYS)) return "choose_meaning";
-  if (!r || r.stability < CUED_UNTIL_DAYS) return "recall_cued";
-  if (r.stability < FREE_UNTIL_DAYS) return "recall_free";
-  return aiOn ? "use_sentence" : "recall_free";
+// The word class, so that wrong options are of the same kind as the answer.
+function classOf(pos) {
+  const p = String(pos || "").toLowerCase();
+  for (const [k, re] of [
+    ["phrasal", /phrasal/],
+    ["phrase", /phrase|idiom|expression|wendung/],
+    ["adverb", /adverb/],
+    ["adjective", /adjecti|adjektiv/],
+    ["verb", /verb/],
+    ["noun", /noun|nomen|substantiv/],
+  ])
+    if (re.test(p)) return k;
+  return p.split(/[^a-zäöüß]+/).filter(Boolean)[0] || "";
+}
+const wordsOf = (s) => new Set(norm(s).split(/[^\p{L}]+/u).filter((x) => x.length > 3));
+// Two meanings that share most of their words could both be right.
+function sameIdea(a, b) {
+  const x = wordsOf(a);
+  const y = wordsOf(b);
+  if (!x.size || !y.size) return norm(a) === norm(b);
+  const both = [...x].filter((w) => y.has(w)).length;
+  return norm(a) === norm(b) || both / Math.min(x.size, y.size) > 0.6;
+}
+
+/**
+ * Three wrong options: the same word class and a similar length, clearly
+ * another meaning, and not a word that is typed in today's Part 2.
+ */
+function wrongOptions(word, info, pool, opts, field) {
+  const similar = (opts.similar && opts.similar.get(word.id)) || new Set();
+  const banned = opts.banned || new Set();
+  const cls = classOf(info.pos);
+  const mine = field === "word" ? headword(word.word) : info.meaning;
+  const list = [];
+  for (const p of pool) {
+    if (p.id === word.id || sameIdea(p.meaning, info.meaning) || norm(p.word) === norm(word.word)) continue;
+    // A word that is easily confused is a fair wrong option only once this one is stable.
+    if (similar.has(p.id) && !opts.stable) continue;
+    const text = field === "word" ? p.word : p.meaning;
+    const len = Math.abs(text.length - mine.length) / Math.max(text.length, mine.length);
+    const score =
+      (banned.has(p.id) ? 500 : 0) + (cls && p.cls !== cls ? 100 : 0) + 30 * len + (p.known || opts.stable ? 0 : 10) + (similar.has(p.id) ? -10 : 0) + 25 * Math.random();
+    list.push({ text, score });
+  }
+  list.sort((a, b) => a.score - b.score);
+  const out = [];
+  for (const x of list) if (out.length < 3 && !out.includes(x.text) && norm(x.text) !== norm(mine)) out.push(x.text);
+  return out;
 }
 
 let seq = 0;
+/**
+ * One question. opts: pool, similar and banned for wrong options; noCard = not a
+ * sentence from the word's card; level = how much of the answer is given (0-2);
+ * keep = remember the sentence as used.
+ */
 function makeItem(type, word, info, pool, opts = {}) {
   const base = {
     id: `${Date.now().toString(36)}${(++seq).toString(36)}`,
@@ -274,34 +376,23 @@ function makeItem(type, word, info, pool, opts = {}) {
     pos: info.pos,
     meaning: info.meaning,
   };
+  const sentence = () => {
+    const x = pickSentence(word, info, opts);
+    if (x && opts.keep) markSeen(word, x.s);
+    return x;
+  };
   if (type === "intro") {
     // The core card (Phase 3): the sense you met, your sentence plus one
     // example, pronunciation, and ONE key phrase (preposition first).
     const key = info.preposition ? { label: "Preposition", text: info.preposition } : info.collocation ? { label: "Common phrase", text: info.collocation } : null;
     return { ...base, context: info.context, source: info.source, example: info.example, keyPhrase: key, register: word.register || "", registerNote: word.register_note || "" };
   }
-  if (type === "choose_meaning") {
-    // Early words get wrong options from UNRELATED, well-known words; once a
-    // word is stable, one similar word may be included as a contrast.
-    const similar = (opts.similar && opts.similar.get(word.id)) || new Set();
-    const candidates = pool.filter((p) => p.id !== word.id && norm(p.meaning) !== norm(info.meaning));
-    const unrelated = candidates.filter((p) => !similar.has(p.id));
-    let others;
-    if (opts.stable) {
-      const contrast = shuffle(candidates.filter((p) => similar.has(p.id))).slice(0, 1);
-      others = [...contrast, ...shuffle(unrelated).filter((p) => !contrast.includes(p))].slice(0, 3);
-    } else {
-      const known = shuffle(unrelated.filter((p) => p.known));
-      others = [...known, ...shuffle(unrelated.filter((p) => !p.known))].slice(0, 3);
-    }
+  if (type === "choose_meaning" || type === "choose_word") {
+    const field = type === "choose_word" ? "word" : "meaning";
+    const right = field === "word" ? headword(word.word) : info.meaning;
+    const others = wrongOptions(word, info, pool, opts, field);
     if (others.length < 3) return makeItem("recall_cued", word, info, pool, opts);
-    return { ...base, options: shuffle([info.meaning, ...others.map((o) => o.meaning)]), correctOption: info.meaning };
-  }
-  if (type === "use_sentence") {
-    // v22: the question tests a FOCUS (the meaning plus at most one detail);
-    // only the focus decides the mark. Other mistakes go to "New mistakes".
-    const focus = mistakes.focusFor(word, info);
-    return { ...base, collocation: info.collocation, preposition: info.preposition, focus, focusLine: mistakes.focusLine(focus) };
+    return { ...base, options: shuffle([right, ...others]), correctOption: right };
   }
   if (type === "dictation") {
     const answer = headword(word.word);
@@ -309,232 +400,321 @@ function makeItem(type, word, info, pool, opts = {}) {
   }
   if (type === "listen_meaning") {
     // A sentence with the word, heard (not read): which meaning does it carry?
-    const sentence = (info.examples || []).find((x) => clozeFor([x], word));
-    if (!sentence) return makeItem("dictation", word, info, pool, opts);
-    const similar = (opts.similar && opts.similar.get(word.id)) || new Set();
-    const others = shuffle(pool.filter((p) => p.id !== word.id && !similar.has(p.id) && norm(p.meaning) !== norm(info.meaning))).slice(0, 3);
-    if (others.length < 3) return makeItem("dictation", word, info, pool, opts);
+    const others = wrongOptions(word, info, pool, opts, "meaning");
+    const x = others.length < 3 ? null : sentence();
+    if (!x) return makeItem("dictation", word, info, pool, opts);
+    return { ...base, audioText: x.s, accent: pickAccent(), transcript: x.s, options: shuffle([info.meaning, ...others]), correctOption: info.meaning };
+  }
+  if (type === "listen_gap") {
+    // The sentence is heard; on the screen the word is missing.
+    const x = sentence();
+    if (!x) return makeItem("dictation", word, info, pool, opts);
     return {
       ...base,
-      audioText: sentence,
+      audioText: x.s,
       accent: pickAccent(),
-      transcript: sentence,
-      options: shuffle([info.meaning, ...others.map((o) => o.meaning)]),
-      correctOption: info.meaning,
+      transcript: x.s,
+      cloze: x.gap,
+      level: opts.level || 0,
+      cue: opts.level ? cueFor(x.f, opts.level) : null,
+      answer: x.f,
+      accepted: Array.from(new Set([norm(x.f), norm(headword(word.word))])),
     };
   }
-  if (type === "register_choice") {
-    return {
-      ...base,
-      options: [REGISTER_OPTIONS.academic, REGISTER_OPTIONS.informal, REGISTER_OPTIONS.neutral],
-      correctOption: REGISTER_OPTIONS[word.register] || REGISTER_OPTIONS.neutral,
-      register: word.register,
-      registerNote: word.register_note || "",
-    };
+  if (type === "copy") {
+    // The last help: the word is shown again and typed once.
+    return { ...base, example: info.example || info.context, answer: headword(word.word), accepted: [norm(headword(word.word))] };
   }
   // recall_cued / recall_free
-  const cz = clozeFor(info.examples, word);
-  const answer = cz ? cz.form : headword(word.word);
-  const accepted = Array.from(new Set([norm(answer), norm(headword(word.word))]));
+  const x = sentence();
+  const answer = x ? x.f : headword(word.word);
+  const level = type === "recall_cued" ? opts.level || 1 : 0;
   return {
     ...base,
-    cloze: cz ? cz.sentence : "",
-    filled: cz ? cz.sentence.replace("_____", cz.form) : info.example,
-    cue: type === "recall_cued" ? cueFor(answer) : null,
+    cloze: x ? x.gap : "",
+    filled: x ? x.s : info.example,
+    level,
+    cue: level ? cueFor(answer, level) : null,
     answer,
-    accepted,
+    accepted: Array.from(new Set([norm(answer), norm(headword(word.word))])),
   };
 }
 
-// ------------------------------------------------------------ the queue
+/** A ready-made "Which would you send?" question, the one used longest ago. Null if there is none. */
+function makeUseItem(word, info, { hard = false, not = "", retry = false } = {}) {
+  const b = bank.get(word);
+  const seen = bank.seenOf(word);
+  const all = [...b.send.map((q) => ({ q, type: "send", text: bank.keyOf(q) })), ...b.spot.map((q) => ({ q, type: "spot", text: bank.keyOf(q) }))]
+    .filter((x) => bank.codeOf(x.text) !== not)
+    // one never asked goes first; then the kind that suits the word
+    .map((x) => ({ ...x, score: seen.indexOf(bank.codeOf(x.text)) + 1 + ((x.type === "spot") === hard ? 0 : 0.6) + 0.5 * Math.random() }))
+    .sort((a, c) => a.score - c.score);
+  if (!all.length) return null;
+  const { q, type, text } = all[0];
+  markSeen(word, text);
+  const base = { id: `${Date.now().toString(36)}${(++seq).toString(36)}`, type, wordId: word.id, word: word.word, retry, pos: info.pos, meaning: info.meaning, situation: q.situation, why: q.why, code: bank.codeOf(text) };
+  if (type === "spot") return { ...base, text: q.text, correctOption: q.wrong, better: q.better };
+  return { ...base, kind: q.kind, verb: q.verb, options: shuffle([q.right, ...q.wrong]), correctOption: q.right };
+}
 
-function buildQueue() {
+const TEXTS_KEY = "today_texts_v1";
+function loadTexts() {
+  try {
+    const t = JSON.parse(db.getSetting(TEXTS_KEY) || "null");
+    return t && Array.isArray(t.list) ? t : { list: [], used: [] };
+  } catch (e) {
+    return { list: [], used: [] };
+  }
+}
+const saveTexts = (t) => db.setSetting(TEXTS_KEY, JSON.stringify({ list: t.list.slice(-12), used: t.used.slice(-12) }));
+
+/** Who the text is for: a reader that suits the words, the one used longest ago. */
+function pickSituation(tone) {
+  const t = loadTexts();
+  const fits = SITUATIONS.filter((x) => !tone || x.tone === tone);
+  const situation = shuffle(fits).sort((a, b) => t.used.indexOf(a.id) - t.used.indexOf(b.id))[0];
+  t.used = [...t.used.filter((x) => x !== situation.id), situation.id];
+  saveTexts(t);
+  return situation.text;
+}
+
+/** The short text: who it is for, and three words to use (two are enough). */
+function makeTextItem(cands) {
+  const regs = cands.map((c) => c.w.register);
+  const tone = regs.includes("academic") ? "formal" : regs.includes("informal") ? "casual" : "";
+  const words = cands.map((c) => ({ id: c.w.id, word: headword(c.w.word), meaning: c.info.meaning, pos: c.info.pos }));
+  return { id: `${Date.now().toString(36)}${(++seq).toString(36)}`, type: "write_text", wordId: null, word: "", retry: false, words, need: Math.min(2, words.length), tone, situation: pickSituation(tone) };
+}
+
+/** "Another situation": the same words, another reader. */
+function otherSituation() {
+  const s = loadSession();
+  const it = s && !s.finished && !s.paused ? s.items[s.pos] : null;
+  if (it && it.type === "write_text" && !it.answered && !isPending(it)) {
+    it.situation = pickSituation(it.tone);
+    saveSession(s);
+  }
+  return { session: publicSession() };
+}
+
+// ------------------------------------------------------------ the plan of a day
+
+/** Everything the planner needs to know about the learner's words. */
+function gather() {
   memory.refreshStatuses(true);
-  const s = getSettings();
-  const aiOn = ai.isConfigured();
+  const now = Date.now();
   const words = db.getAllWords();
   const skills = memory.skillsByWord();
+  const lastTypes = db.lastPracticeTypes();
   const cache = {};
-  const now = Date.now();
-  const infos = new Map();
-  for (const w of words) {
-    const i = infoFor(w, cache);
-    if (i) infos.set(w.id, i);
-  }
-  const byId = new Map(words.map((w) => [w.id, w]));
-  const pool = Array.from(infos.entries()).map(([id, i]) => {
-    const rows = skills[id] || [];
-    const m = rows.find((r) => r.skill === "meaning");
-    const known = (m && memory.skillStrength(m) >= 60) || ["learned", "mastered"].includes((byId.get(id) || {}).state);
-    return { id, meaning: i.meaning, known };
-  });
-  const similar = similarity.similarMap(words);
-  const itemOpts = (w) => ({ similar, stable: similarity.isStable(skills[w.id] || []) });
-
-  // New words first in the time budget (they are capped), then due reviews
-  // fill the rest of the 10–15 minutes; reviews are SHOWN first.
-  const introduced = db.countWordsFirstSeenSince(startOfToday().toISOString());
-  const cap = Math.max(0, s.newPerDay - introduced);
-  // When more new words wait than the daily cap allows, the most valuable
-  // come first: common, academic, useful for IELTS topics (Phase 5).
-  const fresh = words
-    .filter((w) => !w.times_tested && !(skills[w.id] || []).length)
-    .sort((a, b) => valueScore(b) - valueScore(a) || String(a.created_at).localeCompare(String(b.created_at)));
+  const known = [];
+  const fresh = [];
   const missing = [];
-  // Keep similar words apart: a new word waits while a word it is easily
-  // confused with was introduced in the last 7 days (or is new today).
-  const recent = new Set(db.wordIdsFirstSeenSince(new Date(now - similarity.APART_DAYS * 86400000).toISOString()));
-  const chosen = [];
-  const deferred = [];
-  for (const w of fresh) {
-    if (chosen.length >= cap) break;
-    const info = infos.get(w.id);
+  const pool = [];
+  for (const w of words) {
+    const info = infoFor(w, cache);
+    const rows = skills[w.id] || [];
+    const met = w.times_tested > 0 || rows.length > 0;
     if (!info) {
-      missing.push(w);
+      if (!met || (w.next_review_date && new Date(w.next_review_date).getTime() <= now)) missing.push({ w, met });
       continue;
     }
-    const sim = similar.get(w.id) || new Set();
-    const clash = [...sim].find((id) => recent.has(id) || chosen.some((c) => c.w.id === id));
-    if (clash) {
-      deferred.push({ id: w.id, word: w.word, because: (byId.get(clash) || {}).word || "" });
-      continue;
-    }
-    chosen.push({ w, info });
+    const b = bank.get(w);
+    const c = { w, info, rows, value: valueScore(w), lastType: lastTypes[w.id] || "", hasSend: !!(b.send.length || b.spot.length) };
+    (met ? known : fresh).push(c);
+    const m = rows.find((r) => r.skill === "meaning");
+    pool.push({ id: w.id, word: headword(w.word), meaning: info.meaning, cls: classOf(info.pos), known: !!(m && memory.skillStrength(m) >= 60) || ["learned", "mastered"].includes(w.state) });
   }
-  let secs = chosen.length * (SECONDS.intro + SECONDS.recall_cued + SECONDS.recall_free);
-
-  const due = words
-    .filter((w) => w.times_tested > 0 && w.next_review_date && new Date(w.next_review_date).getTime() <= now)
-    .sort((a, b) => String(a.next_review_date).localeCompare(String(b.next_review_date)));
-  const items = [];
-  let reviews = 0;
-  let dueWithInfo = 0;
-  for (const w of due) {
-    const info = infos.get(w.id);
-    if (!info) {
-      missing.push(w);
-      continue;
-    }
-    dueWithInfo++;
-    if (secs >= TARGET_SECONDS || items.length >= MAX_REVIEWS) continue;
-    const it = makeItem(taskFor(w, skills[w.id] || [], aiOn), w, info, pool, itemOpts(w));
-    items.push(it);
-    secs += SECONDS[it.type];
-    reviews++;
-  }
-
-  // Spoken form and register (Phase 4): once a word's form is known (recall
-  // memory 3+ days), add a few listening items — hear a sentence and pick the
-  // meaning, then (once listening is measured) dictation — and now and then a
-  // register question.
-  const formKnown = (w) => {
-    const r = (skills[w.id] || []).find((x) => x.skill === "recall");
-    return r && r.stability >= CUED_UNTIL_DAYS;
-  };
-  if (hasAudio()) {
-    const listenCands = words
-      .filter((w) => infos.has(w.id) && formKnown(w))
-      .map((w) => ({ w, row: (skills[w.id] || []).find((x) => x.skill === "listening") }))
-      .filter(({ row }) => !row || new Date(row.due).getTime() <= now)
-      .sort((a, b) => (a.row ? 1 : 0) - (b.row ? 1 : 0) || String(a.row && a.row.due).localeCompare(String(b.row && b.row.due)));
-    let n = 0;
-    for (const { w, row } of listenCands) {
-      if (n >= MAX_LISTENING || secs >= TARGET_SECONDS + 120) break;
-      const it = makeItem(row ? "dictation" : "listen_meaning", w, infos.get(w.id), pool, itemOpts(w));
-      items.push(it);
-      secs += SECONDS[it.type];
-      n++;
-    }
-  }
-  const lastRegister = db.lastEventDates("today:register_choice");
-  const regCands = shuffle(
-    words.filter(
-      (w) =>
-        w.register &&
-        infos.has(w.id) &&
-        formKnown(w) &&
-        (!lastRegister[w.id] || now - new Date(lastRegister[w.id]).getTime() > REGISTER_EVERY_DAYS * 86400000)
-    )
-  ).slice(0, MAX_REGISTER);
-  for (const w of regCands) {
-    items.push(makeItem("register_choice", w, infos.get(w.id), pool, itemOpts(w)));
-    secs += SECONDS.register_choice;
-  }
-
-  // New words: the core card, then TWO recall checks — with a cue two items
-  // later, and without a cue at the end of the new-word block — so the first
-  // study is a retrieval, not only a read. A miss is retried until right.
-  const intros = chosen.map(({ w, info }) => makeItem("intro", w, info, pool));
-  const checks = chosen.map(({ w, info }) => makeItem("recall_cued", w, info, pool));
-  const finals = chosen.map(({ w, info }) => ({ ...makeItem("recall_free", w, info, pool), check: true }));
-  for (let i = 0; i < intros.length; i++) {
-    items.push(intros[i]);
-    if (i >= 1) items.push(checks[i - 1]);
-  }
-  if (checks.length) items.push(checks[checks.length - 1]);
-  finals.forEach((f) => items.push(f));
-
+  // More new words wait than fit: common, academic and exam-topic words first (Phase 5).
+  fresh.sort((a, b) => b.value - a.value || String(a.w.created_at).localeCompare(String(b.w.created_at)));
+  const today = startOfToday().toISOString();
+  const names = new Map(words.map((w) => [w.id, w.word]));
   return {
-    items,
-    reviews,
-    newWords: chosen.length,
-    dueTotal: dueWithInfo,
-    remainingDue: Math.max(0, dueWithInfo - reviews),
-    newWaiting: fresh.length,
-    newCapLeft: cap,
-    minutes: Math.max(1, Math.round(secs / 60)),
-    missing: missing.map((w) => ({ id: w.id, word: w.word, sessionId: w.session_id })),
-    deferred,
+    now,
+    day: todayKey(),
+    known,
+    fresh,
+    pool,
+    // Words without a study sheet: the ones due, and new ones if none is ready.
+    missing: missing.filter((x) => x.met || fresh.length < plan.MAX_NEW).map(({ w }) => ({ id: w.id, word: w.word, sessionId: w.session_id })),
+    similar: similarity.similarMap(words),
+    recent: new Set(db.wordIdsFirstSeenSince(new Date(now - similarity.APART_DAYS * 86400000).toISOString())),
+    answeredToday: new Set(db.wordIdsAnsweredSince(today)),
+    introducedToday: db.countWordsFirstSeenSince(today),
+    withText: ai.isConfigured(), // a text needs the AI to be marked
+    nameOf: (id) => names.get(id) || "",
   };
+}
+
+// The number of questions and minutes of each part, before the practice starts.
+function outline(d) {
+  const n = { choose: d.choose.length + d.newChoose.length, type: d.type.length + d.newType.length, listen: d.listen.length + d.newListen.length, use: d.send.length };
+  const audio = hasAudio();
+  const secs = {
+    choose: d.cards.length * SECONDS.intro + n.choose * SECONDS.choose_word,
+    type: n.type * SECONDS.recall_cued,
+    listen: n.listen * SECONDS.listen_gap,
+    use: n.use * SECONDS.send + (d.text.length ? SECONDS.write_text : 0),
+  };
+  return plan.PARTS.map(({ key }) => ({
+    key,
+    cards: key === "choose" ? d.cards.length : 0,
+    questions: n[key],
+    text: key === "use" && d.text.length > 0,
+    minutes: Math.max(n[key] || (key === "use" && d.text.length) ? 1 : 0, Math.round(secs[key] / 60)),
+    typed: key === "listen" && !audio, // no voice here: these questions are typed
+    done: false,
+  }));
+}
+
+// With the first letter or without it?
+function typedType(c) {
+  const r = c.rows.find((x) => x.skill === "recall");
+  return r && r.stability >= CUED_UNTIL_DAYS && (c.w.step == null || c.w.step >= 2) ? "recall_free" : "recall_cued";
+}
+
+function buildDaily(ctx, d) {
+  const audio = hasAudio();
+  const typed = new Set([...d.type, ...d.newType].map((c) => c.w.id));
+  const isNew = new Set(d.cards.map((c) => c.w.id));
+  const make = (type, c, more = {}) =>
+    makeItem(type, c.w, c.info, ctx.pool, { similar: ctx.similar, stable: similarity.isStable(c.rows), banned: typed, noCard: isNew.has(c.w.id), keep: true, ...more });
+  const choice = (c) => make(c.lastType === "choose_meaning" ? "choose_word" : c.lastType === "choose_word" ? "choose_meaning" : Math.random() < 0.5 ? "choose_word" : "choose_meaning", c);
+  const heard = (c) => {
+    if (!audio) return make(isNew.has(c.w.id) ? "recall_free" : typedType(c), c);
+    const measured = c.rows.some((r) => r.skill === "listening");
+    return make(measured && c.lastType !== "listen_gap" ? "listen_gap" : "listen_meaning", c);
+  };
+  const parts = [
+    [...d.cards.map((c) => make("intro", c)), ...shuffle([...d.choose.map(choice), ...d.newChoose.map((c) => make("choose_meaning", c))])],
+    shuffle([...d.newType.map((c) => make("recall_cued", c)), ...d.type.map((c) => make(typedType(c), c))]),
+    shuffle([...d.listen, ...d.newListen].map(heard)),
+    // The questions of Part 4 are chosen when it starts: the AI may still be making them.
+    [...shuffle(d.send).map((c) => ({ id: `${Date.now().toString(36)}${(++seq).toString(36)}`, type: "send", waiting: true, wordId: c.w.id, word: c.w.word, retry: false })), ...(d.text.length ? [makeTextItem(d.text)] : [])],
+  ];
+  return parts.flatMap((list, part) => list.map((it) => ({ ...it, part })));
+}
+
+// The step a word is on, for words practised before the ladder existed.
+function stepOf(c) {
+  if (c.w.step != null) return c.w.step;
+  const by = Object.fromEntries(c.rows.map((r) => [r.skill, r]));
+  const r = by.recall;
+  if (!r || r.stability < CUED_UNTIL_DAYS) return r || by.meaning ? 1 : 0;
+  if (!by.listening) return 3;
+  return by.use ? (by.use.stability >= 14 ? 5 : 4) : 3;
+}
+
+// An extra round: every word gets a question at its own step, and never the
+// kind of question it had the last time.
+function buildExtra(ctx, d) {
+  const audio = hasAudio();
+  const isNew = new Set(d.cards.map((c) => c.w.id));
+  const make = (type, c, more = {}) =>
+    makeItem(type, c.w, c.info, ctx.pool, { similar: ctx.similar, stable: similarity.isStable(c.rows), banned: isNew, noCard: isNew.has(c.w.id), keep: true, ...more });
+  const forText = [];
+  // at most one text here: each costs an AI request
+  const canWrite = ctx.withText && loadTexts().list.filter((t) => t.day === todayKey()).length < 2;
+  const question = (c) => {
+    const at = stepOf(c);
+    // Words at the top of the ladder take turns between all the hard questions.
+    const order = at >= 5 ? [...(at === 6 ? [6] : []), ...shuffle([5, 3, 2]), 1] : [at, at + 1, at + 2, at - 1, at - 2, at - 3, at - 4].filter((x) => x >= 0);
+    const kindOf = ["choose", "type", "type", "listen", "send", "send", "text"];
+    for (const avoidLast of [true, false]) {
+      for (const st of order) {
+        if (avoidLast && plan.GROUP[c.lastType] === kindOf[st]) continue;
+        if (st === 0) return make(c.lastType === "choose_meaning" ? "choose_word" : "choose_meaning", c);
+        if (st === 1) return make("recall_cued", c);
+        if (st === 2) return make("recall_free", c);
+        if (st === 3 && audio) return make("listen_gap", c);
+        if ((st === 4 || st === 5) && c.hasSend) {
+          const it = makeUseItem(c.w, c.info, { hard: st === 5 });
+          if (it) return it;
+        }
+        if (st === 6 && canWrite && forText.length < plan.TEXT_WORDS && forText.every((x) => !(ctx.similar.get(c.w.id) || new Set()).has(x.w.id) && (x.w.register || "neutral") === (c.w.register || "neutral"))) {
+          forText.push(c);
+          return null;
+        }
+      }
+    }
+    return make("recall_free", c);
+  };
+  let asked = shuffle([...d.due, ...d.older]).map(question).filter(Boolean);
+  // A text for one word is not worth a request: ask it another way.
+  if (forText.length === 1) asked = shuffle([...asked, make("recall_free", forText.pop())]);
+  const cut = Math.ceil(asked.length / 2);
+  const items = [
+    ...d.cards.map((c) => make("intro", c)),
+    ...asked.slice(0, cut),
+    ...d.cards.map((c) => make("recall_cued", c)),
+    ...asked.slice(cut),
+    ...d.cards.map((c) => make(audio ? "listen_meaning" : "recall_free", c)),
+    ...(forText.length ? [makeTextItem(forText)] : []),
+  ];
+  return items.map((it) => ({ ...it, part: 0 }));
 }
 
 // ------------------------------------------------------------ session state
 
-let session = null;
+// Two sessions: the practice of the day, and the extra round after it.
+let sessions = { daily: null, extra: null, loaded: false };
+const KEY_OF = { daily: SESSION_KEY, extra: EXTRA_KEY };
 
-// v23: an unfinished practice stays open for 24 hours after it was started,
-// even past midnight, so a late start can still be finished the next morning.
-// A finished one is replaced by the next day's practice as before.
+// An unfinished practice stays open past midnight while someone is working on
+// it. The next morning a part that was begun can still be finished (it counts
+// for the day before); otherwise a new day starts with new words and dues.
+const STILL_WORKING_MS = 4 * 3600 * 1000;
 const SESSION_HOURS = 24;
 function sessionValid(s) {
-  if (!s) return false;
+  if (!s || s.v !== 2 || !Array.isArray(s.items)) return false;
   if (s.day === todayKey()) return true;
   if (s.finished) return false;
-  const t = Date.parse(s.startedAt || "");
-  return Number.isFinite(t) && Date.now() - t < SESSION_HOURS * 3600 * 1000;
+  const now = Date.now();
+  if (now - (s.touchedAt || 0) < STILL_WORKING_MS) return true;
+  const begun = !s.paused && s.pos > 0 && s.items[s.pos] && s.items[s.pos - 1].part === s.items[s.pos].part;
+  return !!begun && now - Date.parse(s.startedAt || "") < SESSION_HOURS * 3600 * 1000;
 }
 
-function loadSession() {
-  if (session && sessionValid(session)) return session;
-  try {
-    const s = JSON.parse(db.getSetting(SESSION_KEY) || "null");
-    session = sessionValid(s) ? s : null;
-    // v25d: retries made before this fix copied the first answer's text; clear it.
-    if (session) {
-      session.items.forEach((x) => {
-        if (!x.retry || x.answered || !x.draft) return;
-        const orig = session.items.find((y) => y !== x && x.id.startsWith(`${y.id}r`) && y.answered);
-        if (orig && orig.draft === x.draft) x.draft = ""; // only a copied draft, never one typed into the retry
-      });
+function loadKind(kind) {
+  if (!sessions.loaded) {
+    for (const k of ["daily", "extra"]) {
+      try {
+        sessions[k] = JSON.parse(db.getSetting(KEY_OF[k]) || "null");
+      } catch (e) {
+        sessions[k] = null;
+      }
     }
-  } catch (e) {
-    session = null;
+    sessions.loaded = true;
   }
-  return session;
+  if (!sessionValid(sessions[kind])) sessions[kind] = null;
+  return sessions[kind];
 }
-function saveSession() {
-  db.setSetting(SESSION_KEY, JSON.stringify(session));
+/** The session on the screen: an open extra round, else the practice of the day. */
+function loadSession() {
+  const extra = loadKind("extra");
+  return extra && !extra.finished ? extra : loadKind("daily");
 }
+function saveSession(s) {
+  s.touchedAt = Date.now();
+  sessions[s.kind] = s;
+  db.setSetting(KEY_OF[s.kind], JSON.stringify(s));
+}
+
+const idsOf = (it) => (it.type === "write_text" ? it.words.map((w) => w.id) : it.wordId != null ? [it.wordId] : []);
 
 function publicItem(it) {
   if (!it) return null;
   const out = { id: it.id, type: it.type, retry: it.retry, pos: it.pos, meaning: it.meaning, answered: !!it.answered };
   if (it.type === "intro") Object.assign(out, { word: it.word, context: it.context, source: it.source, example: it.example, keyPhrase: it.keyPhrase, register: it.register, registerNote: it.registerNote });
   if (it.type === "choose_meaning") Object.assign(out, { word: it.word, options: it.options });
-  if (it.type === "use_sentence") Object.assign(out, { word: it.word, focusLine: it.focusLine || "" });
+  if (it.type === "choose_word") Object.assign(out, { options: it.options });
   if (it.type === "dictation") Object.assign(out, { hasAudio: true });
   if (it.type === "listen_meaning") Object.assign(out, { hasAudio: true, options: it.options });
-  if (it.type === "register_choice") Object.assign(out, { word: it.word, options: it.options });
+  if (it.type === "listen_gap") Object.assign(out, { hasAudio: true, cloze: it.cloze, cue: it.cue });
+  if (it.type === "send") Object.assign(out, { word: it.word, situation: it.situation, verb: it.verb, options: it.options });
+  if (it.type === "spot") Object.assign(out, { word: it.word, situation: it.situation, text: it.text });
+  if (it.type === "copy") Object.assign(out, { word: it.word, example: it.example });
+  if (it.type === "write_text") Object.assign(out, { words: it.words.map(({ word, meaning, pos }) => ({ word, meaning, pos })), need: it.need, situation: it.situation });
   if (it.type === "recall_cued" || it.type === "recall_free") Object.assign(out, { cloze: it.cloze, cue: it.awaitingSecond ? cueFor(it.answer) : it.cue, secondChance: !!it.awaitingSecond });
   if (it.answered && it.feedback) out.feedback = it.feedback;
   // v23: the half-written answer survives tab switches and restarts, and an
@@ -560,44 +740,82 @@ function saveDraft({ itemId, text } = {}) {
   const t = String(text == null ? "" : text).slice(0, 4000);
   if ((it.draft || "") === t) return { ok: true };
   it.draft = t;
-  saveSession();
+  saveSession(s);
   return { ok: true };
 }
 
-function publicSession() {
-  const s = loadSession();
+const partNow = (s) => (s.items[Math.min(s.pos, s.items.length - 1)] || { part: 0 }).part;
+const isExtraQuestion = (it) => it.retry || it.type === "intro";
+const partsWithWork = (s) => s.parts.filter((p) => p.cards + p.planned > 0);
+/** Parts needed to keep the streak: any two (or all, on a day with fewer). */
+const partsNeeded = (s) => Math.min(2, partsWithWork(s).length);
+
+// Where the learner is inside a part: card 1 of 3, question 4 of 8, fix 1 of 2.
+function place(s) {
+  const it = s.items[s.pos];
+  if (!it) return null;
+  const mine = s.items.filter((x) => x.part === it.part);
+  const phase = it.type === "intro" ? "card" : it.retry ? "fix" : "question";
+  const same = mine.filter((x) => (phase === "card" ? x.type === "intro" : phase === "fix" ? x.retry : !isExtraQuestion(x)));
+  return { phase, n: same.indexOf(it) + 1, of: same.length, planned: s.parts[it.part].planned, done: mine.filter((x) => !isExtraQuestion(x) && x.answered).length, toFix: mine.filter((x) => x.retry && !x.answered).length };
+}
+
+function publicParts(s) {
+  return s.parts.map((p, i) => ({
+    key: p.key,
+    cards: p.cards,
+    questions: p.text ? p.planned - 1 : p.planned,
+    text: !!p.text,
+    typed: !!p.typed,
+    minutes: p.minutes,
+    done: !!p.done,
+    empty: p.cards + p.planned === 0,
+    current: !s.finished && !s.paused && partNow(s) === i,
+    begun: !p.done && s.items.some((x) => x.part === i && x.answered),
+    result: p.done ? p.result : null,
+  }));
+}
+
+function publicSession(s = loadSession()) {
   if (!s) return null;
+  const last = s.lastPart != null ? s.lastPart : null;
   return {
     id: s.id,
-    pos: s.pos,
-    total: s.items.length,
+    kind: s.kind,
+    day: s.day,
     finished: !!s.finished,
+    paused: !!s.paused && !s.finished,
+    parts: publicParts(s),
+    part: partNow(s),
+    lastPart: last,
+    nextPart: s.paused ? partNow(s) : null,
+    place: s.paused || s.finished ? null : place(s),
     stats: s.stats,
     startedAt: s.startedAt,
     finishedAt: s.finishedAt || null,
+    minutes: Math.max(1, Math.round((s.secs || 0) / 60)),
+    full: partsWithWork(s).every((p) => p.done),
+    need: partsNeeded(s),
     deeper: s.finished ? s.deeper || [] : undefined,
     misses: s.finished ? (s.misses || []).slice(0, 5) : undefined,
-    practice: s.finished ? practiceWeek() : undefined,
-    item: s.finished ? null : publicItem(s.items[s.pos]),
+    more: s.finished ? moreLeft() : undefined,
+    practice: s.finished || s.paused ? practiceWeek() : undefined,
+    item: s.finished || s.paused ? null : publicItem(s.items[s.pos]),
   };
 }
 
-// Depth of each word in a session, to show which went deeper at the end.
-function depthSnapshot(items) {
+// Depth of each word, to show which went deeper.
+function depthSnapshot(ids) {
   const sk = memory.skillsByWord();
-  const out = {};
-  for (const it of items) if (it.wordId != null && out[it.wordId] == null) out[it.wordId] = memory.depthOf(sk[it.wordId] || []);
-  return out;
+  return Object.fromEntries(ids.map((id) => [id, memory.depthOf(sk[id] || [])]));
 }
 
-function deeperWords(s) {
-  if (!s.depthStart) return [];
-  const now = depthSnapshot(s.items);
-  const names = {};
-  for (const it of s.items) names[it.wordId] = it.word;
-  return Object.keys(s.depthStart)
-    .map((id) => ({ word: names[id], from: s.depthStart[id], to: now[id] }))
-    .filter((x) => x.word && x.to > x.from)
+function deeperWords(before, ids) {
+  const now = depthSnapshot(ids);
+  return ids
+    .filter((id) => before[id] != null && now[id] > before[id])
+    .map((id) => ({ id, word: (db.getWordById(id) || {}).word, from: before[id], to: now[id] }))
+    .filter((x) => x.word)
     .sort((a, b) => b.to - a.to || a.word.localeCompare(b.word));
 }
 
@@ -608,22 +826,49 @@ function lastExamDays() {
   return Math.floor((Date.now() - new Date(last).getTime()) / 86400000);
 }
 
-// v13: the last 7 days (today last), the streak, and how many of the last
-// 7 days had practice, from the history saved when a session finishes.
-function practiceWeek() {
-  let hist = [];
+// ---- practice history: one entry per day, once enough parts are finished ----
+function loadHistory() {
   try {
-    hist = JSON.parse(db.getSetting("today_history") || "[]");
+    const h = JSON.parse(db.getSetting("today_history") || "[]");
+    return Array.isArray(h) ? h : [];
   } catch (e) {
-    hist = [];
+    return [];
   }
-  const days = new Set(hist.map((h) => h.day));
+}
+
+function saveHistory(s) {
+  const hist = loadHistory();
+  let e = hist.find((h) => h.day === s.day && h.parts != null);
+  if (s.kind === "daily") {
+    const done = partsWithWork(s).filter((p) => p.done).length;
+    if (done < partsNeeded(s)) return;
+    if (!e) hist.push((e = { day: s.day, startedAt: s.startedAt, extra: 0 }));
+    e.parts = done;
+    e.full = partsWithWork(s).every((p) => p.done);
+    e.secs = Math.round(s.secs || 0);
+    e.answered = s.stats.answered;
+    e.firstTryRight = s.stats.firstTryRight;
+  } else {
+    if (!e) return;
+    e.extra = (e.extra || 0) + 1;
+    e.extraSecs = Math.round((e.extraSecs || 0) + (s.secs || 0));
+  }
+  e.finishedAt = new Date().toISOString();
+  db.setSetting("today_history", JSON.stringify(hist.slice(-400)));
+}
+
+// v13: the last 7 days (today last), the streak, and how many of the last
+// 7 days had practice, from the history. A full day = all parts finished.
+function practiceWeek() {
+  const hist = loadHistory();
+  const days = new Map();
+  for (const h of hist) days.set(h.day, { full: (days.get(h.day) || {}).full || h.full !== false });
   const week = [];
   for (let i = 6; i >= 0; i--) {
     const d = new Date();
     d.setDate(d.getDate() - i);
     const key = todayKey(d);
-    week.push({ day: key, practised: days.has(key), today: i === 0 });
+    week.push({ day: key, practised: days.has(key), full: !!(days.get(key) || {}).full, today: i === 0 });
   }
   let streak = 0;
   const d = new Date();
@@ -635,57 +880,150 @@ function practiceWeek() {
   return { week, streak, daysThisWeek: week.filter((w) => w.practised).length, doneToday: days.has(todayKey()) };
 }
 
-// Stage sizes for the Today card: review, new words, listen and use.
-function stagesOf(items) {
-  const n = (types) => items.filter((it) => types.includes(it.type) && !it.retry).length;
-  return {
-    listen: n(["listen_meaning", "dictation"]),
-    use: n(["use_sentence", "register_choice"]),
-    newPreview: items.filter((it) => it.type === "intro").slice(0, 3).map((it) => it.word),
-  };
+/** What an extra round could still bring today. */
+function moreLeft(ctx) {
+  const d = plan.extra(ctx || gather());
+  return { size: d.size, due: d.due.length, newWords: d.cards.length, older: d.older.length };
 }
 
 function summary() {
-  const q = buildQueue();
+  const ctx = gather();
+  const s = loadKind("daily");
+  const d = plan.daily(ctx);
+  const parts = s ? publicParts(s) : outline(d).map((p) => ({ ...p, empty: !(p.cards + p.questions || p.text) }));
+  const cards = s ? s.items.filter((it) => it.type === "intro") : d.cards.map((c) => ({ word: c.w.word }));
+  const texts = loadTexts().list;
   return {
-    ...q,
-    items: undefined,
-    stages: stagesOf(q.items),
+    state: !s ? (parts.some((p) => !p.empty) ? "new" : "empty") : s.finished ? "done" : "open",
+    parts,
+    minutes: parts.filter((p) => !p.done).reduce((n, p) => n + p.minutes, 0),
+    questions: parts.reduce((n, p) => n + p.questions + (p.text ? 1 : 0), 0),
+    need: s ? partsNeeded(s) : Math.min(2, parts.filter((p) => !p.empty).length),
+    dueWords: d.reviews,
+    olderWords: s ? s.older || 0 : d.older,
+    newWords: cards.length,
+    newPreview: cards.slice(0, 3).map((c) => c.word),
+    newWaiting: ctx.fresh.length,
+    remainingDue: s ? 0 : d.remainingDue,
+    deferred: s ? [] : d.deferred,
+    missing: ctx.missing,
+    more: s && s.finished ? moreLeft(ctx) : null,
     depth: memory.depthCounts(),
     practice: practiceWeek(),
-    queueLength: q.items.length,
     answeredToday: db.countTodayAnswersSince(startOfToday().toISOString()),
     lastExamDays: lastExamDays(),
     settings: getSettings(),
     aiOn: ai.isConfigured(),
+    bank: bank.status(infoFor),
+    texts: { waiting: texts.filter((t) => t.status === "wait").length, ready: texts.filter((t) => t.status === "done" && !t.seen).length },
     session: publicSession(),
+    result: s && s.finished ? publicSession(s) : null, // to look at again
   };
 }
 
-function start({ fresh = false } = {}) {
+function newSession(kind, items, parts, more) {
+  const ids = Array.from(new Set(items.flatMap(idsOf)));
+  const s = {
+    v: 2,
+    id: Date.now(),
+    kind,
+    day: todayKey(),
+    startedAt: new Date().toISOString(),
+    pos: 0,
+    items,
+    parts,
+    paused: false,
+    lastPart: null,
+    tick: Date.now(),
+    secs: 0,
+    stats: { answered: 0, firstTryRight: 0, retries: 0, fixed: 0, newWords: items.filter((it) => it.type === "intro").length },
+    finished: false,
+    depthStart: depthSnapshot(ids),
+    ...more,
+  };
+  resolveWaiting(s);
+  saveSession(s);
+  return s;
+}
+
+const planned = (items, part) => items.filter((it) => it.part === part && !isExtraQuestion(it)).length;
+
+/** Start or go on; after the daily practice, an extra round. */
+function start() {
   const cur = loadSession();
-  if (cur && !cur.finished && !fresh) return { session: publicSession() };
-  const q = buildQueue();
-  if (!q.items.length) {
+  if (cur && !cur.finished) {
+    if (cur.paused) {
+      cur.paused = false;
+      cur.tick = Date.now();
+      resolveWaiting(cur);
+      saveSession(cur);
+    }
+    return { session: publicSession(cur) };
+  }
+  const ctx = gather();
+  if (cur) {
+    // today's practice is finished
+    const d = plan.extra(ctx);
+    if (!d.size) return { empty: true, message: "Nothing useful is left for today. Your words need some time before the next question. Add new words to go on now." };
+    const items = buildExtra(ctx, d);
+    const parts = [{ key: "extra", cards: d.cards.length, planned: planned(items, 0), text: items.some((it) => it.type === "write_text"), minutes: Math.round(items.reduce((n, it) => n + SECONDS[it.type], 0) / 60) }];
+    return { session: publicSession(newSession("extra", items, parts)) };
+  }
+  const d = plan.daily(ctx);
+  const items = buildDaily(ctx, d);
+  if (!items.length) {
     return {
       empty: true,
-      message: q.missing.length
+      message: ctx.missing.length
         ? "Nothing to practise yet: the words that are due have no study sheet. Open Study sheets and generate them."
         : "Nothing is due right now. New reviews appear as your words fall due.",
     };
   }
-  session = {
-    id: Date.now(),
-    day: todayKey(),
-    startedAt: new Date().toISOString(),
-    pos: 0,
-    items: q.items,
-    stats: { answered: 0, firstTryRight: 0, retries: 0, newWords: q.newWords, reviews: q.reviews },
-    finished: false,
-    depthStart: depthSnapshot(q.items),
-  };
-  saveSession();
-  return { session: publicSession() };
+  const parts = outline(d).map((p, i) => ({ key: p.key, cards: p.cards, planned: planned(items, i), text: p.text, typed: p.typed, minutes: p.minutes, done: false }));
+  return { session: publicSession(newSession("daily", items, parts, { older: d.older })) };
+}
+
+/** The words of today's waiting questions, for the background maker. */
+function waitingWordIds() {
+  const s = loadKind("daily");
+  return s && !s.finished ? s.items.filter((it) => it.waiting).map((it) => it.wordId) : [];
+}
+/** Make sentences and "Which would you send?" questions in the background. */
+function prepare() {
+  return bank.fill(infoFor, { first: waitingWordIds() });
+}
+
+// The questions of Part 4 are set when it starts. A word whose questions are
+// not ready yet is typed into a sentence instead.
+function resolveWaiting(s) {
+  const part = partNow(s);
+  s.items = s.items.map((it) => {
+    if (!it.waiting || it.part !== part) return it;
+    const word = db.getWordById(it.wordId);
+    const info = (word && infoFor(word, {})) || { meaning: "", pos: "", examples: [] };
+    if (!word) return it;
+    const use = makeUseItem(word, info, { hard: (word.step || 0) >= 5 });
+    return { ...(use || makeItem("recall_free", word, info, [], { keep: true })), id: it.id, part };
+  });
+}
+
+/** "Can't listen now": the listening questions of this part are typed instead. */
+function skipListening() {
+  const s = loadSession();
+  if (!s || s.finished) return { session: publicSession() };
+  const part = partNow(s);
+  s.items = s.items.map((it, i) => {
+    if (i < s.pos || it.part !== part || it.answered || !["listen_meaning", "listen_gap", "dictation"].includes(it.type)) return it;
+    const word = db.getWordById(it.wordId);
+    const info = word && infoFor(word, {});
+    if (!info) return it;
+    const known = db.getSkillsForWord(word.id).some((r) => r.skill === "recall" && r.stability >= CUED_UNTIL_DAYS);
+    const typed = makeItem(it.level || !known ? "recall_cued" : "recall_free", word, info, [], { keep: true, noCard: true, level: it.level || 1 });
+    return { ...typed, id: it.id, part, retry: it.retry, tries: it.tries };
+  });
+  s.parts[part].typed = true;
+  saveSession(s);
+  return { session: publicSession(s) };
 }
 
 // ------------------------------------------------------------ AI checks
@@ -790,8 +1128,8 @@ function logAnswer(it, { skill, rating, correct, userAnswer, correctAnswer, expl
     wordId: it.wordId,
     examId: null,
     questionType: `today:${it.type}`,
-    difficulty: skill === "meaning" ? "recognition" : "production",
-    prompt: it.cloze || it.meaning,
+    difficulty: PICK.includes(it.type) ? "recognition" : "production",
+    prompt: it.situation || it.cloze || it.meaning,
     userAnswer,
     correct,
     correctAnswer,
@@ -811,24 +1149,63 @@ function bumpCounters(wordId, events, rightCount, counterField) {
   db.updateWord(wordId, f);
 }
 
-// Put a missed item back a few items later (sooner for a confident mistake).
-function scheduleRetry(it, sureWrong) {
-  if (it.type === "use_sentence") return false;
-  const s = session;
-  const same = ["choose_meaning", "listen_meaning", "register_choice", "dictation"];
-  const type = same.includes(it.type) ? it.type : "recall_cued";
-  // The retry starts empty: what was typed the first time is not carried over.
-  const copy = { ...it, id: `${it.id}r${(++seq).toString(36)}`, type, retry: true, answered: false, feedback: null, awaitingSecond: false, eventId: null, draft: "", pendingAt: 0 };
-  if (type === "recall_cued") copy.cue = cueFor(it.answer);
-  if (["choose_meaning", "listen_meaning"].includes(type)) copy.options = shuffle(it.options);
-  const gap = sureWrong ? 2 : 3;
-  const at = Math.min(s.items.length, s.pos + 1 + gap);
-  s.items.splice(at, 0, copy);
-  s.stats.retries++;
-  return true;
+/** The word's place on the ladder after a first answer. */
+function moveStep(wordId, type, right) {
+  const w = db.getWordById(wordId);
+  if (!w || LADDER[type] == null) return;
+  const cur = w.step == null ? LADDER[type] : w.step;
+  const step = right ? Math.max(cur, Math.min(6, LADDER[type] + 1)) : Math.max(0, Math.min(cur, LADDER[type] + 1) - 1);
+  if (step !== w.step) db.updateWord(wordId, { step });
 }
 
-function fuller(it, info) {
+const daysUntil = (iso) => {
+  const a = new Date(iso);
+  a.setHours(12, 0, 0, 0);
+  const b = new Date();
+  b.setHours(12, 0, 0, 0);
+  return Math.max(0, Math.round((a - b) / 86400000));
+};
+
+/**
+ * A missed question asked again: in another form or another sentence, with more
+ * of the answer given each time, until the word itself is shown and typed once.
+ */
+function againItem(s, it, wordId) {
+  const word = db.getWordById(wordId);
+  const info = word && infoFor(word, {});
+  if (!info) return null;
+  const opts = { retry: true, keep: true };
+  const heard = ["listen_meaning", "listen_gap", "dictation"].includes(it.type) && hasAudio() && !s.parts[it.part].typed;
+  const tries = (it.tries || 0) + 1;
+  let level = (it.level || 0) + 1;
+  let copy = null;
+  if (["choose_meaning", "choose_word"].includes(it.type) && tries === 1) {
+    const ctx = gather();
+    const typed = new Set(s.items.filter((x) => x.part === 1 && x.wordId != null).map((x) => x.wordId));
+    copy = makeItem(it.type === "choose_meaning" ? "choose_word" : "choose_meaning", word, info, ctx.pool, { ...opts, similar: ctx.similar, banned: typed });
+    level = 1; // missed again: half of the word is given
+  } else if ((it.type === "send" || it.type === "spot") && tries === 1) {
+    copy = makeUseItem(word, info, { not: it.code, retry: true });
+    level = 0;
+  }
+  if (!copy && level >= 3) copy = makeItem("copy", word, info, [], opts);
+  if (!copy) copy = makeItem(heard ? "listen_gap" : "recall_cued", word, info, [], { ...opts, level });
+  if (copy.level == null) copy.level = level;
+  return { ...copy, part: it.part, tries, retry: true };
+}
+
+/** Put it at the end of the part it belongs to. Returns its id. */
+function scheduleRetry(s, it, wordId = it.wordId) {
+  const copy = againItem(s, it, wordId);
+  if (!copy) return null;
+  let at = s.pos;
+  for (let i = s.pos; i < s.items.length; i++) if (s.items[i].part === it.part) at = i;
+  s.items.splice(at + 1, 0, copy);
+  s.stats.retries++;
+  return copy.id;
+}
+
+function fuller(info) {
   const parts = [];
   if (info.hook) parts.push(`Memory hook: ${info.hook}`);
   if (info.tip) parts.push(`Tip: ${info.tip}`);
@@ -839,25 +1216,35 @@ function fuller(it, info) {
   return parts;
 }
 
+// Time really spent: a break between two answers counts as three minutes at most.
+function countTime(s) {
+  const now = Date.now();
+  const add = Math.min(180, Math.max(0, (now - (s.tick || now)) / 1000));
+  s.secs = (s.secs || 0) + add;
+  const p = s.parts[partNow(s)];
+  if (p) p.secs = (p.secs || 0) + add;
+  s.tick = now;
+}
+
 /**
  * Grade the current item.
- * @param {{itemId:string, answer?:string, confidence?:'sure'|'guess', claimSynonym?:boolean}} p
+ * @param {{itemId:string, answer?:string, confidence?:'sure'|'guess', claimSynonym?:boolean, anyway?:boolean}} p
  */
 async function answer(p) {
   const s = loadSession();
-  const it = s && !s.finished ? s.items[s.pos] : null;
+  const it = s && !s.finished && !s.paused ? s.items[s.pos] : null;
   if (!it || it.id !== p.itemId || it.answered || p.claimSynonym || it.type === "intro") return answerInner(p);
   // One check at a time per item: coming back to the tab while the AI is
   // still marking must not start a second, duplicate check.
   if (isPending(it)) return { pending: true, session: publicSession() };
   it.pendingAt = Date.now();
   if (p.answer !== IDK) it.draft = String(p.answer == null ? "" : p.answer).slice(0, 4000);
-  saveSession();
+  saveSession(s);
   try {
-    return await answerInner(p);
+    return await (it.type === "write_text" ? answerText(s, it, p) : answerInner(p));
   } finally {
     it.pendingAt = 0;
-    saveSession();
+    saveSession(s);
   }
 }
 
@@ -871,7 +1258,7 @@ async function answerInner(p) {
   if (it.type === "intro") {
     it.answered = true;
     it.feedback = { status: "ok" };
-    saveSession();
+    saveSession(s);
     return { session: publicSession() };
   }
 
@@ -892,11 +1279,12 @@ async function answerInner(p) {
     it.selfClaim = true;
     it.canClaim = false;
     if (it.retryScheduled) {
-      s.items.splice(s.items.findIndex((x) => x.id === it.retryScheduled), 1);
+      const at = s.items.findIndex((x) => x.id === it.retryScheduled);
+      if (at > s.pos) s.items.splice(at, 1);
       it.retryScheduled = null;
       s.stats.retries--;
     }
-    saveSession();
+    saveSession(s);
     return { result: { status: "synonym", note: "" }, session: publicSession() };
   }
 
@@ -906,68 +1294,45 @@ async function answerInner(p) {
   let explanation = "";
   let correctAnswer = "";
   let extra = [];
-  let counterField = null;
-  let sentenceInfo = null; // v22: focus checks and other findings for a sentence
   let spellingRating = null;
+  const a = norm(raw);
+  const typedRight = () => it.accepted.includes(a);
+  const typedNear = () => a.length >= 3 && !typedRight() && it.accepted.some((x) => levenshtein(a, x) <= (x.length <= 5 ? 1 : 2));
 
-  if (it.type === "choose_meaning" || it.type === "listen_meaning" || it.type === "register_choice") {
+  if (PICK.includes(it.type)) {
     correctAnswer = it.correctOption;
-    correct = !idk && raw === it.correctOption;
+    correct = !idk && (it.type === "spot" ? a === norm(it.correctOption) : raw === it.correctOption);
     status = idk ? "idk" : correct ? "correct" : "wrong";
-    if (it.type === "choose_meaning") explanation = correct ? "" : `"${it.word}" means: ${it.correctOption}`;
     // v25e: the sentence itself is shown above, with Replay and follow-along.
     if (it.type === "listen_meaning") explanation = `"${it.word}" means: ${it.correctOption}`;
-    if (it.type === "register_choice")
-      explanation = `"${it.word}" is ${it.register || "neutral"}.${it.registerNote ? " " + it.registerNote : ""}`;
-  } else if (it.type === "dictation") {
+    if (it.type === "send" || it.type === "spot") explanation = it.why || "";
+  } else if (it.type === "dictation" || it.type === "listen_gap") {
     correctAnswer = it.answer;
-    const a = norm(raw);
     if (idk || !a) status = "idk";
-    else if (it.accepted.includes(a)) {
+    else if (typedRight()) {
       status = "correct";
       correct = true;
       if (first) spellingRating = sure ? 3 : 2;
-    } else if (a.length >= 3 && it.accepted.some((x) => levenshtein(a, x) <= (x.length <= 5 ? 1 : 2))) {
+    } else if (typedNear()) {
       status = "spelling";
       correct = true; // heard and recognised; the spelling is a separate skill
       if (first) spellingRating = 1;
     } else status = "wrong";
-    explanation = `${voiceFor(it) === "en_US" ? "American" : "British"} voice — "${it.answer}" means: ${it.meaning}`;
-  } else if (it.type === "use_sentence") {
-    if (idk || !raw) {
-      status = "idk";
-      explanation = `A natural example: ${info.example || "(no example on the sheet)"}`;
-    } else {
-      let m;
-      try {
-        m = await markSentence(it, raw, info);
-      } catch (e) {
-        return { error: `Could not mark your sentence: ${e.message} Try again, or press "I don't know" to move on.`, session: publicSession() };
-      }
-      status = m.verdict === "correct" ? "correct" : m.verdict === "partial" ? "partial" : "wrong";
-      correct = status === "correct";
-      explanation = m.explanation || "";
-      counterField = !correct ? COUNTER[m.errorType] || null : null;
-      if (first && !it.eventId) {
-        const saved = saveSentenceFindings(m, { source: "today", text: raw, wordId: it.wordId, word: it.word });
-        sentenceInfo = { original: raw, focus: m.focus, wordIssues: saved.wordIssues, otherIssues: saved.issues, corrected: m.corrected && m.corrected !== raw ? m.corrected : "" };
-      } else {
-        sentenceInfo = { original: raw, focus: m.focus, wordIssues: [], otherIssues: [], corrected: m.corrected && m.corrected !== raw ? m.corrected : "" };
-      }
-    }
-    correctAnswer = info.example || "";
+    explanation = `"${it.answer}" means: ${it.meaning}`;
+  } else if (it.type === "copy") {
+    correctAnswer = it.answer;
+    correct = !idk && typedRight();
+    status = idk ? "idk" : correct ? "correct" : typedNear() ? "spelling" : "wrong";
   } else {
     // recall
     correctAnswer = it.answer;
-    const a = norm(raw);
-    const near = !idk && a.length >= 3 && !it.accepted.includes(a) && it.accepted.some((x) => levenshtein(a, x) <= (x.length <= 5 ? 1 : 2));
     if (idk || !a) {
       status = "idk";
-    } else if (it.accepted.includes(a)) {
+    } else if (typedRight()) {
       status = "correct";
       correct = true;
       if (it.type === "recall_free" && first && !it.awaitingSecond) spellingRating = sure ? 3 : 2;
-    } else if (near) {
+    } else if (typedNear()) {
       status = "spelling";
       correct = true; // the word was recalled; the spelling is a separate skill
       explanation = `Right word, but check the spelling: "${it.answer}".`;
@@ -982,7 +1347,7 @@ async function answerInner(p) {
       }
       if (syn && syn.synonym) {
         it.awaitingSecond = true;
-        saveSession();
+        saveSession(s);
         return { result: { status: "synonym", note: syn.note }, session: publicSession() };
       }
       status = "wrong";
@@ -998,54 +1363,46 @@ async function answerInner(p) {
     }
   }
 
-  if (status === "correct") rating = it.awaitingSecond ? 2 : sure ? 3 : 2;
-  else if (status === "spelling") rating = it.awaitingSecond ? 2 : sure ? 3 : 2;
-  else if (status === "partial") rating = 2;
-  else rating = 1;
-
-  const sureWrong = sure && (status === "wrong" || status === "partial") && !idk;
-  if (sureWrong || status === "idk" || status === "wrong") extra = fuller(it, info);
+  if (correct) rating = it.awaitingSecond ? 2 : sure ? 3 : 2;
+  const sureWrong = sure && status === "wrong";
   if (status === "wrong" || status === "idk") {
-    if (it.type === "recall_cued" || it.type === "recall_free") {
-      if (it.filled) extra.unshift(`In the sentence: ${it.filled}`);
-    }
+    if (it.type !== "copy" && it.type !== "send" && it.type !== "spot") extra = fuller(info);
+    if ((it.type === "recall_cued" || it.type === "recall_free") && it.filled) extra.unshift(`In the sentence: ${it.filled}`);
   }
 
-  // Log the FIRST attempt of the day only (retries are practice, not evidence).
+  let back = null;
+  // Log the FIRST attempt only (retries are practice, not evidence).
   if (first) {
     const userAnswer = idk ? "(I don't know)" : raw;
     const isNewEvent = !it.eventId;
     if (!isNewEvent) {
       db.updateEventResult(it.eventId, { rating, correct, explanation });
     } else {
-      const ev = logAnswer(it, { skill, rating, correct, userAnswer, correctAnswer, explanation, confidence, idk });
-      it.eventId = ev;
+      it.eventId = logAnswer(it, { skill, rating, correct, userAnswer, correctAnswer, explanation, confidence, idk });
       let events = 1;
       if (spellingRating != null) {
         logAnswer(it, { skill: "spelling", rating: spellingRating, correct: spellingRating > 1, userAnswer, correctAnswer, explanation: "", confidence, idk: false });
         events++;
       }
-      bumpCounters(it.wordId, events, (correct ? 1 : 0) + (spellingRating > 1 ? 1 : 0), counterField);
+      bumpCounters(it.wordId, events, (correct ? 1 : 0) + (spellingRating > 1 ? 1 : 0), null);
+      moveStep(it.wordId, it.type, correct && status !== "spelling");
     }
-    memory.recomputeWord(it.wordId);
+    const after = memory.recomputeWord(it.wordId);
+    if (after && correct && after.plan_due) back = daysUntil(after.plan_due);
+    it.right = correct && status !== "spelling";
     if (isNewEvent) s.stats.answered++;
-    if (isNewEvent && correct && status !== "spelling" && !it.awaitingSecond) s.stats.firstTryRight++;
+    if (isNewEvent && it.right && !it.awaitingSecond) s.stats.firstTryRight++;
     // v13: first-attempt misses, listed on the "Practice done" screen.
-    if (isNewEvent && (!correct || status === "spelling") && it.type !== "use_sentence") {
-      s.misses = s.misses || [];
-      if (!s.misses.some((m) => m.word === it.word))
-        s.misses.push({ word: it.word, status, typed: idk ? "" : String(userAnswer || "").slice(0, 60), answer: String(correctAnswer || it.word).slice(0, 80) });
-    }
+    if (isNewEvent && !it.right) addMiss(s, { word: it.word, status, typed: idk || PICK.includes(it.type) ? "" : String(userAnswer || "").slice(0, 60), answer: it.type === "send" || it.type === "spot" || PICK.includes(it.type) ? it.word : String(correctAnswer || it.word).slice(0, 80) });
+  } else if (correct && status !== "spelling") {
+    s.stats.fixed++;
   }
 
   it.awaitingSecond = false;
   it.answered = true;
   it.draft = ""; // an answered item keeps no half-written answer
-  const needsRetry = status === "wrong" || status === "idk" || status === "spelling" || (status === "partial" && it.type !== "use_sentence");
-  if (needsRetry && !it.retryScheduled) {
-    const before = s.items.length;
-    if (scheduleRetry(it, sureWrong)) it.retryScheduled = s.items[Math.min(before, s.pos + 1 + (sureWrong ? 2 : 3))].id;
-  }
+  if (status !== "correct" && !it.retryScheduled) it.retryScheduled = scheduleRetry(s, it);
+  countTime(s);
   it.feedback = {
     status,
     word: it.word,
@@ -1053,16 +1410,208 @@ async function answerInner(p) {
     explanation,
     extra,
     sureWrong,
-    guessedRight: correct && !sure,
+    guessedRight: first && correct && !sure,
     canClaim: !!it.canClaim && status === "wrong",
     retry: !!it.retryScheduled,
-    sentence: sentenceInfo,
+    back,
+    better: it.type === "spot" ? it.better : undefined,
     // v25e: what the voice said, revealed after answering, to replay and follow.
-    heard: it.type === "listen_meaning" ? it.transcript : it.type === "dictation" ? it.answer : undefined,
-    accent: it.type === "listen_meaning" || it.type === "dictation" ? voiceFor(it) : undefined,
+    heard: it.type === "listen_meaning" || it.type === "listen_gap" ? it.transcript : it.type === "dictation" ? it.answer : undefined,
+    accent: it.audioText ? voiceFor(it) : undefined,
   };
-  saveSession();
+  saveSession(s);
   return { result: it.feedback, session: publicSession() };
+}
+
+function addMiss(s, m) {
+  s.misses = s.misses || [];
+  if (!s.misses.some((x) => x.word === m.word)) s.misses.push(m);
+}
+
+// ------------------------------------------------------------ the short text (Part 4)
+
+const TEXT_SCHEMA = () => ({
+  type: "object",
+  properties: {
+    words: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: { word: { type: "string" }, used: { type: "boolean" }, verdict: { type: "string", enum: ["correct", "partial", "incorrect"] }, note: { type: "string" } },
+        required: ["word", "used", "verdict", "note"],
+        additionalProperties: false,
+      },
+    },
+    comment: { type: "string" },
+    otherIssues: mistakes.issueSchema(),
+    corrected: { type: "string" },
+  },
+  required: ["words", "comment", "otherIssues", "corrected"],
+  additionalProperties: false,
+});
+
+/** Mark a text with ONE request. Returns the verdict on each word and the rest. */
+async function markText({ situation, words, text }) {
+  const data = await withTimeout(
+    ai.callJson({
+      feature: "practice",
+      system: prompts.getPrompt("today_text"),
+      user:
+        `Situation: ${situation}\nWords:\n${words.map((w) => `- ${w.word}${w.pos ? ` (${w.pos})` : ""}: ${w.meaning}`).join("\n")}\n\n` +
+        `${mistakes.knownTopicsText()}\n\nThe learner's text: ${text}`,
+      schema: TEXT_SCHEMA(),
+      maxTokens: 1500,
+    }),
+    45000
+  );
+  const m = data || {};
+  if (!Array.isArray(m.words)) throw new Error("The AI's answer could not be read.");
+  const V = ["correct", "partial", "incorrect"];
+  return {
+    words: words.map((w, i) => {
+      const r = m.words.find((x) => x && norm(x.word) === norm(w.word)) || m.words[i] || {};
+      const used = bank.uses(text, w.word) || r.used === true;
+      return { id: w.id, word: w.word, verdict: !used ? "missing" : V.includes(r.verdict) ? r.verdict : "correct", note: used ? String(r.note || "") : "" };
+    }),
+    comment: String(m.comment || ""),
+    otherIssues: m.otherIssues || [],
+    corrected: String(m.corrected || "").trim(),
+  };
+}
+
+/** Save what the marking found: evidence for each word used, other mistakes for "New mistakes". */
+function keepTextResult(text, words, m, at) {
+  const RATE = { correct: 3, partial: 2, incorrect: 1 };
+  for (const w of m.words) {
+    if (!RATE[w.verdict] || !db.getWordById(w.id)) continue; // a word left out stays due
+    const right = w.verdict === "correct";
+    db.addWordEvent({
+      wordId: w.id,
+      examId: null,
+      questionType: "today:write_text",
+      difficulty: "production",
+      prompt: "Short text",
+      userAnswer: text.slice(0, 1500),
+      correct: right,
+      correctAnswer: m.corrected,
+      explanation: w.note,
+      skill: "use",
+      rating: RATE[w.verdict],
+      createdAt: at,
+    });
+    bumpCounters(w.id, 1, right ? 1 : 0, null);
+    moveStep(w.id, "write_text", right);
+    memory.recomputeWord(w.id);
+  }
+  let saved = { issues: [] };
+  try {
+    saved = mistakes.record({ source: "today", sentence: text, corrected: m.corrected, issues: m.otherIssues, focusErrors: m.words.filter((w) => ["partial", "incorrect"].includes(w.verdict)).length });
+  } catch (e) {
+    /* saving extra findings must never break marking */
+  }
+  return saved.issues || [];
+}
+
+const publicText = (text, m, issues) => ({
+  original: text,
+  words: m.words.map(({ word, verdict, note }) => ({ word, verdict, note })),
+  comment: m.comment,
+  otherIssues: issues,
+  corrected: m.corrected && m.corrected !== text ? m.corrected : "",
+});
+
+async function answerText(s, it, p) {
+  const text = String(p.answer == null ? "" : p.answer).trim();
+  const skip = text === IDK || !text;
+  const used = skip ? [] : it.words.filter((w) => bank.uses(text, w.word));
+  // Checked here first, so that no request is spent on an unfinished text.
+  if (!skip && !p.anyway && !it.warned) {
+    const short = text.split(/\s+/).filter(Boolean).length < 8;
+    if (used.length < it.need || short) {
+      it.warned = true;
+      const left = it.words.filter((w) => !used.includes(w)).map((w) => w.word);
+      return { error: used.length < it.need ? `Use at least ${it.need} of your words. Not found yet: ${left.join(", ")}. If you did use them, check again.` : "Write 2 or 3 full sentences, then check again.", session: publicSession() };
+    }
+  }
+  let feedback;
+  if (skip) {
+    feedback = { status: "idk", explanation: "", skipped: true, retry: false };
+    for (const w of it.words) it.retryScheduled = scheduleRetry(s, it, w.id) || it.retryScheduled;
+  } else {
+    let m = null;
+    try {
+      m = await markText({ situation: it.situation, words: it.words, text });
+    } catch (e) {
+      m = null;
+    }
+    if (!m) {
+      // The AI can't be reached (no internet, or its daily limit): keep the
+      // text, count the part as done, and mark it another time.
+      const t = loadTexts();
+      t.list.push({ id: it.id, at: new Date().toISOString(), day: s.day, situation: it.situation, words: it.words, text, status: "wait", tried: Date.now() });
+      saveTexts(t);
+      feedback = { status: "saved" };
+    } else {
+      const issues = keepTextResult(text, it.words, m);
+      const t = loadTexts();
+      t.list.push({ id: it.id, at: new Date().toISOString(), day: s.day, situation: it.situation, words: it.words, text, status: "done", seen: true });
+      saveTexts(t);
+      const wrong = m.words.filter((w) => w.verdict === "incorrect" || w.verdict === "partial");
+      for (const w of wrong) it.retryScheduled = scheduleRetry(s, it, w.id) || it.retryScheduled;
+      for (const w of wrong) addMiss(s, { word: w.word, status: w.verdict === "partial" ? "partial" : "wrong", typed: "", answer: w.word });
+      it.wordResults = m.words;
+      feedback = { status: wrong.some((w) => w.verdict === "incorrect") ? "wrong" : wrong.length ? "partial" : "correct", text: publicText(text, m, issues), retry: wrong.length > 0 };
+    }
+    s.stats.answered++;
+    it.right = feedback.status !== "wrong" && feedback.status !== "partial";
+    if (it.right) s.stats.firstTryRight++;
+  }
+  it.answered = true;
+  it.draft = "";
+  countTime(s);
+  it.feedback = feedback;
+  saveSession(s);
+  return { result: it.feedback, session: publicSession() };
+}
+
+let marking = false;
+/** Mark the texts that were kept while the AI could not be reached. */
+async function markWaitingTexts() {
+  if (marking || !ai.isConfigured()) return { marked: 0 };
+  marking = true;
+  let marked = 0;
+  try {
+    for (const { id } of loadTexts().list.filter((t) => t.status === "wait" && Date.now() - (t.tried || 0) > 10 * 60000)) {
+      const item = loadTexts().list.find((t) => t.id === id);
+      let m;
+      try {
+        m = await markText(item);
+      } catch (e) {
+        const t = loadTexts();
+        t.list.forEach((x) => (x.status === "wait" ? (x.tried = Date.now()) : 0));
+        saveTexts(t);
+        break;
+      }
+      const issues = keepTextResult(item.text, item.words, m, item.at);
+      const t = loadTexts();
+      const x = t.list.find((y) => y.id === id);
+      if (x) Object.assign(x, { status: "done", seen: false, result: publicText(item.text, m, issues) });
+      saveTexts(t);
+      marked++;
+    }
+  } finally {
+    marking = false;
+  }
+  return { marked };
+}
+
+/** Texts marked later and not looked at yet; reading them marks them as seen. */
+function markedTexts() {
+  const t = loadTexts();
+  const list = t.list.filter((x) => x.status === "done" && !x.seen && x.result);
+  list.forEach((x) => (x.seen = true));
+  if (list.length) saveTexts(t);
+  return list.map((x) => ({ at: x.at, situation: x.situation, result: x.result }));
 }
 
 /** Audio for the current listening item (the text never reaches the screen). */
@@ -1074,32 +1623,70 @@ async function itemAudio(itemId, opts = {}) {
   return require("./pronunciation").getAudio(it.audioText, voiceFor(it), { slow: !!(opts && opts.slow) });
 }
 
+// ------------------------------------------------------------ the end of a part
+
+function finishPart(s, k) {
+  const p = s.parts[k];
+  const mine = s.items.filter((x) => x.part === k);
+  const asked = mine.filter((x) => !isExtraQuestion(x));
+  const ids = Array.from(new Set(mine.flatMap(idsOf)));
+  const rows = new Map(ids.map((id) => [id, db.getWordById(id)]));
+  const words = [];
+  for (const x of asked) {
+    const list = x.type === "write_text" ? (x.wordResults || []).filter((w) => w.verdict !== "missing").map((w) => ({ id: w.id, right: w.verdict === "correct" })) : [{ id: x.wordId, right: !!x.right }];
+    for (const { id, right } of list) {
+      const w = rows.get(id);
+      if (w && right && !words.some((y) => y.word === w.word)) words.push({ word: w.word, back: w.plan_due ? daysUntil(w.plan_due) : null });
+    }
+  }
+  s.depthNow = s.depthNow || { ...s.depthStart };
+  const grew = deeperWords(s.depthNow, ids).map(({ word, from, to }) => ({ word, from, to }));
+  Object.assign(s.depthNow, depthSnapshot(ids));
+  p.done = true;
+  p.result = {
+    asked: asked.length,
+    right: asked.filter((x) => x.right).length,
+    fixed: mine.filter((x) => x.retry && x.right !== false && x.feedback && x.feedback.status === "correct").length,
+    minutes: Math.max(1, Math.round((p.secs || 0) / 60)),
+    words: words.sort((a, b) => (b.back || 0) - (a.back || 0)),
+    grew,
+  };
+  s.lastPart = k;
+}
+
+function finishSession(s) {
+  s.finished = true;
+  s.paused = false;
+  s.finishedAt = new Date().toISOString();
+  try {
+    s.deeper = deeperWords(s.depthStart, Array.from(new Set(s.items.filter((x) => x.answered).flatMap(idsOf))));
+  } catch (e) {
+    s.deeper = [];
+  }
+}
+
 function next() {
   const s = loadSession();
-  if (!s || s.finished) return { session: publicSession() };
+  if (!s || s.finished || s.paused) return { session: publicSession() };
   const it = s.items[s.pos];
   if (it && !it.answered) return { session: publicSession() };
+  countTime(s);
   s.pos++;
-  if (s.pos >= s.items.length) {
-    s.finished = true;
-    s.finishedAt = new Date().toISOString();
-    try {
-      s.deeper = deeperWords(s);
-    } catch (e) {
-      s.deeper = [];
-    }
-    // Practice history for the Progress screen (days practised, minutes).
-    let hist = [];
-    try {
-      hist = JSON.parse(db.getSetting("today_history") || "[]");
-    } catch (e) {
-      hist = [];
-    }
-    hist.push({ day: s.day, startedAt: s.startedAt, finishedAt: s.finishedAt, answered: s.stats.answered, firstTryRight: s.stats.firstTryRight });
-    db.setSetting("today_history", JSON.stringify(hist.slice(-400)));
-  }
-  saveSession();
-  return { session: publicSession() };
+  advance(s, it ? it.part : 0);
+  return { session: publicSession(s) };
+}
+
+// After leaving a question of part k: the next one, the end of the part, or of the day.
+function advance(s, k) {
+  const nx = s.items[s.pos];
+  if (nx && nx.part === k) return saveSession(s);
+  finishPart(s, k);
+  // A part finished the next morning closes the day before; today starts fresh.
+  const late = s.day !== todayKey() && Date.now() - Date.parse(s.startedAt) > STILL_WORKING_MS;
+  if (!nx || late) finishSession(s);
+  else s.paused = true;
+  saveHistory(s);
+  saveSession(s);
 }
 
 // ------------------------------------------------------------ own sentence on a study sheet
@@ -1156,37 +1743,54 @@ function reminderDue(now = new Date()) {
   if (!s.reminderEnabled) return null;
   if (now.getHours() < s.reminderHour) return null;
   if (db.getSetting("today_reminder_last") === todayKey(now)) return null;
-  const cur = loadSession();
-  if (cur && cur.finished) return null;
-  const q = buildQueue();
-  if (!q.items.length) return null;
+  if (practiceWeek().doneToday) return null;
+  const cur = loadKind("daily");
+  const parts = cur ? publicParts(cur) : outline(plan.daily(gather()));
+  const left = parts.filter((p) => !p.done && p.cards + p.questions + (p.text ? 1 : 0) > 0);
+  if (!left.length || (cur && cur.finished)) return null;
   db.setSetting("today_reminder_last", todayKey(now));
-  const pl = (n, one, many) => `${n} ${n === 1 ? one : many}`;
-  const what =
-    q.reviews && q.newWords
-      ? `${pl(q.reviews, "word", "words")} due and ${q.newWords} new`
-      : q.reviews
-      ? `${pl(q.reviews, "word", "words")} due`
-      : `${pl(q.newWords, "new word", "new words")} ready`;
-  return `${what} — about ${pl(q.minutes, "minute", "minutes")}`;
+  const p = left[0];
+  const n = p.questions + (p.text ? 1 : 0);
+  return `Part ${parts.indexOf(p) + 1} is ready: ${n} ${n === 1 ? "question" : "questions"}, about ${p.minutes} ${p.minutes === 1 ? "minute" : "minutes"}`;
 }
 
 // v30: words taken out of the learning plan leave today's practice too (the
 // questions not answered yet). Answered ones stay in today's summary.
 function dropWords(wordIds) {
-  const s = loadSession();
-  if (!s || s.finished || !wordIds || !wordIds.length) return;
+  if (!wordIds || !wordIds.length) return;
   const gone = new Set(wordIds);
-  const keep = s.items.filter((it, i) => i < s.pos || it.answered || !gone.has(it.wordId));
-  if (keep.length === s.items.length) return;
-  s.items = keep;
-  if (!s.items.length) {
-    session = null;
-    db.setSetting(SESSION_KEY, "null");
-    return;
+  for (const kind of ["daily", "extra"]) {
+    const s = loadKind(kind);
+    if (!s || s.finished) continue;
+    const cur = s.items[s.pos];
+    const keep = s.items.filter((it, i) => {
+      if (i < s.pos || it.answered) return true;
+      if (it.type !== "write_text") return !gone.has(it.wordId);
+      it.words = it.words.filter((w) => !gone.has(w.id));
+      it.need = Math.min(it.need, it.words.length);
+      return it.words.length > 0;
+    });
+    if (keep.length === s.items.length) {
+      saveSession(s);
+      continue;
+    }
+    s.items = keep;
+    s.parts.forEach((p, i) => {
+      p.planned = planned(keep, i);
+      p.cards = keep.filter((it) => it.part === i && it.type === "intro").length;
+      if (!keep.some((it) => it.type === "write_text" && it.part === i)) p.text = false;
+    });
+    if (!keep.length) {
+      sessions[kind] = null;
+      db.setSetting(KEY_OF[kind], "null");
+    } else if (!s.paused && cur && !keep.includes(cur)) {
+      // the open question is gone: go on with the next one, or end its part
+      if (s.pos > 0) advance(s, s.items[s.pos - 1].part);
+      else saveSession(s);
+      resolveWaiting(s);
+      saveSession(s);
+    } else saveSession(s);
   }
-  if (s.pos >= s.items.length) s.pos = s.items.length - 1; // the last answered item; "Next" finishes
-  saveSession();
 }
 
 module.exports = {
@@ -1199,8 +1803,28 @@ module.exports = {
   answer,
   saveDraft,
   next,
+  skipListening,
+  otherSituation,
+  prepare,
+  markWaitingTexts,
+  markedTexts,
   reminderDue,
   markOwnSentence,
   itemAudio,
-  _internal: { buildQueue, taskFor, clozeFor, cueFor, infoFor, norm, levenshtein, makeItem, valueScore, resetSession: () => (session = null), setAudioAvailable: (v) => (audioAvailable = v) },
+  _internal: {
+    gather,
+    buildDaily,
+    clozeFor,
+    cueFor,
+    infoFor,
+    norm,
+    levenshtein,
+    makeItem,
+    sentencesOf,
+    pickSentence,
+    wrongOptions,
+    valueScore,
+    resetSession: () => (sessions = { daily: null, extra: null, loaded: false }),
+    setAudioAvailable: (v) => (audioAvailable = v),
+  },
 };

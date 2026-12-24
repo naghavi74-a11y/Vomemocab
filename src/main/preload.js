@@ -41,7 +41,11 @@ contextBridge.exposeInMainWorld("api", {
 
   // today (daily practice)
   todaySummary: () => ipcRenderer.invoke("today:summary"),
-  todayStart: (opts) => ipcRenderer.invoke("today:start", opts || {}),
+  todayStart: () => ipcRenderer.invoke("today:start"),
+  todayPrepare: () => ipcRenderer.invoke("today:prepare"),
+  todayMarkedTexts: () => ipcRenderer.invoke("today:markedTexts"),
+  todaySkipListening: () => ipcRenderer.invoke("today:skipListening"),
+  todayOtherSituation: () => ipcRenderer.invoke("today:otherSituation"),
   todayAnswer: (payload) => ipcRenderer.invoke("today:answer", payload),
   todayDraft: (payload) => ipcRenderer.invoke("today:draft", payload),
   langInfo: () => ipcRenderer.invoke("lang:info"),

@@ -85,7 +85,7 @@ h2 { font-weight: 600; letter-spacing: 0; }
 .tp-card > .tp-sea { margin: 0; }
 
 /* ---- inner boxes: soft outline; selected = ink outline on a sun tint ---- */
-.tp-stage, .source-card, .size-btn, .wd-ses, .ex-toggle, .depth-check, .today-exam, .wd-sessions .wd-ses, .ex-stats div,
+.tp-part, .source-card, .size-btn, .wd-ses, .ex-toggle, .depth-check, .today-exam, .wd-sessions .wd-ses, .ex-stats div,
 input[type="text"], input[type="number"], input[type="search"], select, textarea, .ex-plan-empty {
   --pb: var(--px-soft);
   border: 0 !important; border-radius: 0 !important;
@@ -152,6 +152,11 @@ kbd { border: 0 !important; background: rgba(23, 33, 58, 0.12) !important; paddi
   background-size: 32px 12px; image-rendering: pixelated; }
 .tp-sea .sea-band { display: none !important; }
 .tp-bar { border-radius: 0 !important; clip-path: var(--notch4); }
+
+.tp-part.now { --pb: var(--px-ink); }
+.tp-part.done { background: #F4FBF8; }
+.tp-part-ok, .today-part, .pt-next strong { font-family: var(--pixel); letter-spacing: 0.2px; }
+.tp-part-new, .today-tofix { clip-path: var(--notch); }
 
 /* ---- bars: chunky segments ---- */
 .wd-bar, .wd-sk-track, .mastery-bar, .pg-sk-track { height: 10px !important; border-radius: 0 !important; background: repeating-linear-gradient(90deg, #E3E9F0 0 6px, transparent 6px 8px) !important; }

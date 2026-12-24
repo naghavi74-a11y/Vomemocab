@@ -16,6 +16,10 @@
 //    × how durable the memory is), so the Words screen shows real retention.
 //  - "Mastered" = recall AND use both strong, each having survived a gap of at
 //    least 30 days.
+//  - v37: the daily practice follows ONE schedule per word (wordPlan), built from
+//    all its answers whatever the skill. Before, a word was due when ANY skill
+//    was, but was then asked another skill, so it stayed due and came back
+//    every day. The skills still decide WHICH question a due word gets.
 
 const fsrs = require("./fsrs");
 const db = require("./db");
@@ -159,6 +163,60 @@ function replay(word, events) {
     }));
 }
 
+// ------------------------------------------------------------ one schedule per word (v37)
+
+// A right answer picked from a list is weaker evidence than a typed one.
+const PICKED = new Set(["today:choose_meaning", "today:choose_word", "today:listen_meaning"]);
+
+/**
+ * When a word comes back in the daily practice. All answers of one day count as
+ * one review, with the worst result. A word met for the first time always comes
+ * back the next day.
+ * @returns {{plan_due:string|null, plan_stability:number|null, plan_last:string|null}}
+ */
+function wordPlan(word, events) {
+  let card = null;
+  let last = null;
+  let interval = 0;
+  try {
+    const prior = word.prior_json ? JSON.parse(word.prior_json) : null;
+    if (prior && prior.stability) {
+      card = { stability: prior.stability, difficulty: prior.difficulty };
+      last = prior.date;
+      interval = fsrs.intervalFor(prior.stability);
+    }
+  } catch (e) {
+    card = null;
+  }
+  const days = new Map();
+  for (const e of events) {
+    if (e.voided || skillForEvent(e) === "spelling") continue; // spelling is measured next to another answer
+    let r = ratingForEvent(e);
+    if (r > 2 && PICKED.has(e.question_type)) r = 2;
+    const k = dayKey(e.created_at);
+    const cur = days.get(k);
+    if (!cur) days.set(k, { time: e.created_at, rating: r });
+    else cur.rating = Math.min(cur.rating, r);
+  }
+  const ordered = Array.from(days.values()).sort((a, b) => String(a.time).localeCompare(String(b.time)));
+  for (const d of ordered) {
+    const first = !card;
+    const elapsed = last ? Math.max(0, dayNumber(d.time) - dayNumber(last)) : 0;
+    const res = fsrs.review(card, elapsed, d.rating);
+    card = { stability: res.stability, difficulty: res.difficulty };
+    interval = first ? 1 : res.interval;
+    last = d.time;
+  }
+  if (!card) return { plan_due: null, plan_stability: null, plan_last: null };
+  return { plan_due: dueDate(last, interval), plan_stability: card.stability, plan_last: new Date(last).toISOString() };
+}
+
+/** 0–1: how likely the word is remembered now, from its own schedule. */
+function planRecall(word, now = Date.now()) {
+  if (!word.plan_last || !word.plan_stability) return 0;
+  return fsrs.retrievability((now - new Date(word.plan_last).getTime()) / DAY_MS, word.plan_stability);
+}
+
 // ------------------------------------------------------------ status
 
 /** 0–100: predicted recall now × how durable the memory is. Falls with time. */
@@ -225,7 +283,7 @@ function wordStatus(word, rows, now = Date.now()) {
   else if (score >= STRONG) state = "learned";
   else if (score >= 40) state = "partially_learned";
   else state = "learning";
-  const due = rows.map((r) => r.due).filter(Boolean).sort()[0] || null;
+  const due = word.plan_due || rows.map((r) => r.due).filter(Boolean).sort()[0] || null;
   return { mastery_score: score, state, next_review_date: due };
 }
 
@@ -262,11 +320,13 @@ function skillsByWord() {
 function recomputeWord(wordId) {
   const word = db.getWordById(wordId);
   if (!word) return null;
-  const rows = replay(word, db.getWordEventsChrono(wordId));
+  const events = db.getWordEventsChrono(wordId);
+  const rows = replay(word, events);
   db.replaceSkills(wordId, rows);
-  const status = wordStatus(word, rows);
+  const plan = wordPlan(word, events);
+  const status = wordStatus({ ...word, ...plan }, rows);
   const lastReview = rows.map((r) => r.last_review).sort().pop();
-  return db.updateWord(wordId, { ...status, ...(lastReview ? { last_reviewed: lastReview } : {}) });
+  return db.updateWord(wordId, { ...status, ...plan, ...(lastReview ? { last_reviewed: lastReview } : {}) });
 }
 
 let lastRefresh = 0;
@@ -283,6 +343,12 @@ function refreshStatuses(force = false) {
   h.exec("BEGIN");
   try {
     for (const w of db.getAllWords()) {
+      if (!w.plan_due && (skills[w.id] || []).length) {
+        // practised before v37 (or an older backup): work out its schedule once
+        const plan = wordPlan(w, db.getWordEventsChrono(w.id));
+        db.updateWord(w.id, plan);
+        Object.assign(w, plan);
+      }
       const s = wordStatus(w, skills[w.id] || [], now);
       if (s.mastery_score !== w.mastery_score || s.state !== w.state || s.next_review_date !== w.next_review_date) {
         db.updateWord(w.id, s);
@@ -354,6 +420,8 @@ module.exports = {
   skillForEvent,
   ratingForVerdict,
   replay,
+  wordPlan,
+  planRecall,
   skillStrength,
   wordStatus,
   describeSkills,
