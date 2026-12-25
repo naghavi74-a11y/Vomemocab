@@ -79,20 +79,25 @@ const SCHEMA = () => ({
   additionalProperties: false,
 });
 
+let marked = null; // (when only the second check failed, the first answer is used again)
 /** Mark several texts with one request (and one for the second check). */
 async function markAgain(list) {
-  const data = await ai.callJson({
+  const key = list.map((x) => x.text).join("\n\n");
+  const data = marked && marked.key === key ? marked.data : await ai.callJson({
     feature: "writing",
     system: writing.system("mistakes_again"),
     user: list.map((x, i) => `TEXT ${i + 1}${x.word ? ` (target word: ${x.word})` : ""}\n${x.text}`).join("\n\n"),
     schema: SCHEMA(),
     maxTokens: 8000,
   });
+  marked = null;
   const found = (i) => ((data && data.texts) || []).find((x) => Number(x.n) === i + 1);
   const ready = list.filter((_, i) => found(i));
   if (!ready.length) throw new Error("The AI's answer could not be read.");
+  marked = { key, data };
   const checks = await writing.check(ready.map((x) => ({ text: x.text, mistakes: found(list.indexOf(x)).mistakes, source: x.source, at: x.at, not: refused(x.rows || []) })));
   if (checks.some((c) => !c.ok)) throw new Error("The second check was not possible.");
+  marked = null;
   return ready.map((x, i) => ({ x, check: checks[i] }));
 }
 

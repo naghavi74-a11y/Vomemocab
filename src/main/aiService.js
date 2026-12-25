@@ -86,7 +86,7 @@ async function resolveFor(providerId, baseUrlOverride, feature) {
   if (isAccount(providerId)) {
     const a = await account.aiAccess();
     const provider = { id: "vomemocab", label: "Vomemocab AI", shortLabel: "Vomemocab AI", kind: a.kind, jsonMode: a.jsonMode, fallbackModels: [] };
-    return { provider, driver: driverFor(provider), apiKey: a.token, baseURL: a.baseURL, headers: feature ? { "x-vm-feature": feature } : undefined, model: a.model, isAccount: true };
+    return { provider, driver: driverFor(provider), apiKey: a.token, baseURL: a.baseURL, headers: { "x-vm-wait": "1", ...(feature ? { "x-vm-feature": feature } : {}) }, model: a.model, isAccount: true };
   }
   return Object.assign(resolve(providerId, baseUrlOverride), { model: config.modelId });
 }

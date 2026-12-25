@@ -2,6 +2,7 @@
 
 const Anthropic = require("@anthropic-ai/sdk").default || require("@anthropic-ai/sdk");
 const logger = require("../logger");
+const patientFetch = require("./patientFetch");
 
 function makeClient({ apiKey, baseURL, headers }) {
   // v31: the phone app (PWA) talks to the AI service straight from the page.
@@ -9,6 +10,7 @@ function makeClient({ apiKey, baseURL, headers }) {
   const opts = { apiKey, maxRetries: 1, dangerouslyAllowBrowser: typeof window !== "undefined" };
   if (baseURL) opts.baseURL = baseURL;
   if (headers) opts.defaultHeaders = headers;
+  if (headers && headers["x-vm-wait"]) opts.fetch = patientFetch;
   return new Anthropic(opts);
 }
 

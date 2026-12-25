@@ -4,12 +4,13 @@
 
 const OpenAI = require("openai").default || require("openai");
 const logger = require("../logger");
+const patientFetch = require("./patientFetch");
 
 function makeClient({ apiKey, baseURL, headers }) {
   // maxRetries: 0 — we do our own fallback logic and want real errors fast,
   // not silent multi-minute retry loops.
   // v31: the phone app (PWA) talks to the AI service straight from the page.
-  return new OpenAI({ apiKey, baseURL, timeout: 120000, maxRetries: 0, defaultHeaders: headers, dangerouslyAllowBrowser: typeof window !== "undefined" });
+  return new OpenAI({ apiKey, baseURL, ...(headers && headers["x-vm-wait"] ? { fetch: patientFetch } : {}), timeout: 120000, maxRetries: 0, defaultHeaders: headers, dangerouslyAllowBrowser: typeof window !== "undefined" });
 }
 
 // Models that can never power this app (image/audio/video/embedding etc.) are
