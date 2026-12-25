@@ -283,7 +283,7 @@
       <div class="adm-what">
         <strong>${esc(k.model || shortName(k.provider)).replace(/\//g, "/<wbr>")}</strong>
         <span class="muted">${esc(shortName(k.provider))} · …${esc(k.last4)}${k.model ? ` · ${k.usedToday} answer${k.usedToday === 1 ? "" : "s"} today` : ""}</span>
-        ${k.marks ? `<span class="muted">For marking what people write. Other requests use it only when the other keys fail.</span>` : ""}
+        ${k.marks ? `<div class="muted">For marking what people write. Other requests use it only when the other keys fail.</div>` : ""}
       </div>
       <span class="adm-pill ${tone}">${text}</span>
       <div class="adm-move" ${n === 1 ? "hidden" : ""}>
