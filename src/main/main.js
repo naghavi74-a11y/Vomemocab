@@ -61,6 +61,7 @@ const prompts = require("./prompts");
 const capture = require("./capture");
 const tray = require("./tray");
 const mistakes = require("./mistakes");
+const recheck = require("./recheck");
 const examConfig = require("./examConfig");
 const examEngine = require("./examEngine");
 const examPlanner = require("./examPlanner");
@@ -175,7 +176,11 @@ ai.setBusyListener((n) => broadcast("ai:busy", { busy: n > 0, count: n }));
 async function pollConnection(deep = false) {
   const status = await ai.checkConnection(deep);
   broadcast("connection:status", status);
-  if (status.connected) markTexts().catch((e) => logger.warn("today", `A saved text could not be marked: ${e.message}`));
+  if (status.connected)
+    markTexts()
+      .catch((e) => logger.warn("today", `A saved text could not be marked: ${e.message}`))
+      .then(() => recheck.step())
+      .then((changed) => changed && broadcast("mistakes:changed"));
   return status;
 }
 
@@ -528,31 +533,25 @@ function startExamGrading(examId, answers) {
             });
             // v22: mistakes not about the target words -> "New mistakes".
             try {
-              r.otherIssues = mistakes.record({
+              if (r.check) r.otherIssues = mistakes.record({
                 source: "exam",
-                sentence: String(answer || ""),
-                issues: r.otherIssues,
+                text: String(answer || "").trim(),
+                check: r.check,
                 focusErrors: (r.wordResults || []).filter((x) => x.verdict !== "correct").length,
               }).issues;
             } catch (e) {
               logger.warn("mistakes", `Could not save writing mistakes: ${e.message}`);
             }
+            delete r.check;
           } else if (q.wordId != null) {
             applyToWord({ wordId: q.wordId, verdict: r.verdict, difficulty: q.difficulty, errorType: r.errorType, examId, q, questionIndex: r.questionIndex, answer, result: r, modelUsed, touched });
           }
 
           // Mistake-pattern memory.
-          if (r.verdict !== "correct" && r.patternKey) {
-            db.recordPatternMistake({
-              key: r.patternKey,
-              rule: r.patternRule || (q.meta && q.meta.rule) || "",
-              word: q.section === "writing" ? "" : q.word,
-              exampleWrong: q.section === "mcq" || (q.section === "definitions" && q.options && q.options.length) ? answer : q.section === "error_correction" ? q.meta.errorText : "",
-              exampleRight: q.section === "error_correction" ? q.meta.correction : q.section === "mcq" || (q.section === "definitions" && q.options && q.options.length) ? q.answerKey : "",
-            });
-          } else if (r.verdict === "correct" && q.section === "error_correction" && q.meta && q.meta.patternKey) {
-            db.recordPatternSuccess(q.meta.patternKey);
-          }
+          const pattern = examEngine.patternOf(q, r, answer);
+          r.patternKey = pattern && r.verdict !== "correct" ? pattern.key : "";
+          if (r.patternKey) db.recordPatternMistake(pattern);
+          else if (pattern && q.section === "error_correction") db.recordPatternSuccess(pattern.key);
         });
       } else {
         // Legacy flat-format exam.
@@ -904,6 +903,7 @@ function registerIpcHandlers() {
   };
   ipcMain.handle("mistakes:overview", () => mistakes.overview());
   ipcMain.handle("mistakes:dismiss", (_evt, id) => mistakes.dismiss(id));
+  ipcMain.handle("mistakes:closeReport", () => recheck.closeReport());
   ipcMain.handle("mistakes:analyse", () => aiJob("mistakes", "Analysing your mistakes", () => mistakes.analyse()));
   ipcMain.handle("mistakes:makeSheet", (_evt, topicId) => aiJob("mistakes", "Writing a study sheet for a mistake topic", () => mistakes.makeSheet(topicId)));
   ipcMain.handle("mistakes:getSheet", (_evt, topicId) => mistakes.getSheet(topicId));

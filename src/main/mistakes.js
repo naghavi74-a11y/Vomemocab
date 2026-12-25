@@ -5,12 +5,13 @@
 // was built to test (its "focus") for the word's memory. Everything else it
 // finds is kept here, apart from the word mistakes:
 //   - kind "general": grammar, structure, another word chosen badly, spelling…
-//     each with a category, a rule and a TOPIC (a short general title such as
-//     'Missing "the" before a specific noun') that groups the same mistake
-//     across sentences;
+//     each with its own rule and a TOPIC from the fixed list in topics.js, which
+//     groups the same kind of mistake across sentences;
 //   - kind "word": something else wrong with the TESTED word, outside today's
 //     focus. It does not change today's mark; the next sentence question on
 //     that word focuses on it (see focusFor).
+// v39: only mistakes that passed the second check are saved (writing.js), and a
+// sentence is always used with its other mistakes corrected.
 //
 // Topics are practised in the "Fix my mistakes" exam (successive relearning):
 // a topic counts as FIXED after a good result on 3 different days; it reopens
@@ -19,6 +20,9 @@
 const db = require("./db");
 const ai = require("./aiService");
 const prompts = require("./prompts");
+const topics = require("./topics");
+const writing = require("./writing");
+const logger = require("./logger");
 
 const CATEGORIES = [
   ["articles", "Articles (a, an, the)"],
@@ -35,8 +39,8 @@ const CATEGORIES = [
   ["punctuation", "Punctuation"],
   ["other_grammar", "Other grammar"],
 ];
-const CATEGORY_IDS = CATEGORIES.map((c) => c[0]);
 const CATEGORY_LABEL = Object.fromEntries(CATEGORIES);
+const categoryLabel = (id) => (id === "articles" && require("./lang").active() === "de" ? "Articles (der, die, das)" : CATEGORY_LABEL[id] || id);
 
 // What a sentence question can check about the tested word.
 const ASPECTS = {
@@ -53,10 +57,10 @@ const AUTO_ANALYSE_EVERY = 10;
 
 // ------------------------------------------------------------ storage
 
-let ready = false;
+let ready = null;
 function h() {
   const d = db.handle();
-  if (!ready) {
+  if (ready !== d) {
     d.exec(`
       CREATE TABLE IF NOT EXISTS found_mistakes (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -100,7 +104,11 @@ function h() {
         errors INTEGER NOT NULL
       );
     `);
-    ready = true;
+    const cols = d.prepare(`PRAGMA table_info(found_mistakes)`).all().map((c) => c.name);
+    // v39: which checked text the entry is from, and where in it.
+    if (!cols.includes("text_id")) d.exec("ALTER TABLE found_mistakes ADD COLUMN text_id INTEGER");
+    if (!cols.includes("start")) d.exec("ALTER TABLE found_mistakes ADD COLUMN start INTEGER");
+    ready = d;
   }
   return d;
 }
@@ -117,128 +125,69 @@ function addDays(n) {
   d.setDate(d.getDate() + n);
   return dayKey(d);
 }
-function topicKey(title) {
-  return String(title || "")
-    .toLowerCase()
-    .replace(/[“”"'‘’]/g, "")
-    .replace(/[.:;!?]+$/g, "")
-    .replace(/\s+/g, " ")
-    .trim();
-}
-// In a long text, keep just the sentence that holds the mistake.
-function sentenceFor(text, wrong) {
-  const t = String(text || "").replace(/\s+/g, " ").trim();
-  if (t.length <= 320 || !wrong) return t;
-  const parts = t.match(/[^.!?]+[.!?]*/g) || [t];
-  const w = String(wrong).toLowerCase();
-  return (parts.find((x) => x.toLowerCase().includes(w)) || parts[0]).trim();
-}
 function countWords(text) {
   return (String(text || "").match(/[A-Za-z][A-Za-z'’-]*/g) || []).length;
 }
 const clip = (s, n) => String(s == null ? "" : s).trim().slice(0, n);
 
-// ------------------------------------------------------------ what the marking AI needs
-
-/** The JSON Schema of "other mistakes" that every marking call asks for. */
-function issueSchema(desc) {
-  return {
-    type: "array",
-    description: desc || "every mistake in the learner's text that is NOT about the target word(s); empty array if none",
-    items: {
-      type: "object",
-      properties: {
-        wrong: { type: "string", description: "the wrong words exactly as the learner wrote them" },
-        right: { type: "string", description: "the corrected words" },
-        rule: { type: "string", description: "the rule behind it, one short sentence to the learner" },
-        category: { type: "string", enum: CATEGORY_IDS },
-        topic: { type: "string", description: "a short GENERAL title of the rule that groups the same mistake in other sentences; copy a known topic title exactly when one fits" },
-        newWord: { type: "string", description: "word_choice only: the word or phrase the learner needed; otherwise empty" },
-      },
-      required: ["wrong", "right", "rule", "category", "topic", "newWord"],
-      additionalProperties: false,
-    },
-  };
-}
-
-/** One paragraph for the marking prompt's user message: the learner's known topics. */
-function knownTopicsText(limit = 30) {
-  const rows = h()
-    .prepare(`SELECT title FROM mistake_topics ORDER BY CASE status WHEN 'open' THEN 0 ELSE 1 END, id DESC LIMIT ?`)
-    .all(limit);
-  if (!rows.length) return "Known mistake topics for this learner: none yet.";
-  return `Known mistake topics for this learner (reuse the exact title when a mistake fits one):\n${rows.map((r) => `- ${r.title}`).join("\n")}`;
-}
-
-function cleanIssues(list) {
-  return (Array.isArray(list) ? list : [])
-    .map((x) => ({
-      wrong: clip(x && x.wrong, 200),
-      right: clip(x && x.right, 200),
-      rule: clip(x && x.rule, 400),
-      category: CATEGORY_IDS.includes(x && x.category) ? x.category : "other_grammar",
-      topic: clip(x && x.topic, 90),
-      newWord: clip(x && x.newWord, 60),
-    }))
-    .filter((x) => x.wrong && x.right && x.wrong.toLowerCase() !== x.right.toLowerCase())
-    .map((x) => ({ ...x, topic: x.topic || CATEGORY_LABEL[x.category], categoryLabel: CATEGORY_LABEL[x.category], newWord: x.category === "word_choice" ? x.newWord : "" }));
-}
-
-function cleanWordIssues(list) {
-  return (Array.isArray(list) ? list : [])
-    .map((x) => {
-      const aspect = ASPECT_IDS.includes(x && x.aspect) ? x.aspect : "form";
-      return { aspect, aspectLabel: ASPECTS[aspect], note: clip(x && x.note, 400) };
-    })
-    .filter((x) => x.note);
-}
-
 // ------------------------------------------------------------ recording
 
-function ensureTopic(title, category, rule) {
+/** One entry as the pages show it. */
+function shown(e) {
+  const t = topics.get(e.topic) || topics.get("other");
+  return { wrong: e.wrong, right: e.right, rule: e.rule || t.rule, category: t.category, categoryLabel: categoryLabel(t.category), topic: t.title, newWord: e.newWord || "" };
+}
+
+function ensureTopic(id) {
   const d = h();
-  const key = topicKey(title);
-  if (!key) return null;
-  const row = d.prepare(`SELECT * FROM mistake_topics WHERE topic_key = ?`).get(key);
-  if (!row) {
-    d.prepare(`INSERT INTO mistake_topics (topic_key, title, category, rule, created_at) VALUES (?, ?, ?, ?, ?)`).run(key, title.trim(), category, rule || "", nowIso());
-    return key;
-  }
-  if (row.status === "fixed") {
+  const t = topics.get(id) || topics.get("other");
+  const row = d.prepare(`SELECT * FROM mistake_topics WHERE topic_key = ?`).get(t.id);
+  if (!row) d.prepare(`INSERT INTO mistake_topics (topic_key, title, category, rule, created_at) VALUES (?, ?, ?, ?, ?)`).run(t.id, t.title, t.category, t.rule, nowIso());
+  else if (row.status === "fixed") {
     // The mistake is back in real writing: practise the topic again.
     d.prepare(`UPDATE mistake_topics SET status = 'open', fix_days = '[]', due = NULL, fixed_at = NULL, reopened = reopened + 1 WHERE id = ?`).run(row.id);
   }
-  if (rule && !row.rule) d.prepare(`UPDATE mistake_topics SET rule = ? WHERE id = ?`).run(rule, row.id);
-  return key;
+  return t;
 }
 
 /**
- * Save what one marking found.
- * @param {{source:string, sentence:string, corrected?:string, wordId?:number, word?:string,
- *          issues?:any[], wordIssues?:any[], focusErrors?:number}} p
- * @returns {{saved:number, issues:any[], wordIssues:any[]}}
+ * Save the checked mistakes of one text (see writing.check).
+ * @param {{source:string, text:string, check:{ok:boolean,id:number,edits:any[]}, focus?:string[], wordId?:number, word?:string, focusErrors?:number, at?:string, quiet?:boolean}} p
+ *   focus: the aspects of the tested word that decided its mark; other mistakes
+ *   with that word become "word" entries.
+ * @returns {{issues:any[], wordIssues:any[]}} what the result page shows
  */
 function record(p) {
+  const c = p.check;
+  if (!c.ok) {
+    writing.later({ text: p.text, source: p.source, wordId: p.wordId, word: p.word, at: p.at });
+    return { issues: [], wordIssues: [] };
+  }
   const d = h();
-  const issues = cleanIssues(p.issues);
-  const wordIssues = cleanWordIssues(p.wordIssues);
-  const t = nowIso();
+  const at = p.at || nowIso();
+  const isWord = (e) => !!(e.word && p.word && e.word.toLowerCase() === p.word.toLowerCase());
+  const general = c.edits.filter((e) => !e.word);
+  const about = p.wordId ? c.edits.filter((e) => isWord(e) && !(p.focus || []).includes(e.aspect)) : [];
+  const wordIssues = about.map((e) => ({ aspect: e.aspect, aspectLabel: ASPECTS[e.aspect] || e.aspect, note: writing.line(e) }));
+  // The same text again: its mistakes are saved already.
+  if (c.id && d.prepare(`SELECT 1 FROM found_mistakes WHERE text_id = ?`).get(c.id)) return { issues: general.map(shown), wordIssues };
   const ins = d.prepare(
-    `INSERT INTO found_mistakes (kind, category, topic_key, wrong_part, fix_part, rule, sentence, corrected, word_id, word, new_word, source, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    `INSERT INTO found_mistakes (kind, category, topic_key, wrong_part, fix_part, rule, sentence, corrected, word_id, word, new_word, source, created_at, text_id, start)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   );
-  for (const x of issues) {
-    const key = ensureTopic(x.topic, x.category, x.rule);
-    ins.run("general", x.category, key, x.wrong, x.right, x.rule, clip(sentenceFor(p.sentence, x.wrong), 1500), clip(p.corrected, 1500), p.wordId || null, p.word || null, x.newWord || null, p.source || "", t);
+  const put = (kind, category, key, e, note) => {
+    const s = writing.single(c.text, c.edits, e);
+    ins.run(kind, category, key, e.wrong, e.right, note, clip(s.wrong, 1500), clip(s.right, 1500), p.wordId || null, p.word || null, e.newWord || null, p.source || "", at, c.id, e.start);
+  };
+  for (const e of general) {
+    const t = ensureTopic(e.topic);
+    put("general", t.category, t.id, e, e.rule);
   }
-  for (const x of wordIssues) {
-    if (!p.wordId) continue;
-    ins.run("word", x.aspect, null, "", "", x.note, clip(sentenceFor(p.sentence, p.word), 1500), clip(p.corrected, 1500), p.wordId, p.word || null, null, p.source || "", t);
-  }
-  const words = countWords(p.sentence);
-  if (words) d.prepare(`INSERT INTO writing_log (created_at, source, words, errors) VALUES (?, ?, ?, ?)`).run(t, p.source || "", words, issues.length + wordIssues.length + (p.focusErrors || 0));
-  if (issues.length) maybeAutoAnalyse();
-  return { saved: issues.length + wordIssues.length, issues, wordIssues };
+  about.forEach((e, i) => put("word", e.aspect, null, e, wordIssues[i].note));
+  const words = countWords(c.text);
+  if (words) d.prepare(`INSERT INTO writing_log (created_at, source, words, errors) VALUES (?, ?, ?, ?)`).run(at, p.source || "", words, general.length + about.length + (p.focusErrors || 0));
+  if (general.length && !p.quiet) maybeAutoAnalyse();
+  return { issues: general.map(shown), wordIssues };
 }
 
 /** A focused check on this aspect was right: the earlier note about it is done. */
@@ -306,21 +255,17 @@ function focusBrief(focus, info) {
 }
 
 /** The word's verdict from the focus checks: the meaning decides correct vs wrong. */
-function verdictFromFocus(focus, focusResults, fallback) {
-  const res = Array.isArray(focusResults) ? focusResults : [];
-  if (!res.length) return ["correct", "partial", "incorrect"].includes(fallback) ? fallback : "incorrect";
-  const ok = (a) => {
-    const r = res.find((x) => x && x.aspect === a);
-    return r ? !!r.ok : true;
-  };
-  if (!ok("meaning")) return "incorrect";
-  return focus.every((f) => ok(f.aspect)) ? "correct" : "partial";
+function verdictFromFocus(focus) {
+  if (focus.some((f) => f.aspect === "meaning" && !f.ok)) return "incorrect";
+  return focus.every((f) => f.ok) ? "correct" : "partial";
 }
 
 // ------------------------------------------------------------ overview (the "New mistakes" tab)
 
 function dismiss(id) {
+  const row = h().prepare(`SELECT text_id, start FROM found_mistakes WHERE id = ?`).get(Number(id));
   h().prepare(`UPDATE found_mistakes SET dismissed = 1 WHERE id = ?`).run(Number(id));
+  if (row && row.text_id) writing.dismiss(row.text_id, row.start);
   return { ok: true };
 }
 
@@ -339,12 +284,13 @@ function rate(rows) {
 
 function topicRows(includeFixed = true) {
   const d = h();
-  const topics = d.prepare(`SELECT * FROM mistake_topics`).all();
+  const saved = d.prepare(`SELECT * FROM mistake_topics`).all();
   const all = d.prepare(`SELECT * FROM found_mistakes WHERE kind = 'general' AND dismissed = 0 ORDER BY created_at DESC`).all();
   const now = Date.now();
   const today = dayKey();
-  return topics
+  return saved
     .map((t) => {
+      const std = topics.get(t.topic_key); // the current title and rule
       const ms = all.filter((m) => m.topic_key === t.topic_key);
       const score = ms.reduce((s, m) => s + Math.exp(-(now - Date.parse(m.created_at)) / (21 * 864e5)), 0);
       let fixDays = [];
@@ -355,14 +301,15 @@ function topicRows(includeFixed = true) {
       }
       return {
         id: t.id,
-        title: t.title,
+        key: t.topic_key,
+        title: std ? std.title : t.title,
         category: t.category,
-        categoryLabel: CATEGORY_LABEL[t.category] || t.category,
-        rule: (ms.find((m) => m.rule) || {}).rule || t.rule || "",
+        categoryLabel: categoryLabel(t.category),
+        rule: std ? std.rule : t.rule || "",
         status: t.status,
         count: ms.length,
         lastSeen: ms.length ? ms[0].created_at : null,
-        examples: ms.slice(0, 4).map((m) => ({ id: m.id, wrong: m.wrong_part, right: m.fix_part, sentence: m.sentence, corrected: m.corrected, source: m.source, at: m.created_at })),
+        examples: ms.slice(0, 6).map((m) => ({ id: m.id, wrong: m.wrong_part, right: m.fix_part, rule: m.rule || "", sentence: m.sentence, corrected: m.corrected, source: m.source, at: m.created_at })),
         fixDays: fixDays.length,
         fixNeeded: FIX_DAYS_NEEDED,
         due: t.status === "open" ? t.due || today : null,
@@ -434,14 +381,15 @@ function overview() {
   const last30 = logs.filter((r) => r.created_at >= since(30));
   const prev30 = logs.filter((r) => r.created_at >= since(60) && r.created_at < since(30));
 
-  const cats = CATEGORIES.map(([id, label]) => {
+  const cats = CATEGORIES.map(([id]) => {
+    const label = categoryLabel(id);
     const recent = general.filter((m) => m.category === id && m.created_at >= since(30)).length;
     const before = general.filter((m) => m.category === id && m.created_at >= since(60) && m.created_at < since(30)).length;
     const total = general.filter((m) => m.category === id).length;
     return { id, label, recent, before, total, trend: recent > before ? "up" : recent < before ? "down" : "same" };
   }).filter((c) => c.total > 0);
 
-  const topics = topicRows(true);
+  const rows = topicRows(true);
   let analysis = null;
   try {
     analysis = JSON.parse(db.getSetting("mistakes_analysis") || "null");
@@ -457,16 +405,18 @@ function overview() {
       textsWithErrors30: last30.filter((r) => r.errors > 0).length,
       per100: rate(last30),
       per100Before: rate(prev30),
-      openTopics: topics.filter((t) => t.status === "open").length,
-      fixedTopics: topics.filter((t) => t.status === "fixed").length,
+      openTopics: rows.filter((t) => t.status === "open").length,
+      fixedTopics: rows.filter((t) => t.status === "fixed").length,
     },
     weeks,
     categories: cats,
-    topics,
-    weaknesses: topics.filter((t) => t.status === "open").slice(0, 5).map((t) => t.id),
+    topics: rows,
+    weaknesses: rows.filter((t) => t.status === "open").slice(0, 5).map((t) => t.id),
     words: wordsToPractise(),
     analysis,
     newSinceAnalysis: analysis ? general.filter((m) => m.created_at > analysis.at).length : general.length,
+    waiting: writing.waiting().length,
+    recheck: require("./recheck").status(),
     aiOn: ai.isConfigured(),
   };
 }
@@ -510,12 +460,12 @@ async function analyse() {
   if (!ov.totals.mistakes) return { error: "No mistakes saved yet. They appear here after the AI marks sentences you write." };
   analysing = true;
   try {
-    const topics = ov.topics.filter((t) => t.status === "open").slice(0, 12);
+    const open = ov.topics.filter((t) => t.status === "open").slice(0, 12);
     const user =
       `Mistakes saved: ${ov.totals.mistakes}. Errors per 100 words in the last 30 days: ${ov.totals.per100 ?? "n/a"} (30 days before: ${ov.totals.per100Before ?? "n/a"}).\n\n` +
       `By category (last 30 days / 30 days before / all time):\n${ov.categories.map((c) => `- ${c.label}: ${c.recent} / ${c.before} / ${c.total}`).join("\n")}\n\n` +
       `Open topics, weakest first:\n` +
-      topics
+      open
         .map((t) => `- ${t.title} (${t.count}×, last ${String(t.lastSeen).slice(0, 10)}): ${t.examples.slice(0, 3).map((e) => `"${e.wrong}" → "${e.right}"`).join("; ")}`)
         .join("\n") +
       `\n\nWord-choice notes:\n${ov.words.suggest.slice(0, 10).map((w) => `- ${w.word}: ${w.why}`).join("\n") || "none"}`;
@@ -556,44 +506,79 @@ function maybeAutoAnalyse() {
 
 // ------------------------------------------------------------ topic study sheets
 
+const TEST_ITEM = {
+  type: "object",
+  properties: { sentence: { type: "string" }, wrong: { type: "string" }, right: { type: "string" } },
+  required: ["sentence", "wrong", "right"],
+  additionalProperties: false,
+};
 const SHEET_SCHEMA = {
   type: "object",
   properties: {
     rule: { type: "string", description: "the rule in plain words, 2–4 short sentences" },
-    yourSentences: {
-      type: "array",
-      items: { type: "object", properties: { wrong: { type: "string" }, right: { type: "string" }, why: { type: "string" } }, required: ["wrong", "right", "why"], additionalProperties: false },
-    },
     examples: { type: "array", items: { type: "string" } },
     trap: { type: "string", description: "the usual trap, especially for learners like this one" },
-    selfTest: {
-      type: "array",
-      items: { type: "object", properties: { question: { type: "string" }, answer: { type: "string" } }, required: ["question", "answer"], additionalProperties: false },
-    },
+    test: { type: "array", items: TEST_ITEM },
   },
-  required: ["rule", "yourSentences", "examples", "trap", "selfTest"],
+  required: ["rule", "examples", "trap", "test"],
   additionalProperties: false,
 };
+
+/** The learner's own sentences of a topic, newest first, each with only this mistake left. */
+function ownSentences(topicKey, limit) {
+  const rows = h().prepare(`SELECT * FROM found_mistakes WHERE kind = 'general' AND dismissed = 0 AND topic_key = ? AND text_id IS NOT NULL ORDER BY created_at DESC, id DESC`).all(topicKey);
+  const out = [];
+  for (const m of rows) {
+    const t = writing.byId(m.text_id);
+    const e = t && writing.live(t.edits).find((x) => x.start === m.start);
+    if (!e) continue;
+    const s = writing.single(t.text, t.edits, e);
+    if (s.right.length > 400 || out.some((x) => x.right === s.right && x.e.right === e.right)) continue;
+    out.push({ ...s, e, rule: e.rule || m.rule || (topics.get(topicKey) || {}).rule || "" });
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+
+const mistakeLines = (list) => list.map((x) => `- "${x.e.wrong}" → "${x.e.right}" (${x.rule})`).join("\n");
+
+/** A question with one mistake, from the AI's { sentence, wrong, right }; null if it does not hold together. */
+function madeItem(x) {
+  const sentence = clip(x && x.sentence, 600);
+  const at = writing.places(sentence, x && x.wrong);
+  const right = clip(x && x.right, 200);
+  if (sentence.split(/\s+/).length < 5 || at.length !== 1 || !right || writing.keyOf(sentence.slice(...at[0])) === writing.keyOf(right)) return null;
+  const [a, b] = at[0];
+  return { sentence, head: sentence.slice(0, a), wrong: sentence.slice(a, b), right, tail: sentence.slice(b), answer: sentence.slice(0, a) + right + sentence.slice(b) };
+}
+/** Keep the questions whose mistake is a real one and whose answer has none left. */
+async function onlyGood(items) {
+  if (!items.length) return [];
+  const res = await writing.review(items.flatMap((x) => (x.options ? [{ kind: "gap", sentence: x.sentence, options: x.options, answer: x.answer }] : [{ kind: "part", ...x }]).concat({ kind: "clean", sentence: x.options ? x.sentence.replace(/_{2,}/, x.answer) : x.answer })));
+  const good = items.filter((_, i) => res[2 * i] && res[2 * i].pass && res[2 * i + 1] && res[2 * i + 1].pass);
+  if (good.length < items.length) logger.info("mistakes", `${items.length - good.length} of ${items.length} new questions did not pass the second check and were left out.`);
+  return good;
+}
 
 async function makeSheet(topicId) {
   if (!ai.isConfigured()) return { error: "Connect an AI model in Settings first." };
   const d = h();
-  const t = d.prepare(`SELECT * FROM mistake_topics WHERE id = ?`).get(Number(topicId));
+  const t = topicRows(true).find((x) => x.id === Number(topicId));
   if (!t) return { error: "That topic no longer exists." };
-  const ms = d.prepare(`SELECT * FROM found_mistakes WHERE kind = 'general' AND dismissed = 0 AND topic_key = ? ORDER BY created_at DESC LIMIT 6`).all(t.topic_key);
-  const user =
-    `Topic: ${t.title}\nCategory: ${CATEGORY_LABEL[t.category] || t.category}\nRule as noted when marking: ${t.rule || "(none)"}\n\n` +
-    `The learner's own sentences with this mistake:\n` +
-    ms.map((m) => `- Sentence: ${m.sentence}\n  Wrong part: "${m.wrong_part}" → "${m.fix_part}"`).join("\n");
+  const own = ownSentences(t.key, 6);
+  const user = `Topic: ${t.title}\nCategory: ${t.categoryLabel}\nRule: ${t.rule || "(see the mistakes)"}\n\nMistakes the learner made:\n${mistakeLines(own) || "(none)"}`;
   const data = await ai.callJson({ feature: "mistakes", system: prompts.getPrompt("mistake_sheet"), user, schema: SHEET_SCHEMA, maxTokens: 3000 });
+  if (!data || !clip(data.rule, 10)) throw new Error("The AI returned an empty sheet. Try again, or choose a stronger model.");
+  const examples = (data.examples || []).slice(0, 6).map((x) => clip(x, 300)).filter(Boolean);
+  const clean = examples.length ? await writing.review(examples.map((sentence) => ({ kind: "clean", sentence }))) : [];
+  const test = await onlyGood((data.test || []).slice(0, 6).map(madeItem).filter(Boolean));
   const sheet = {
-    rule: clip(data && data.rule, 1500),
-    yourSentences: ((data && data.yourSentences) || []).slice(0, 6).map((x) => ({ wrong: clip(x.wrong, 400), right: clip(x.right, 400), why: clip(x.why, 400) })),
-    examples: ((data && data.examples) || []).slice(0, 5).map((x) => clip(x, 300)),
-    trap: clip(data && data.trap, 600),
-    selfTest: ((data && data.selfTest) || []).slice(0, 5).map((x) => ({ question: clip(x.question, 400), answer: clip(x.answer, 400) })),
+    rule: clip(data.rule, 1500),
+    yourSentences: own.map((x) => ({ wrong: x.wrong, right: x.right, why: x.rule })),
+    examples: examples.filter((_, i) => clean[i] && clean[i].pass).slice(0, 4),
+    trap: clip(data.trap, 600),
+    selfTest: test.slice(0, 4).map((x) => ({ question: x.sentence, answer: x.answer })),
   };
-  if (!sheet.rule) throw new Error("The AI returned an empty sheet. Try again, or choose a stronger model.");
   const model = ai.getConfig().modelId || "";
   d.prepare(`UPDATE mistake_topics SET sheet_json = ?, sheet_model = ?, sheet_at = ? WHERE id = ?`).run(JSON.stringify(sheet), model, nowIso(), t.id);
   return { ok: true, sheet: { ...sheet, model, at: nowIso(), title: t.title } };
@@ -602,7 +587,7 @@ async function makeSheet(topicId) {
 function getSheet(topicId) {
   const t = h().prepare(`SELECT * FROM mistake_topics WHERE id = ?`).get(Number(topicId));
   if (!t || !t.sheet_json) return { sheet: null };
-  return { sheet: { ...JSON.parse(t.sheet_json), model: t.sheet_model, at: t.sheet_at, title: t.title } };
+  return { sheet: { ...JSON.parse(t.sheet_json), model: t.sheet_model, at: t.sheet_at, title: (topics.get(t.topic_key) || t).title } };
 }
 
 function addWordToInbox(word) {
@@ -615,6 +600,7 @@ function addWordToInbox(word) {
 const FIX_KEY = "fix_exam_session_v1";
 const FIX_HISTORY = "fix_exam_history";
 
+const QUESTIONS_PER_TOPIC = 4;
 const FIX_SCHEMA = {
   type: "object",
   properties: {
@@ -623,17 +609,15 @@ const FIX_SCHEMA = {
       items: {
         type: "object",
         properties: {
-          topic: { type: "string", description: "the topic title exactly as given" },
-          type: { type: "string", enum: ["correct", "choice", "rewrite"] },
-          instruction: { type: "string" },
-          sentence: { type: "string", description: "correct: the sentence with ONE error of this topic; rewrite: the sentence to rewrite; choice: the sentence with a gap shown as ____" },
-          options: { type: "array", items: { type: "string" }, description: "choice only: exactly 4 options; empty otherwise" },
-          answer: { type: "string", description: "correct/rewrite: the full correct sentence; choice: the correct option exactly" },
-          accept: { type: "array", items: { type: "string" }, description: "other fully correct answers" },
-          explanation: { type: "string", description: "the rule applied to this item, to the learner" },
-          ownSentence: { type: "boolean", description: "true when the sentence is the learner's own real sentence" },
+          topic: { type: "string", description: "the topic id exactly as given" },
+          type: { type: "string", enum: ["correct", "choice"] },
+          sentence: { type: "string", description: "correct: the sentence with ONE mistake; choice: the sentence with a gap shown as ____" },
+          wrong: { type: "string", description: "correct: the wrong words, copied exactly from the sentence; choice: empty" },
+          options: { type: "array", items: { type: "string" }, description: "choice: exactly 4 options; correct: empty" },
+          right: { type: "string", description: "correct: what must stand there instead; choice: the correct option exactly" },
+          rule: { type: "string", description: "why it is right, to the learner" },
         },
-        required: ["topic", "type", "instruction", "sentence", "options", "answer", "accept", "explanation", "ownSentence"],
+        required: ["topic", "type", "sentence", "wrong", "options", "right", "rule"],
         additionalProperties: false,
       },
     },
@@ -642,19 +626,17 @@ const FIX_SCHEMA = {
   additionalProperties: false,
 };
 
-const MARK_SCHEMA = {
+const MARK_SCHEMA = () => ({
   type: "object",
-  properties: {
-    verdict: { type: "string", enum: ["correct", "incorrect"] },
-    explanation: { type: "string" },
-  },
-  required: ["verdict", "explanation"],
+  properties: { fixed: { type: "boolean" }, mistakes: writing.mistakeSchema("mistakes that are in the learner's sentence now; empty array if none") },
+  required: ["fixed", "mistakes"],
   additionalProperties: false,
-};
+});
 
 function loadFix() {
   try {
-    return JSON.parse(db.getSetting(FIX_KEY) || "null");
+    const s = JSON.parse(db.getSetting(FIX_KEY) || "null");
+    return s && s.v === 2 ? s : null; // (an exam from before the second check is not continued)
   } catch (e) {
     return null;
   }
@@ -664,8 +646,8 @@ function saveFix(s) {
 }
 
 function fixPlan() {
-  const topics = topicRows(false);
-  const ordered = [...topics.filter((t) => t.isDue), ...topics.filter((t) => !t.isDue)];
+  const open = topicRows(false);
+  const ordered = [...open.filter((t) => t.isDue), ...open.filter((t) => !t.isDue)];
   const fixed = topicRows(true).filter((t) => t.status === "fixed");
   let history = [];
   try {
@@ -673,7 +655,7 @@ function fixPlan() {
   } catch (e) {
     history = [];
   }
-  return { topics: ordered, fixed, suggested: ordered.filter((t) => t.isDue).slice(0, 3).map((t) => t.id), history: history.slice(-20).reverse(), aiOn: ai.isConfigured(), session: publicFix(loadFix()) };
+  return { topics: ordered, fixed, suggested: ordered.filter((t) => t.isDue).slice(0, 3).map((t) => t.id), history: history.slice(-20).reverse().map(({ items, ...x }) => x), aiOn: ai.isConfigured(), session: publicFix(loadFix()) };
 }
 
 function publicFix(s) {
@@ -705,61 +687,83 @@ function publicFix(s) {
   };
 }
 
-async function fixStart(topicIds) {
-  if (!ai.isConfigured()) return { error: "Connect an AI model in Settings first." };
-  const d = h();
-  const ids = (Array.isArray(topicIds) ? topicIds : []).map(Number).filter(Boolean).slice(0, 3);
-  if (!ids.length) return { error: "Choose 1–3 topics to practise." };
-  const topics = ids.map((id) => d.prepare(`SELECT * FROM mistake_topics WHERE id = ?`).get(id)).filter(Boolean);
-  if (!topics.length) return { error: "Those topics no longer exist." };
-  const blocks = topics.map((t) => {
-    const ms = d.prepare(`SELECT * FROM found_mistakes WHERE kind = 'general' AND dismissed = 0 AND topic_key = ? ORDER BY created_at DESC LIMIT 4`).all(t.topic_key);
-    return (
-      `TOPIC: ${t.title}\nCategory: ${CATEGORY_LABEL[t.category] || t.category}\nRule: ${t.rule || (ms[0] && ms[0].rule) || ""}\n` +
-      `The learner's own wrong sentences:\n${ms.map((m) => `- ${m.sentence}  (wrong part: "${m.wrong_part}" → "${m.fix_part}")`).join("\n")}`
-    );
-  });
+/** A choice question from the AI; null if it does not hold together. */
+function madeChoice(x) {
+  const sentence = clip(x.sentence, 600).replace(/_{2,}/g, "____");
+  const options = (x.options || []).map((o) => clip(o, 120)).filter(Boolean);
+  const answer = options.find((o) => o === clip(x.right, 120));
+  const different = new Set(options.map((o) => writing.keyOf(o).toLowerCase())).size === options.length;
+  return (sentence.match(/____/g) || []).length === 1 && options.length === 4 && different && answer ? { sentence, options, answer } : null;
+}
+
+async function newQuestions(list) {
+  const blocks = list.map((t) => `TOPIC ${t.key}: ${t.title}\nRule: ${t.rule || "(see the mistakes)"}\nMistakes the learner made:\n${mistakeLines(ownSentences(t.key, 4)) || "(none)"}`);
   const data = await ai.callJson({
     feature: "mistakes",
     system: prompts.getPrompt("mistake_fix_exam"),
-    user: `Write the items for these ${topics.length} topic(s).\n\n${blocks.join("\n\n")}`,
+    user: `Write the questions for ${list.length === 1 ? "this topic" : `these ${list.length} topics`}.\n\n${blocks.join("\n\n")}`,
     schema: FIX_SCHEMA,
     maxTokens: 6000,
   });
-  const byKey = Object.fromEntries(topics.map((t) => [topicKey(t.title), t]));
-  let n = 0;
-  const items = ((data && data.items) || [])
+  const made = ((data && data.items) || [])
     .map((x) => {
-      const t = byKey[topicKey(x.topic)] || (topics.length === 1 ? topics[0] : null);
-      if (!t) return null;
-      const type = ["correct", "choice", "rewrite"].includes(x.type) ? x.type : "correct";
-      const options = type === "choice" ? (x.options || []).map((o) => clip(o, 200)).filter(Boolean) : [];
-      if (type === "choice" && (options.length < 2 || !options.includes(clip(x.answer, 200)))) return null;
-      if (!clip(x.sentence, 10) || !clip(x.answer, 10)) return null;
-      return {
-        id: `f${++n}`,
-        topicId: t.id,
-        type,
-        instruction: clip(x.instruction, 300) || (type === "correct" ? "This sentence has one mistake. Write it correctly." : type === "rewrite" ? "Rewrite the sentence correctly." : "Choose the right option."),
-        sentence: clip(x.sentence, 600),
-        options,
-        answer: clip(x.answer, 600),
-        accept: (x.accept || []).map((a) => clip(a, 600)).filter(Boolean),
-        explanation: clip(x.explanation, 800),
-        ownSentence: !!x.ownSentence,
-        attempts: [],
-      };
+      const t = list.find((y) => y.key === String((x && x.topic) || "").trim()) || (list.length === 1 ? list[0] : null);
+      const q = t && (x.type === "choice" ? madeChoice(x) : madeItem(x));
+      return q ? { ...q, topicId: t.id, type: x.type === "choice" ? "choice" : "correct", rule: clip(x.rule, 500) } : null;
     })
     .filter(Boolean);
-  if (items.length < topics.length) throw new Error("The AI wrote too few usable questions. Try again, or choose a stronger model.");
+  return onlyGood(made);
+}
+
+async function fixStart(topicIds) {
+  if (!ai.isConfigured()) return { error: "Connect an AI model in Settings first." };
+  const ids = (Array.isArray(topicIds) ? topicIds : []).map(Number).filter(Boolean).slice(0, 3);
+  if (!ids.length) return { error: "Choose 1–3 topics to practise." };
+  const rows = topicRows(true);
+  const chosen = ids.map((id) => rows.find((t) => t.id === id)).filter(Boolean);
+  if (!chosen.length) return { error: "Those topics no longer exist." };
+  // The learner's own sentences are made by the app: only this topic's mistake is
+  // left in them, and the answer is the checked, fully corrected sentence.
+  const byTopic = chosen.map((t) =>
+    ownSentences(t.key, 2).map((x) => ({ topicId: t.id, type: "correct", sentence: x.wrong, wrong: x.e.wrong, right: x.e.right, head: x.head, tail: x.tail, answer: x.right, rule: x.rule, ownSentence: true }))
+  );
+  const need = () => chosen.filter((_, i) => byTopic[i].length < QUESTIONS_PER_TOPIC);
+  for (let round = 0; round < 2 && need().length; round++) {
+    const made = await newQuestions(need());
+    chosen.forEach((t, i) => {
+      const mine = made.filter((x) => x.topicId === t.id && !byTopic[i].some((y) => y.sentence === x.sentence));
+      // One choice, one sentence to correct, one choice…
+      const kinds = [mine.filter((x) => x.type === "choice"), mine.filter((x) => x.type !== "choice")];
+      for (let k = 0; byTopic[i].length < QUESTIONS_PER_TOPIC && kinds.some((l) => l.length); k++) if (kinds[k % 2].length) byTopic[i].push(kinds[k % 2].shift());
+    });
+  }
+  if (byTopic.some((l) => !l.length) || byTopic.flat().length < 2) throw new Error("The AI wrote too few usable questions. Try again, or choose a stronger model.");
+  let n = 0;
+  const items = byTopic.flat().map((x) => ({
+    id: `f${++n}`,
+    topicId: x.topicId,
+    type: x.type,
+    instruction: x.type === "choice" ? "Choose the right option." : "This sentence has one mistake. Write it correctly.",
+    sentence: x.sentence,
+    options: x.options || [],
+    answer: x.answer,
+    wrong: x.wrong || "",
+    right: x.right || x.answer,
+    head: x.head || "",
+    tail: x.tail || "",
+    explanation: x.rule,
+    ownSentence: !!x.ownSentence,
+    attempts: [],
+  }));
   // Mix the topics so the same rule does not come several times in a row.
-  const byTopic = topics.map((t) => items.filter((x) => x.topicId === t.id));
+  const queues = chosen.map((t) => items.filter((x) => x.topicId === t.id));
   const order = [];
-  while (byTopic.some((l) => l.length)) byTopic.forEach((l) => l.length && order.push(l.shift().id));
+  while (queues.some((l) => l.length)) queues.forEach((l) => l.length && order.push(l.shift().id));
   const s = {
     id: Date.now().toString(36),
+    v: 2,
     startedAt: nowIso(),
-    topics: topics.map((t) => ({ id: t.id, title: t.title })),
+    topics: chosen.map((t) => ({ id: t.id, title: t.title })),
     items,
     queue: order,
     pos: 0,
@@ -781,6 +785,24 @@ const normSent = (x) =>
     .replace(/[\s.!?]+$/g, "")
     .trim();
 
+/** Mark a sentence that is not word for word the answer. */
+async function markFix(it, a, title) {
+  const m = await ai.callJson({
+    feature: "writing",
+    system: writing.system("mistake_fix_mark"),
+    user: `Topic: ${title}\nSentence shown: ${it.sentence}\nIts mistake: "${it.wrong}" → "${it.right}"\nThe correct sentence: ${it.answer}\nThe learner wrote: ${a}`,
+    schema: MARK_SCHEMA(),
+    maxTokens: 1500,
+  });
+  // What also stands in the correct sentence is never a mistake; the rest must pass the second check.
+  const found = writing.locate(a, m && m.mistakes).filter((e) => !writing.has(it.answer, e.wrong));
+  const c = (await writing.check([{ text: a, mistakes: found, store: false }]))[0];
+  const code = writing.isFixed(it, a);
+  const fixed = code === null ? !!(m && m.fixed) || (c.ok && !c.edits.length) : code;
+  const explanation = [fixed ? "" : it.explanation, ...c.edits.map(writing.line)].filter(Boolean).join("\n");
+  return { correct: fixed && !c.edits.length, explanation: explanation || it.explanation };
+}
+
 async function fixAnswer({ itemId, answer }) {
   const s = loadFix();
   if (!s || s.finished) return { error: "There is no Fix my mistakes exam running." };
@@ -795,22 +817,16 @@ async function fixAnswer({ itemId, answer }) {
     correct = false;
   } else if (it.type === "choice") {
     correct = a === it.answer;
-  } else if ([it.answer, ...it.accept].some((x) => normSent(x) === normSent(a))) {
+  } else if (normSent(it.answer) === normSent(a)) {
     correct = true;
-  } else if (it.type === "correct" && normSent(a) === normSent(it.sentence)) {
+  } else if (normSent(a) === normSent(it.sentence)) {
     correct = false;
     explanation = `The sentence still has its mistake. ${it.explanation}`;
   } else if (ai.isConfigured()) {
     try {
-      const m = await ai.callJson({
-        feature: "mistakes",
-        system: prompts.getPrompt("mistake_fix_mark"),
-        user: `Topic: ${topic.title}\nTask: ${it.instruction}\nSentence given: ${it.sentence}\nModel answer: ${it.answer}\nOther accepted answers: ${it.accept.join(" | ") || "none"}\nThe learner wrote: ${a}`,
-        schema: MARK_SCHEMA,
-        maxTokens: 600,
-      });
-      correct = m && m.verdict === "correct";
-      if (m && m.explanation) explanation = m.explanation;
+      const m = await markFix(it, a, topic.title);
+      correct = m.correct;
+      explanation = m.explanation;
     } catch (e) {
       return { error: `Could not mark your answer: ${e.message}. Try again.`, session: publicFix(s) };
     }
@@ -866,8 +882,10 @@ function finishFix(s) {
   } catch (e) {
     hist = [];
   }
-  hist.push({ at: s.finishedAt, topics: results.map((r) => ({ title: r.title, passed: r.passed, fixed: r.fixed })), score: s.results.score, total: s.items.length });
-  db.setSetting(FIX_HISTORY, JSON.stringify(hist.slice(-100)));
+  hist.push({ at: s.finishedAt, topics: results.map((r) => ({ title: r.title, passed: r.passed, fixed: r.fixed })), score: s.results.score, total: s.items.length, items: s.items.map((x) => ({ sentence: x.sentence, answer: x.answer, yours: x.attempts.map((y) => [y.answer, y.correct]) })) });
+  // The questions of the last ten exams are kept, to look one up.
+  hist = hist.slice(-100).map((x, i, all) => (i < all.length - 10 ? { ...x, items: undefined } : x));
+  db.setSetting(FIX_HISTORY, JSON.stringify(hist));
 }
 
 function fixNext() {
@@ -888,18 +906,18 @@ function fixDiscard() {
 
 function clearAll() {
   const d = h();
-  d.exec("DELETE FROM found_mistakes; DELETE FROM mistake_topics; DELETE FROM writing_log;");
+  writing.handle();
+  d.exec("DELETE FROM found_mistakes; DELETE FROM mistake_topics; DELETE FROM writing_log; DELETE FROM checked_texts; DELETE FROM texts_to_check;");
   db.setSetting(FIX_KEY, "null");
   db.setSetting("mistakes_analysis", "null");
 }
 
 module.exports = {
   CATEGORIES,
-  CATEGORY_IDS,
   ASPECTS,
-  issueSchema,
-  knownTopicsText,
+  handle: h,
   record,
+  shown,
   resolveWordAspect,
   focusFor,
   focusLine,
@@ -919,5 +937,5 @@ module.exports = {
   fixDiscard,
   fixGet: () => ({ session: publicFix(loadFix()) }),
   clearAll,
-  _internal: { topicKey, cleanIssues, countWords, normSent },
+  _internal: { normSent, madeItem, madeChoice, ownSentences },
 };

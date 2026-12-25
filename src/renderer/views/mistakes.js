@@ -25,8 +25,11 @@ window.Views.mistakes = {
     container.innerHTML = `<div class="empty-state"><span class="spinner"></span> Loading…</div>`;
     await reload();
     bind(view);
+    // Not while a removed example can still be brought back.
+    const off = window.api.onMistakesChanged && window.api.onMistakesChanged(() => view.alive && !(view.pending && view.pending.size) && reload());
     return () => {
       view.alive = false;
+      if (off) off();
       if (window.Motion) window.Motion.flushToast(); // leaving the page makes a pending remove final
     };
   },
@@ -71,6 +74,7 @@ function topicHtml(t, view) {
       (e) => `
       <li class="nm-ex">
         <div class="nm-ex-fix"><s>${ctx.esc(e.wrong)}</s> → <b>${ctx.esc(e.right)}</b></div>
+        ${e.rule ? `<div class="nm-ex-rule">${ctx.esc(e.rule)}</div>` : ""}
         ${e.sentence ? `<div class="nm-ex-sent">“${ctx.esc(e.sentence)}”</div>` : ""}
         <div class="nm-ex-meta">${ctx.esc(nmSource(e.source))} · ${ctx.esc(nmAgo(e.at))}
           <button class="link-btn nm-dismiss" data-dismiss="${e.id}" title="Remove it if the AI was wrong">This isn't a mistake</button></div>
@@ -133,7 +137,7 @@ function sheetHtml(sheet, t, view) {
       ${sheet.trap ? `<div class="nm-sheet-sec nm-trap"><div class="nm-sheet-label">The usual trap</div><p>${ctx.esc(sheet.trap)}</p></div>` : ""}
       ${
         sheet.selfTest && sheet.selfTest.length
-          ? `<div class="nm-sheet-sec"><div class="nm-sheet-label">Test yourself</div><ol class="nm-test">${sheet.selfTest
+          ? `<div class="nm-sheet-sec"><div class="nm-sheet-label">Test yourself: find the mistake</div><ol class="nm-test">${sheet.selfTest
               .map(
                 (x) => `<li><div>${ctx.esc(x.question)}</div><button class="link-btn" data-reveal>Show answer</button><div class="nm-answer" hidden>${ctx.esc(x.answer)}</div></li>`
               )
@@ -143,12 +147,28 @@ function sheetHtml(sheet, t, view) {
     </div>`;
 }
 
+// v39: older corrections are checked again; what changed is listed once.
+function recheckHtml(ov, ctx) {
+  const c = ov.recheck || {};
+  if (c.left) return `<div class="banner info nm-check"><span>Your older corrections are being checked again. ${c.left === 1 ? "1 sentence is" : `${c.left} sentences are`} left.</span></div>`;
+  if (ov.waiting) return `<div class="banner info nm-check"><span>New corrections are being checked. They appear here soon.</span></div>`;
+  const r = c.report;
+  if (!r) return "";
+  return `<section class="card nm-report">
+      <div class="card-title-row"><h2>Your older corrections were checked again</h2><button class="secondary small" id="nm-close">Close</button></div>
+      <p class="nm-report-n"><span><b>${r.kept}</b> checked and right</span><span><b>${r.gone.length}</b> wrong and gone</span>${r.added ? `<span><b>${r.added}</b> newly found</span>` : ""}</p>
+      ${r.gone.length ? `<div class="nm-sub">Corrections that are gone</div><ul class="nm-exs">${r.gone.map((x) => `<li class="nm-ex"><div class="nm-ex-fix"><b>${ctx.esc(x.wrong)}</b> → <s>${ctx.esc(x.right)}</s></div><div class="nm-ex-sent">“${ctx.esc(x.sentence)}”</div></li>`).join("")}</ul>` : ""}
+      ${r.words.length ? `<div class="nm-sub">Words you had used correctly</div><p class="nm-report-words" data-i18n-skip>${r.words.map((w) => `<span class="nm-cat">${ctx.esc(w)}</span>`).join(" ")}</p><p class="text-muted">Marked as wrong before, now corrected.</p>` : ""}
+    </section>`;
+}
+
 function render(view) {
   const { container, ctx, ov } = view;
   const T = ov.totals;
   if (!T.mistakes) {
     container.innerHTML = `
       <header class="nm-head"><div><h1>New mistakes</h1><p class="ex-sub">Mistakes in your own sentences that are not about the word being tested.</p></div></header>
+      ${recheckHtml(ov, ctx)}
       <div class="card nm-empty">
         <h2>Nothing here yet</h2>
         <p>When the AI marks something you write — a sentence in Today, your own sentence on a study sheet, the free writing in an exam, or a weekly writing or speaking task — it checks the word being tested for the mark. Every other mistake it finds (grammar, sentence structure, another word chosen badly, spelling) is saved here, grouped into topics you can study and practise.</p>
@@ -174,6 +194,7 @@ function render(view) {
       </div>
     </header>
 
+    ${recheckHtml(ov, ctx)}
     <section class="nm-stats" aria-label="Statistics">
       <div class="nm-stat"><strong>${T.mistakes}</strong><span>mistakes saved</span><em>${T.thisWeek} this week · ${T.lastWeek} last week</em></div>
       <div class="nm-stat"><strong>${T.per100 == null ? "—" : T.per100}</strong><span>errors per 100 words</span><em>${T.per100 == null ? "last 30 days" : nmTrend(T.per100, T.per100Before) || "last 30 days"}</em></div>
@@ -298,6 +319,13 @@ function bind(view) {
       const el = container.querySelector(`[data-topic="${id}"]`);
       if (opening && el && window.Motion) window.Motion.expand(el.querySelector(".nm-topic-body"));
       if (el) el.scrollIntoView({ block: "nearest" });
+      return;
+    }
+    if (b.id === "nm-close") {
+      await window.api.mistakesCloseReport();
+      const box = b.closest(".nm-report");
+      if (window.Motion) await window.Motion.collapse(box);
+      if (view.alive) await view.reload();
       return;
     }
     if (b.id === "nm-all") {

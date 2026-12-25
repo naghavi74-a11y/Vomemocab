@@ -360,7 +360,7 @@ window.SheetActive = {
           return;
         }
         b.disabled = true;
-        out.innerHTML = (window.Mascot && window.Mascot.wait ? window.Mascot.wait("Checking your sentence… this can take up to half a minute.", 44) : `<p class="text-muted"><span class="spinner"></span> ${"Checking your sentence…"}</p>`);
+        out.innerHTML = (window.Mascot && window.Mascot.wait ? window.Mascot.wait("Checking your sentence… this can take up to a minute.", 44) : `<p class="text-muted"><span class="spinner"></span> ${"Checking your sentence…"}</p>`);
         const r = await window.api.sheetCheckSentence({ wordId: Number(box.dataset.wordId), sentence: text });
         b.disabled = false;
         if (r.error) {

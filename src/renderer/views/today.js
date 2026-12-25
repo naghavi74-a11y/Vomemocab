@@ -668,6 +668,7 @@ async function renderTexts(view) {
   toTop(view, "#btn-home");
 }
 
+const LATER_NOTE = `<p class="sfb-saved">The corrections of your text are being checked. You'll find them in New mistakes.</p>`;
 const TEXT_VERDICT = { correct: ["good", "Used correctly"], partial: ["warn", "Right meaning, with a mistake"], incorrect: ["bad", "Used wrongly"], missing: ["neutral", "Not used"] };
 function textResultHtml(r, ctx) {
   const n = (r.otherIssues || []).length;
@@ -680,6 +681,7 @@ function textResultHtml(r, ctx) {
       .join("")}</div>
     ${r.comment ? `<p class="fb-expl">${ctx.esc(r.comment)}</p>` : ""}
     ${window.SentenceFeedback.compare(r.original, r.corrected, { yours: "Your text" })}
+    ${r.later ? LATER_NOTE : ""}
     ${n ? `<p class="sfb-saved">${plural(n, "other mistake")} ${n === 1 ? "was" : "were"} saved to New mistakes. ${n === 1 ? "It does" : "They do"} not count here.</p>` : ""}`;
 }
 
@@ -1292,7 +1294,7 @@ function renderSession(view, sess) {
 
   // v23: while the AI checks an answer, the thinking mascot shows it is working.
   const waitMsg =
-    it.type === "write_text" ? "Checking your text… this can take up to half a minute." : "Checking your answer…";
+    it.type === "write_text" ? "Checking your text… this can take up to a minute." : "Checking your answer…";
   const lockItem = () =>
     itemEl.querySelectorAll("input, textarea, button").forEach((el) => {
       if (!el.hasAttribute("data-play")) el.disabled = true;
@@ -1726,6 +1728,7 @@ function renderWritingResult(view, t, shell) {
         .join("")}
     </div>
     ${res.feedback.length ? `<h3 class="use-sub">Feedback</h3><ul class="fb-extra">${res.feedback.map((f) => `<li>${ctx.esc(f)}</li>`).join("")}</ul>` : ""}
+    ${res.later ? LATER_NOTE : ""}
     ${res.corrections.length ? `<h3 class="use-sub">Corrections</h3><ul class="fb-extra">${res.corrections.map((f) => `<li>${ctx.esc(f)}</li>`).join("")}</ul>` : ""}
     ${
       res.otherIssues && res.otherIssues.length

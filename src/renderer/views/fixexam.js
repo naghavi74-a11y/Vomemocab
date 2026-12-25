@@ -88,7 +88,7 @@ window.FixExam = (() => {
               <div><strong>${Math.max(1, sel.size * 4)}</strong><span>minutes, about</span></div>
             </div>
             <ul class="fx-how">
-              <li>Each topic gets 4 questions: fix a sentence, fix one of <b>your own</b> sentences, choose the right form, and rewrite a sentence.</li>
+              <li>Each topic gets 4 questions: fix <b>your own</b> sentences, fix new sentences, and choose the right words.</li>
               <li>A wrong answer comes back later in the exam until you get it right.</li>
               <li>A topic is <b>fixed</b> after a good result (3 of 4 right the first time) on 3 different days. If the mistake shows up again in your writing, it reopens.</li>
             </ul>
@@ -142,7 +142,7 @@ window.FixExam = (() => {
     const it = s.item;
     if (!it) return results(view, s);
     view.setChrome("fix", `Fix my mistakes · ${s.topics.map((t) => t.title).join(" · ")}`);
-    const kind = { correct: "Fix the sentence", choice: "Choose", rewrite: "Rewrite" }[it.type];
+    const kind = { correct: "Fix the sentence", choice: "Choose" }[it.type];
     const fb = it.feedback;
     body.innerHTML = `
       <div class="card fx-q">

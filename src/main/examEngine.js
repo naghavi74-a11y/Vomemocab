@@ -23,7 +23,7 @@ const learnerContext = require("./learnerContext");
 const logger = require("./logger");
 const memory = require("./memory");
 const similarity = require("./similarity");
-const mistakes = require("./mistakes");
+const writing = require("./writing");
 
 // ------------------------------------------------------------------ helpers
 
@@ -298,8 +298,8 @@ const WRITING_SCHEMA = {
 
 const SECTION_DEF = {
   definitions: { promptKey: "exam_definitions", schema: DEF_SCHEMA, maxTokens: 9000, crossCheck: true },
-  mcq: { promptKey: "exam_mcq", schema: MCQ_SCHEMA, maxTokens: 10000 },
-  error_correction: { promptKey: "exam_error", schema: EC_SCHEMA, maxTokens: 6000 },
+  mcq: { promptKey: "exam_mcq", schema: MCQ_SCHEMA, maxTokens: 10000, crossCheck: true },
+  error_correction: { promptKey: "exam_error", schema: EC_SCHEMA, maxTokens: 6000, crossCheck: true },
   writing: { promptKey: "exam_writing", schema: WRITING_SCHEMA, maxTokens: 2500 },
 };
 
@@ -522,7 +522,7 @@ function placeBySlot(items, n) {
 
 // ------------------------------------------------------------ generation
 
-// ---- blind cross-check (Level 1 only)
+// ---- blind cross-check (v39: every section with a fixed answer)
 // A second, independent request answers each finished question WITHOUT seeing
 // the answer key. If it picks a different option, or says another option could
 // also be correct, the item is sent back for rewriting. This is what catches
@@ -563,7 +563,7 @@ async function crossCheckDefinitions(items) {
     .map((it, k) => `[${k + 1}] ${it.stem}\n` + shuffled[k].map((o, j) => `  ${"ABCD"[j]}. ${o}`).join("\n"))
     .join("\n\n");
   try {
-    const data = await ai.callJson({ feature: "exam", system: SOLVER_SYSTEM, user: text, schema: SOLVER_SCHEMA, maxTokens: 3000 });
+    const data = await ai.callJson({ feature: "writing", system: SOLVER_SYSTEM, user: text, schema: SOLVER_SCHEMA, maxTokens: 3000 });
     (data.answers || []).forEach((a) => {
       const k = Number(a.n) - 1;
       if (!(k >= 0 && k < items.length)) return;
@@ -587,6 +587,32 @@ async function crossCheckDefinitions(items) {
     logger.warn("exam", `The independent answer check could not run (${err.message}); items were used without it.`);
   }
   return out;
+}
+
+// Level 3A: the deliberate error must be a real one, and the sentence must have
+// no mistake left once it is corrected.
+async function crossCheckErrors(items) {
+  const out = items.map(() => []);
+  if (!items.length) return out;
+  try {
+    const parts = items.map(errorParts);
+    const res = await writing.review(parts.flatMap((x) => [{ kind: "part", ...x }, { kind: "clean", sentence: x.head + x.right + x.tail }]));
+    items.forEach((_, k) => {
+      const [part, clean] = [res[2 * k], res[2 * k + 1]];
+      if (part && !part.pass) out[k].push(`An independent examiner did not agree that "${parts[k].wrong}" is wrong and "${parts[k].right}" is right in this sentence. Build a new sentence with an error that every teacher marks as wrong.`);
+      if (clean && !clean.pass) out[k].push("An independent examiner found another mistake, or unnatural English, in the corrected sentence. Everything outside the one error must be correct and natural.");
+    });
+  } catch (err) {
+    logger.warn("exam", `The independent sentence check could not run (${err.message}); items were used without it.`);
+  }
+  return out;
+}
+/** An error sentence taken apart: what stands before and after its error. */
+function errorParts(m) {
+  const sentence = String(m.sentence || "").trim();
+  const wrong = String(m.errorText || "").trim();
+  const at = Math.max(0, sentence.indexOf(wrong));
+  return { head: sentence.slice(0, at), wrong, right: String(m.correction || "").trim(), tail: sentence.slice(at + wrong.length) };
 }
 
 async function runSection(section, targets, ctx) {
@@ -615,7 +641,7 @@ async function runSection(section, targets, ctx) {
     if (def.crossCheck) {
       const idx = list.map((it, i) => (it && !probs[i].length ? i : -1)).filter((i) => i >= 0);
       if (idx.length) {
-        const more = await crossCheckDefinitions(idx.map((i) => list[i]));
+        const more = await (section === "error_correction" ? crossCheckErrors : crossCheckDefinitions)(idx.map((i) => list[i]));
         idx.forEach((i, k) => probs[i].push(...more[k]));
       }
     }
@@ -983,7 +1009,7 @@ async function generate(plan) {
 
 // ------------------------------------------------------------ marking
 
-const GRADE_SCHEMA = {
+const GRADE_SCHEMA = () => ({
   type: "object",
   properties: {
     results: {
@@ -996,14 +1022,7 @@ const GRADE_SCHEMA = {
           correctAnswer: { type: "string" },
           explanation: { type: "string" },
           errorType: { type: "string", enum: [...ERROR_TYPES, "none"] },
-          patternKey: { type: "string" },
-          patternRule: { type: "string" },
-          otherIssues: mistakes.issueSchema("writing items only: every mistake NOT about the target words; empty array otherwise"),
-          corrected: {
-            type: "string",
-            description:
-              "writing and error_correction items: the learner's OWN answer with every mistake fixed (target words and all other mistakes) and nothing else changed, so it can be compared word by word with what they wrote; empty string for other items or an empty answer",
-          },
+          mistakes: writing.mistakeSchema("writing and error_correction items: every mistake in the student's own answer; empty array otherwise"),
           wordResults: {
             type: "array",
             description: "writing items only: one entry per target word; empty array otherwise",
@@ -1019,7 +1038,7 @@ const GRADE_SCHEMA = {
             },
           },
         },
-        required: ["id", "verdict", "correctAnswer", "explanation", "errorType", "patternKey", "patternRule", "wordResults", "otherIssues", "corrected"],
+        required: ["id", "verdict", "correctAnswer", "explanation", "errorType", "wordResults", "mistakes"],
         additionalProperties: false,
       },
     },
@@ -1027,7 +1046,7 @@ const GRADE_SCHEMA = {
   },
   required: ["results", "summary"],
   additionalProperties: false,
-};
+});
 
 const NO_ERROR_ANSWERS = new Set(["correct", "no error", "no mistake", "it is correct", "ok", "okay", "none", "no errors"]);
 
@@ -1093,8 +1112,6 @@ function gradeByCode(q, answer) {
         correctAnswer: m.correctedSentence,
         explanation: `Every sentence in this section contains one error, so this one needed fixing. ${fix}`,
         errorType: m.errorType || "grammar",
-        patternKey: m.patternKey || "",
-        patternRule: m.rule || "",
         gradedBy: "app",
       };
     }
@@ -1190,6 +1207,8 @@ function explainItemText(q, i, answer, c) {
   lines.push(`Verdict: ${c ? c.verdict || (c.correct ? "correct" : "incorrect") : "unknown"}`);
   if (c && c.correctAnswer) lines.push(`Correct answer given on the sheet: ${c.correctAnswer}`);
   if (c && c.explanation) lines.push(`Short explanation already shown: ${c.explanation}`);
+  if (c && c.corrected) lines.push(`The learner's text with its mistakes corrected (checked; never contradict it): ${c.corrected}`);
+  if (c && (c.otherIssues || []).length) lines.push(`Its other mistakes: ${c.otherIssues.map((x) => `"${x.wrong}" → "${x.right}"`).join("; ")}`);
   return lines.join("\n");
 }
 
@@ -1237,6 +1256,52 @@ async function explainMore(examId, questionIndex, { refresh = false } = {}) {
  * { results: [ {questionIndex, verdict, correctAnswer, explanation, errorType, patternKey, patternRule, wordResults, gradedBy} ],
  *   scorePercent, sectionScores, summary }
  */
+// v39: what the student sees comes from the checked list of mistakes, not from
+// the AI's free text. r: the AI's result; c: its mistakes after the second check.
+function settleWriting(q, r, c, answer) {
+  const said = (q.words || []).map((word) => {
+    const x = (r.wordResults || []).find((y) => String(y.word || "").toLowerCase() === String(word).toLowerCase()) || {};
+    const verdict = !writing.formAt(answer, word) ? "missing" : ["correct", "partial", "incorrect"].includes(x.verdict) ? x.verdict : "correct";
+    return { word, verdict, errorType: x.errorType || "none", note: "" };
+  });
+  const wordResults = writing.settle(said, c).map((x) => {
+    const own = c.edits.find((e) => e.word.toLowerCase() === x.word.toLowerCase());
+    const missing = x.verdict === "missing";
+    return { word: x.word, verdict: missing ? "incorrect" : x.verdict, errorType: x.verdict === "correct" || missing ? "none" : own ? (own.aspect === "register" ? "collocation" : own.aspect) : x.errorType, missing };
+  });
+  const rank = { correct: 0, partial: 1, incorrect: 2 };
+  const worst = wordResults.map((x) => x.verdict).sort((a, b) => rank[b] - rank[a])[0] || "correct";
+  const lines = [...wordResults.filter((x) => x.missing).map((x) => `You did not use “${x.word}”.`), ...c.edits.filter((e) => e.word).map(writing.line)];
+  return { verdict: worst, wordResults, explanation: lines.join("\n"), corrected: c.corrected, errorType: (wordResults.find((x) => x.errorType !== "none") || {}).errorType || "none", check: c, later: !c.ok };
+}
+function settleCorrection(q, r, c, answer) {
+  const m = q.meta || {};
+  const code = writing.isFixed(errorParts(m), answer);
+  const fixed = code === null ? r.verdict !== "incorrect" || (c.ok && !c.edits.length) : code;
+  const verdict = !fixed ? "incorrect" : !c.ok ? (r.verdict === "partial" ? "partial" : "correct") : c.edits.length ? "partial" : "correct";
+  const fix = `The error was "${m.errorText}" → "${m.correction}". ${m.rule || ""}`.trim();
+  const explanation = verdict === "correct" ? r.explanation || "" : [fixed ? "" : fix, ...c.edits.map(writing.line)].filter(Boolean).join("\n");
+  return { verdict, explanation, corrected: fixed && c.edits.length ? c.corrected : "", errorType: verdict === "correct" ? "none" : m.errorType || "grammar" };
+}
+
+/**
+ * The mistake pattern behind a wrong answer. It is named after the word and the
+ * kind of mistake, so a rule about one word never lands on another one.
+ */
+function patternOf(q, r, answer) {
+  if (!q || !q.word || q.section === "writing" || (r && r.idk)) return null;
+  const m = q.meta || {};
+  const a = String(answer || "").trim();
+  if (q.section === "definitions") {
+    const key = q.options && q.options.length ? r && r.patternKey : `meaning of "${q.word}"`;
+    return key ? { key, rule: (r && r.patternRule) || "", word: q.word, exampleWrong: a, exampleRight: q.answerKey } : null;
+  }
+  const error = q.section === "error_correction";
+  const type = (error ? m.errorType : r && r.errorType) || "";
+  if (!type || type === "none") return null;
+  return { key: `${q.word}: ${type}`, rule: (error ? m.rule : m.whyCorrect) || (r && r.patternRule) || "", word: q.word, exampleWrong: error ? m.errorText : a, exampleRight: error ? m.correction : q.answerKey };
+}
+
 async function grade(exam, answers, words) {
   const questions = exam.questions;
   const results = new Array(questions.length).fill(null);
@@ -1250,14 +1315,13 @@ async function grade(exam, answers, words) {
 
   let summary = "";
   if (aiIdx.length) {
-    const profile = learnerContext.build(words, { includeGlobal: false });
     const ask = async (idxs) => {
       const text = idxs.map((i) => aiItemText(questions[i], i, String(answers[i] || "").trim())).join("\n\n");
       return ai.callJson({
-        feature: "mark",
-        system: prompts.getPrompt("grading"),
-        user: `${profile}\n\n${idxs.some((i) => questions[i].section === "writing") ? `${mistakes.knownTopicsText()}\n\n` : ""}Mark these ${idxs.length} item(s):\n\n${text}`,
-        schema: GRADE_SCHEMA,
+        feature: "writing",
+        system: writing.system("grading"),
+        user: `Mark these ${idxs.length} item(s):\n\n${text}`,
+        schema: GRADE_SCHEMA(),
         maxTokens: 8000,
       });
     };
@@ -1265,25 +1329,15 @@ async function grade(exam, answers, words) {
       (data.results || []).forEach((r) => {
         const n = Number(String(r.id || "").replace(/\D/g, "")) - 1;
         if (!aiIdx.includes(n) || results[n]) return;
-        // v22: a writing item is marked on its target words only (the worst
-        // word counts); other mistakes are kept apart in otherIssues.
-        const wr = Array.isArray(r.wordResults) ? r.wordResults : [];
-        const rank = { correct: 0, partial: 1, incorrect: 2 };
-        const worst =
-          questions[n].section === "writing" && wr.length
-            ? wr.map((x) => (x.verdict in rank ? x.verdict : "incorrect")).sort((a, b) => rank[b] - rank[a])[0]
-            : null;
+        const section = questions[n].section;
         results[n] = {
           questionIndex: n,
-          verdict: worst || (["correct", "partial", "incorrect"].includes(r.verdict) ? r.verdict : "incorrect"),
-          otherIssues: questions[n].section === "writing" ? r.otherIssues || [] : [],
-          corrected: ["writing", "error_correction"].includes(questions[n].section) ? String(r.corrected || "").trim() : "",
-          correctAnswer: r.correctAnswer || questions[n].answerKey || "",
+          verdict: ["correct", "partial", "incorrect"].includes(r.verdict) ? r.verdict : "incorrect",
+          correctAnswer: section === "error_correction" ? questions[n].meta.correctedSentence : r.correctAnswer || questions[n].answerKey || "",
           explanation: r.explanation || "",
           errorType: r.errorType || "none",
-          patternKey: r.patternKey || "",
-          patternRule: r.patternRule || "",
           wordResults: r.wordResults || [],
+          mistakes: r.mistakes || [],
           gradedBy: "ai",
         };
       });
@@ -1302,6 +1356,26 @@ async function grade(exam, answers, words) {
       throw new Error(`The AI did not mark question(s) ${stillMissing.map((i) => i + 1).join(", ")}. Try again, or choose a stronger model.`);
     }
   }
+
+  // The second check, for all the texts of the exam together.
+  const texts = aiIdx.filter((i) => ["writing", "error_correction"].includes(questions[i].section));
+  if (texts.length) {
+    const jobs = texts.map((i) => {
+      const q = questions[i];
+      const text = String(answers[i] || "").trim();
+      const r = results[i];
+      if (q.section === "error_correction") return { text, mistakes: writing.locate(text, r.mistakes).filter((e) => !writing.has(q.meta.correctedSentence, e.wrong)), store: false };
+      const bad = (w) => (r.wordResults || []).some((x) => String(x.word || "").toLowerCase() === String(w).toLowerCase() && x.verdict !== "correct");
+      const meaning = (k) => ((words || []).find((w) => w.id === (q.wordIds || [])[k]) || {}).note || "";
+      return { text, mistakes: r.mistakes, words: (q.words || []).map((word, k) => ({ word, meaning: meaning(k), ok: !bad(word) })), source: "exam" };
+    });
+    const checked = await writing.check(jobs);
+    texts.forEach((i, k) => {
+      const settle = questions[i].section === "writing" ? settleWriting : settleCorrection;
+      Object.assign(results[i], settle(questions[i], results[i], checked[k], jobs[k].text));
+    });
+  }
+  results.forEach((r) => delete r.mistakes);
 
   const { scorePercent, sectionScores } = computeScore(questions, results);
 
@@ -1340,6 +1414,7 @@ module.exports = {
   grade,
   computeScore,
   explainMore,
+  patternOf,
   estimate,
   importanceScore,
   weakDimensions,

@@ -805,6 +805,12 @@ button.ex-go { width: 100%; justify-content: center; text-align: center; padding
 .nm-exs { list-style: none; padding: 0; margin: 0 0 12px; display: flex; flex-direction: column; gap: 8px; }
 .nm-ex { background: #F7F9FB; padding: 8px 12px; }
 .nm-ex-fix { font-size: 14.5px; }
+.nm-ex-rule { font-size: 13.5px; color: var(--text); margin-top: 2px; }
+.nm-check { margin-bottom: 18px; }
+.nm-report { margin-bottom: 18px; }
+.nm-report-n { display: flex; flex-wrap: wrap; gap: 6px 22px; margin: 4px 0 14px; font-size: 15px; }
+.nm-report .nm-exs { margin-bottom: 14px; }
+.nm-report-words { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0 4px; }
 .nm-ex-fix s { color: var(--red); text-decoration-thickness: 2px; }
 .nm-ex-fix b { color: var(--green); font-weight: 600; }
 .nm-ex-sent { font-size: 13.5px; color: var(--text-muted); margin-top: 2px; }

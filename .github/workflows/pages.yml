@@ -27,6 +27,9 @@ jobs:
       # the run stops here and the old version stays online.
       - run: npx playwright install --with-deps chromium
         working-directory: web
+      # Corrections never contradict each other, whatever the AI answers.
+      - run: node test/writing.cjs
+        working-directory: web
       # Weeks of simulated practice, on words and answers of an older version.
       - run: node test/practice.cjs
         working-directory: web

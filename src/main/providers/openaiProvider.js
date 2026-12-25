@@ -129,7 +129,7 @@ async function chatJson({ apiKey, baseURL, headers, model, system, user, schema,
       }
       logger.ok(
         "ai",
-        `${model} responded in ${((Date.now() - t0) / 1000).toFixed(1)}s (${attempt.label}, ${text.length} chars).`
+        `${String(res.model || model).replace(/^models\//, "")} responded in ${((Date.now() - t0) / 1000).toFixed(1)}s (${attempt.label}, ${text.length} chars).`
       );
       return text;
     } catch (err) {

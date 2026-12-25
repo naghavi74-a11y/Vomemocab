@@ -136,6 +136,7 @@ window.SentenceFeedback = (() => {
         </div>
         ${more}
         ${other}
+        ${r.later ? `<p class="sfb-saved">The corrections of your sentence are being checked. You'll find them in New mistakes.</p>` : ""}
         ${r.corrected && !r.original ? `<p class="sfb-corrected"><b>Corrected:</b> ${esc(r.corrected)}</p>` : ""}
       </div>`;
   }

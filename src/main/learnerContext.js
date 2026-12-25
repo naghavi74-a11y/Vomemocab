@@ -115,7 +115,7 @@ function build(words, opts = {}) {
     const patterns = db.getPatterns(opts.patternLimit || 30);
     if (patterns.length) {
       parts.push(
-        "\nKnown mistake PATTERNS of this student (reuse these exact keys; re-test active ones):"
+        "\nKnown mistake PATTERNS of this student (re-test active ones):"
       );
       parts.push(
         patterns

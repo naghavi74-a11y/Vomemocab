@@ -876,6 +876,8 @@ function correctionCard(q, i, c, userAnswer, ctx, numberLabel) {
           ? `<div class="sfb"><div class="sfb-block sfb-other"><div class="sfb-h">Other things to fix in your text <span>· not counted for your words</span></div><ul>${c.otherIssues
               .map((x) => `<li><span class="sfb-fix"><s>${ctx.esc(x.wrong)}</s> → <b>${ctx.esc(x.right)}</b></span> <span class="sfb-cat">${ctx.esc(x.categoryLabel || "")}</span>${x.rule ? `<div class="sfb-rule">${ctx.esc(x.rule)}</div>` : ""}</li>`)
               .join("")}</ul><p class="sfb-saved">Saved to New mistakes.</p></div></div>`
+          : c.later
+          ? `<p class="sfb-saved">The corrections of your text are being checked. You'll find them in New mistakes.</p>`
           : ""
       }`;
   } else {

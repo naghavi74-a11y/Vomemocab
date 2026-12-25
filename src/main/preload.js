@@ -75,6 +75,8 @@ contextBridge.exposeInMainWorld("api", {
   useFillRegister: () => ipcRenderer.invoke("use:fillRegister"),
   // v22: New mistakes and the Fix my mistakes exam
   mistakesOverview: () => ipcRenderer.invoke("mistakes:overview"),
+  mistakesCloseReport: () => ipcRenderer.invoke("mistakes:closeReport"),
+  onMistakesChanged: on("mistakes:changed"),
   mistakesDismiss: (id) => ipcRenderer.invoke("mistakes:dismiss", id),
   mistakesAnalyse: () => ipcRenderer.invoke("mistakes:analyse"),
   mistakesMakeSheet: (topicId) => ipcRenderer.invoke("mistakes:makeSheet", topicId),

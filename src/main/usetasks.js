@@ -14,6 +14,7 @@ const ai = require("./aiService");
 const prompts = require("./prompts");
 const similarity = require("./similarity");
 const mistakes = require("./mistakes");
+const writing = require("./writing");
 
 const KEY = "use_tasks_v1";
 const WEEK_MS = 7 * 86400000;
@@ -335,7 +336,7 @@ function submitReading(answers) {
   return { result: s.result, status: status() };
 }
 
-const MARK_SCHEMA = {
+const MARK_SCHEMA = () => ({
   type: "object",
   properties: {
     words: {
@@ -347,15 +348,10 @@ const MARK_SCHEMA = {
       },
     },
     feedback: { type: "array", items: { type: "string" } },
-    corrections: { type: "array", items: { type: "string" } },
-    otherIssues: mistakes.issueSchema(),
-    corrected: {
-      type: "string",
-      description: "the learner's whole answer with every mistake fixed and nothing else changed (same ideas, order and paragraphs)",
-    },
+    mistakes: writing.mistakeSchema(),
   },
-  required: ["words", "feedback", "corrections", "otherIssues", "corrected"],
-};
+  required: ["words", "feedback", "mistakes"],
+});
 
 async function submitTask(kind, text) {
   const st = load();
@@ -368,16 +364,19 @@ async function submitTask(kind, text) {
   const user =
     `Task: ${t.prompt}\n\nTarget words (and the idea each should express):\n` +
     t.targets.map((x) => `- ${x.word}: ${x.idea}`).join("\n") +
-    `\n\n${mistakes.knownTopicsText()}` +
     `\n\nThe learner's answer:\n${answer}`;
-  const m = await ai.callJson({ feature: "mark", system: prompts.getPrompt("use_marking"), user, schema: MARK_SCHEMA, maxTokens: 3500 });
-  const words = t.targets.map((x) => {
+  const m = await ai.callJson({ feature: "writing", system: writing.system("use_marking"), user, schema: MARK_SCHEMA(), maxTokens: 6000 });
+  const said = t.targets.map((x) => {
     const r = ((m && m.words) || []).find((y) => String(y.word || "").toLowerCase() === x.word.toLowerCase()) || {};
     const form = findForm(answer, x.word);
     // The app checks the text itself: a word that is not there is missing.
     let verdict = form ? (["correct", "partial", "incorrect"].includes(r.verdict) ? r.verdict : "correct") : "missing";
     return { wordId: x.wordId, word: x.word, idea: x.idea, verdict, note: String(r.note || "").trim(), form };
   });
+  const check = (
+    await writing.check([{ text: answer, mistakes: m && m.mistakes, words: said.map((w) => ({ word: w.word, meaning: w.idea, ok: ["correct", "missing"].includes(w.verdict) })), source: `weekly-${kind}` }])
+  )[0];
+  const words = writing.settle(said, check);
   for (const w of words) {
     if (w.verdict === "missing") {
       // Needed but not produced: a failed recall.
@@ -393,8 +392,8 @@ async function submitTask(kind, text) {
   try {
     otherIssues = mistakes.record({
       source: `weekly-${kind}`,
-      sentence: answer,
-      issues: m && m.otherIssues,
+      text: answer,
+      check,
       focusErrors: words.filter((w) => w.verdict === "partial" || w.verdict === "incorrect").length,
     }).issues;
   } catch (e) {
@@ -405,8 +404,9 @@ async function submitTask(kind, text) {
     words,
     otherIssues,
     feedback: (m && m.feedback) || [],
-    corrections: (m && m.corrections) || [],
-    corrected: String((m && m.corrected) || "").trim(),
+    corrections: check.edits.map(writing.line),
+    corrected: check.corrected,
+    later: !check.ok,
     used: words.filter((w) => w.verdict !== "missing").length,
     total: words.length,
     doneAt: new Date().toISOString(),

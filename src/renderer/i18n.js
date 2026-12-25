@@ -10,7 +10,7 @@
   const SKIP =
     "script,style,textarea,code,pre,[contenteditable='true'],[data-i18n-skip],.no-i18n," +
     // sentences and corrections
-    ".lf-text,.cmp-text,.ex-diff,.fx-sent,.inbox-sentence,.tok,.nm-ex-sent,.own-sentence," +
+    ".lf-text,.cmp-text,.ex-diff,.fx-sent,.inbox-sentence,.tok,.nm-ex-sent,.nm-ex-fix,.nm-ex-rule,.sfb-fix,.own-sentence," +
     // the learning words themselves
     ".sheet-word,.today-word,.wd-w,.inbox-word,.nm-word,.problem-word,.miss-word,.lb-word,.match-word,.cc-word,.chip-w,.tp-words span";
   // Answer options can be single learning words ("strong", "use"): there only

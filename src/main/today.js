@@ -25,6 +25,7 @@ const ai = require("./aiService");
 const prompts = require("./prompts");
 const similarity = require("./similarity");
 const mistakes = require("./mistakes");
+const writing = require("./writing");
 const plan = require("./todayPlan");
 const bank = require("./practiceBank");
 const SITUATIONS = require("./textSituations");
@@ -1042,19 +1043,19 @@ async function checkSynonym(it, typed) {
   return { synonym: !!(data && data.synonym), note: String((data && data.note) || "") };
 }
 
-// v22: mark ONLY the focus of the question; everything else is returned
-// separately (wordIssues: the target word outside the focus; otherIssues: the
-// rest of the sentence) and saved in "New mistakes".
+// v22: mark ONLY the focus of the question; other mistakes in the sentence are
+// shown and saved in "New mistakes". v39: every mistake passes the second check
+// first (writing.js), and the mark follows from what passed.
 async function markSentence(it, text, info) {
   const focus = it.focus && it.focus.length ? it.focus : [{ aspect: "meaning", label: "the meaning" }];
   const data = await withTimeout(
     ai.callJson({
-      feature: "practice",
-      system: prompts.getPrompt("today_sentence"),
+      feature: "writing",
+      system: writing.system("today_sentence"),
       user:
         `Target word: ${it.word}\nMeaning studied: ${it.meaning}${it.pos ? ` (${it.pos})` : ""}\n` +
         `FOCUS of this question (only these decide the mark):\n${mistakes.focusBrief(focus, info || it)}\n\n` +
-        `${mistakes.knownTopicsText()}\n\nThe learner's sentence: ${text}`,
+        `The learner's sentence: ${text}`,
       schema: {
         type: "object",
         properties: {
@@ -1067,34 +1068,34 @@ async function markSentence(it, text, info) {
               additionalProperties: false,
             },
           },
-          verdict: { type: "string", enum: ["correct", "partial", "incorrect"] },
           explanation: { type: "string" },
-          wordIssues: {
-            type: "array",
-            items: {
-              type: "object",
-              properties: { aspect: { type: "string", enum: Object.keys(mistakes.ASPECTS) }, note: { type: "string" } },
-              required: ["aspect", "note"],
-              additionalProperties: false,
-            },
-          },
-          otherIssues: mistakes.issueSchema(),
-          corrected: { type: "string" },
-          errorType: { type: "string" },
+          mistakes: writing.mistakeSchema(),
         },
-        required: ["focusResults", "verdict", "explanation", "wordIssues", "otherIssues", "corrected", "errorType"],
+        required: ["focusResults", "explanation", "mistakes"],
+        additionalProperties: false,
       },
-      maxTokens: 1500,
+      maxTokens: 3000,
     }),
-    45000
+    75000
   );
   const m = data || {};
-  // The verdict is worked out here from the focus checks, never taken on trust.
-  m.verdict = mistakes.verdictFromFocus(focus, m.focusResults, m.verdict);
+  const said = (a) => (m.focusResults || []).find((x) => x && x.aspect === a);
+  const bad = focus.some((f) => said(f.aspect) && !said(f.aspect).ok);
+  const used = !!writing.formAt(text, it.word);
+  const check = (await writing.check([{ text, mistakes: m.mistakes, words: [{ word: it.word, meaning: it.meaning, ok: !bad || !used }], source: it.source }]))[0];
+  const right = used && check.words[it.word] === true; // the examiner found the word used correctly
+  const about = check.edits.filter((e) => e.word && e.word.toLowerCase() === it.word.toLowerCase());
   m.focus = focus.map((f) => {
-    const r = (m.focusResults || []).find((x) => x && x.aspect === f.aspect);
-    return { aspect: f.aspect, label: f.label, ok: r ? !!r.ok : true, note: r ? String(r.note || "") : "" };
+    const r = said(f.aspect);
+    const own = about.filter((e) => e.aspect === f.aspect);
+    if (own.length) return { aspect: f.aspect, label: f.label, ok: false, note: own.map(writing.line).join(" ") };
+    const ok = !r || !!r.ok || right;
+    return { aspect: f.aspect, label: f.label, ok, note: ok ? "" : String(r.note || "") };
   });
+  m.check = check;
+  m.corrected = check.corrected;
+  m.verdict = mistakes.verdictFromFocus(m.focus);
+  if (bad && right) m.explanation = "";
   const firstBad = m.focus.find((f) => !f.ok);
   m.errorType = firstBad ? firstBad.aspect : "none";
   return m;
@@ -1106,12 +1107,11 @@ function saveSentenceFindings(m, { source, text, wordId, word }) {
   try {
     saved = mistakes.record({
       source,
-      sentence: text,
-      corrected: m.corrected || "",
+      text,
+      check: m.check,
       wordId,
       word,
-      issues: m.otherIssues,
-      wordIssues: m.wordIssues,
+      focus: (m.focus || []).map((f) => f.aspect),
       focusErrors: (m.focus || []).filter((f) => !f.ok).length,
     });
     for (const f of m.focus || []) if (f.ok) mistakes.resolveWordAspect(wordId, f.aspect);
@@ -1443,40 +1443,38 @@ const TEXT_SCHEMA = () => ({
       },
     },
     comment: { type: "string" },
-    otherIssues: mistakes.issueSchema(),
-    corrected: { type: "string" },
+    mistakes: writing.mistakeSchema(),
   },
-  required: ["words", "comment", "otherIssues", "corrected"],
+  required: ["words", "comment", "mistakes"],
   additionalProperties: false,
 });
 
-/** Mark a text with ONE request. Returns the verdict on each word and the rest. */
-async function markText({ situation, words, text }) {
+/** Mark a text (one request, and one for the second check). Returns the verdict on each word and the rest. */
+async function markText({ situation, words, text, at, not }) {
   const data = await withTimeout(
     ai.callJson({
-      feature: "practice",
-      system: prompts.getPrompt("today_text"),
+      feature: "writing",
+      system: writing.system("today_text"),
       user:
         `Situation: ${situation}\nWords:\n${words.map((w) => `- ${w.word}${w.pos ? ` (${w.pos})` : ""}: ${w.meaning}`).join("\n")}\n\n` +
-        `${mistakes.knownTopicsText()}\n\nThe learner's text: ${text}`,
+        `The learner's text: ${text}`,
       schema: TEXT_SCHEMA(),
-      maxTokens: 1500,
+      maxTokens: 3000,
     }),
-    45000
+    75000
   );
   const m = data || {};
   if (!Array.isArray(m.words)) throw new Error("The AI's answer could not be read.");
   const V = ["correct", "partial", "incorrect"];
-  return {
-    words: words.map((w, i) => {
-      const r = m.words.find((x) => x && norm(x.word) === norm(w.word)) || m.words[i] || {};
-      const used = bank.uses(text, w.word) || r.used === true;
-      return { id: w.id, word: w.word, verdict: !used ? "missing" : V.includes(r.verdict) ? r.verdict : "correct", note: used ? String(r.note || "") : "" };
-    }),
-    comment: String(m.comment || ""),
-    otherIssues: m.otherIssues || [],
-    corrected: String(m.corrected || "").trim(),
-  };
+  const said = words.map((w, i) => {
+    const r = m.words.find((x) => x && norm(x.word) === norm(w.word)) || m.words[i] || {};
+    const used = bank.uses(text, w.word) || r.used === true;
+    return { id: w.id, word: w.word, verdict: !used ? "missing" : V.includes(r.verdict) ? r.verdict : "correct", note: used ? String(r.note || "") : "" };
+  });
+  const check = (
+    await writing.check([{ text, mistakes: m.mistakes, words: said.map((x, i) => ({ word: x.word, meaning: words[i].meaning, ok: x.verdict === "correct" || x.verdict === "missing" })), source: "today", at, not }])
+  )[0];
+  return { words: writing.settle(said, check), comment: String(m.comment || ""), check, corrected: check.corrected };
 }
 
 /** Save what the marking found: evidence for each word used, other mistakes for "New mistakes". */
@@ -1505,7 +1503,7 @@ function keepTextResult(text, words, m, at) {
   }
   let saved = { issues: [] };
   try {
-    saved = mistakes.record({ source: "today", sentence: text, corrected: m.corrected, issues: m.otherIssues, focusErrors: m.words.filter((w) => ["partial", "incorrect"].includes(w.verdict)).length });
+    saved = mistakes.record({ source: "today", text, check: m.check, focusErrors: m.words.filter((w) => ["partial", "incorrect"].includes(w.verdict)).length, at });
   } catch (e) {
     /* saving extra findings must never break marking */
   }
@@ -1518,6 +1516,8 @@ const publicText = (text, m, issues) => ({
   comment: m.comment,
   otherIssues: issues,
   corrected: m.corrected && m.corrected !== text ? m.corrected : "",
+  later: !m.check.ok, // the second check was not possible: the mistakes follow in "New mistakes"
+  v: 2,
 });
 
 async function answerText(s, it, p) {
@@ -1615,6 +1615,35 @@ async function markWaitingTexts({ now = false } = {}) {
     marking = false;
   }
   return { marked };
+}
+
+/** Short texts marked before v39, without the second check. */
+const oldTexts = () => loadTexts().list.filter((t) => t.status === "done" && t.result && !t.result.v);
+
+/** Mark such a text again: its result, and the marks of its words. */
+async function markOldText(item, not) {
+  const m = await markText({ ...item, not });
+  if (!m.check.ok) return { check: m.check, words: [] };
+  const RATE = { correct: 3, partial: 2, incorrect: 1 };
+  const d = db.handle();
+  const repaired = [];
+  for (const w of m.words) {
+    const e = d.prepare(`SELECT * FROM word_events WHERE word_id = ? AND question_type = 'today:write_text' AND user_answer = ? AND voided = 0`).get(w.id, item.text.slice(0, 1500));
+    if (!e || !RATE[w.verdict]) continue;
+    const right = w.verdict === "correct";
+    d.prepare(`UPDATE word_events SET correct = ?, rating = ?, correct_answer = ?, explanation = ? WHERE id = ?`).run(right ? 1 : 0, RATE[w.verdict], m.corrected, w.note, e.id);
+    if (right !== !!e.correct) {
+      bumpCounters(w.id, 0, right ? 1 : -1, null);
+      moveStep(w.id, "write_text", right);
+      if (right) repaired.push(w.word);
+    }
+    memory.recomputeWord(w.id);
+  }
+  const t = loadTexts();
+  const x = t.list.find((y) => y.id === item.id);
+  if (x) x.result = publicText(item.text, m, m.check.edits.filter((e) => !e.word).map(mistakes.shown));
+  saveTexts(t);
+  return { check: m.check, words: repaired };
 }
 
 /** The last short texts with their results, newest first. Reading them marks them as seen. */
@@ -1716,7 +1745,7 @@ async function markOwnSentence(wordId, sentence) {
   const focus = mistakes.focusFor(word, info);
   let m;
   try {
-    m = await markSentence({ word: word.word, meaning: info.meaning, pos: info.pos, focus }, text, info);
+    m = await markSentence({ word: word.word, meaning: info.meaning, pos: info.pos, focus, source: "sheet" }, text, info);
   } catch (e) {
     return { error: `Could not check your sentence: ${e.message}` };
   }
@@ -1746,6 +1775,7 @@ async function markOwnSentence(wordId, sentence) {
     focus: m.focus,
     wordIssues: saved.wordIssues,
     otherIssues: saved.issues,
+    later: !m.check.ok,
   };
 }
 
@@ -1821,6 +1851,8 @@ module.exports = {
   otherSituation,
   prepare,
   markWaitingTexts,
+  oldTexts,
+  markOldText,
   texts,
   reminderDue,
   markOwnSentence,

@@ -246,7 +246,7 @@ error and rewrite the sentence correctly.
   this mechanically.
 - rule: one short line stating the rule.
 - errorType, and patternKey: short label of the mistake pattern ("deprive + OF",
-  "scrutiny = uncountable"); reuse the student's existing key when it matches.
+  "scrutiny = uncountable").
 - Never signal the error with quotes, capitals, brackets or hints.
 
 Good example:
@@ -293,35 +293,26 @@ VERDICTS: "correct", "partial" or "incorrect".
   target word: "correct" = used naturally and correctly (meaning, form,
   collocation, preposition); "partial" = used acceptably but with an error in
   how that word is used; "incorrect" = misused or missing. The item's verdict is
-  the worst of its wordResults. Then check the whole text for every OTHER
-  mistake (articles, prepositions of other words, countability, tense, word
-  order, run-on sentences, apostrophes, register, spelling) and list each one in
-  otherIssues — they are taught and saved, but they do NOT change the verdict.
-  For otherIssues give a short GENERAL topic title for each rule (reuse the
-  learner's known topic titles exactly when one fits). For every other item
-  type, otherIssues is an empty array.
+  the worst of its wordResults. Mistakes in the rest of the text do NOT change
+  the verdict.
+
+mistakes: for writing items every mistake in the student's text; for
+error_correction items every mistake that is still in the student's own
+sentence. An empty array for definition items.
 
 EXPLANATION — the most important part. The student reads it to learn.
 - Write to the student ("you", "your answer"). Never write "The student…".
-- Wrong or partial: name each error, teach the rule behind it, give the fix.
-  For writing use short lines like:
-  "• 'as a leverage' → 'as leverage' — leverage is uncountable".
-  Put the learner's full text with every mistake fixed (and nothing else
-  changed) in "corrected", not in the explanation; the app shows it under
-  their own text so they can compare the two.
+- definition and error_correction, wrong or partial: teach the rule behind it.
+- writing: leave the explanation empty. The app shows the list of mistakes.
 - Correct: one genuinely useful extra point (a collocation, a register note, a
   contrast with a near-synonym) or an empty string. No long praise.
-- If the student repeats a mistake listed in their profile, say so.
 
 FAIRNESS: accept valid alternatives that native speakers really use. If an item
 was flawed or ambiguous, say so plainly and mark in the student's favour. Never
 defend a bad question.
 
-For every wrong or partial item give patternKey + patternRule: a short reusable
-label for the student's mistake and the rule (reuse the exact key from the
-student's known patterns when it is the same mistake). Use "" when correct.
-
-summary: two or three honest sentences about this part of the exam.`,
+summary: two or three honest sentences about this part of the exam, without naming
+single mistakes.`,
 
 
   // ---- Today screen (daily practice) ----
@@ -389,25 +380,10 @@ verdict: "correct" = every focus aspect ok; "partial" = meaning ok but another
 focus aspect wrong; "incorrect" = meaning wrong or word missing. Mistakes outside
 the focus NEVER change the verdict.
 
-explanation: to the learner ("you"), short, ONLY about the focus: what was right,
-what was wrong, the rule and the fix.
-wordIssues: anything else wrong with the TARGET WORD itself that is outside the
-focus (aspect + a short note with the fix). Empty array if none.
-otherIssues: every OTHER mistake in the sentence that is not about the target
-word: grammar, articles, tenses, agreement, prepositions of other words,
-countability, word order, sentence structure, a badly chosen other word,
-collocations of other words, register, spelling, punctuation. Each with the
-wrong words exactly as written, the fix, the rule in one sentence, a category,
-and a topic: a short GENERAL title of the rule that would group the same
-mistake in other sentences (e.g. 'Missing "the" before a specific noun',
-'Present perfect vs past simple', 'Uncountable nouns take no "a"'). When one of
-the learner's known topics fits, copy its title exactly. For word_choice give
-the better word in newWord. Do not report style preferences as mistakes; only
-real errors or clearly unnatural English.
-corrected: the learner's sentence with EVERY error fixed (the same sentence if
-there was none).
-errorType: the main focus error (meaning, form, collocation, preposition,
-register) or "none".`,
+note of a focus aspect: only when ok = false, what is wrong and the fix.
+explanation: to the learner ("you"), short, ONLY about how the target word was
+used. No other mistakes here.
+mistakes: every mistake in the sentence, also the ones about the target word.`,
 
   // ---- v37: the four-part daily practice ----
   practice_write: `You prepare practice for an adult IELTS learner. For EACH word given (in the
@@ -474,16 +450,51 @@ words: one entry for EVERY word listed, in the order given.
 - note: to the learner ("you"), one short sentence: what is wrong and the fix. Empty if correct.
 Be fair: accept any use a native speaker would accept. Mistakes in the rest of the text
 NEVER change the verdict of a word.
-comment: one or two short, friendly sentences to the learner about the words, honest and
-specific. No general praise.
-otherIssues: every OTHER real mistake in the text that is not about the listed words:
-grammar, articles, tenses, prepositions of other words, word order, a badly chosen other
-word, spelling. Each with the wrong words exactly as written, the fix, the rule in one
-sentence, a category, and a topic: a short GENERAL title of the rule. When one of the
-learner's known topics fits, copy its title exactly. For word_choice give the better word
-in newWord. Do not report style preferences.
-corrected: the text with every mistake fixed, changing nothing else (the same text if there
-was none).`,
+comment: one or two short, friendly sentences to the learner about what the text says and
+which words worked well, honest and specific. No general praise, and no word about mistakes.
+mistakes: every mistake in the text, also the ones about the listed words.`,
+
+  // ---- v39: the same rules wherever the learner's writing is marked ----
+  writing_mistakes: `MISTAKES — how to list what is wrong in the learner's text.
+mistakes: one entry for every real mistake, in the order of the text.
+- wrong: the wrong words, copied character by character from the text. Only the few
+  words that hold the mistake, but enough of them to be found once. Entries never overlap.
+- right: the words that must stand there instead. With every "wrong" replaced by its
+  "right", the text is fully correct and still says what the learner wanted to say.
+- rule: the reason, one short sentence to the learner, true for exactly this sentence.
+- topic: the id from the list of topics that names this rule. Take "other" when none
+  fits; never force one.
+- word and aspect: only when the mistake is about how a TARGET word is used. Then word is
+  the target word and aspect says what is wrong with it. Otherwise "" and "none".
+- newWord: only with the topic word_choice, the word the learner needed. Otherwise "".
+Read the text word by word: articles, prepositions, tenses, singular and plural, verb
+forms, word order, word choice, spelling, capital letters, punctuation.
+A mistake is something every careful teacher marks as wrong. Words that a native speaker
+could also write are NOT a mistake, even if you would write it another way: no taste,
+no "more natural" versions, no British or American preferences. Never change the
+learner's ideas. An empty list is right when the text is right.
+Never speak about a mistake anywhere else in your answer: the app shows this list.`,
+
+  writing_check: `You are a strict and fair examiner of English. Answer every numbered line
+on its own, in order. id: copy the number.
+- PART: one sentence in two versions, A and B, that differ only inside the [brackets].
+  Judge only the words in the brackets, in this sentence. The rest may hold other mistakes;
+  ignore them. answer: "A" if only A is correct English there, "B" if only B is correct,
+  "both" if a careful native speaker could write either one with the same idea, "neither" if both
+  are wrong. Say "both" also when one of them only sounds nicer to you.
+  better: only with "neither", the words that must stand in the brackets, with the same
+  idea and nothing else changed. Otherwise "".
+- WORD: a sentence with one word in [brackets], and a meaning. answer: "yes" if the word is
+  used with this meaning, in a right form, with partners and a preposition that a native
+  speaker would accept. Otherwise "no". Ignore every other mistake in the sentence.
+- GAP: a sentence with a gap and numbered options. answer: the numbers of ALL options that
+  are correct there, for example "2" or "1, 3". "0" if none is.
+- CLEAN: a sentence. answer: "yes" if it is correct and natural as it stands, otherwise "no".
+Outside PART, better is always "".`,
+
+  mistakes_again: `You look at short texts that an adult IELTS learner wrote some time ago. They are
+numbered; some have a target word the learner was practising. For each text give its number n
+and its list of mistakes. Judge every text on its own, as if you saw it for the first time.`,
 
   // ---- v22: mistakes found in the learner's own writing ----
   mistake_analysis: `You analyse the writing mistakes of an adult IELTS learner, collected
@@ -498,49 +509,43 @@ words: words or phrases the learner clearly needed in their sentences and should
 learn (from the word-choice notes and examples), each with why. Only real,
 useful words; empty if none.`,
 
-  mistake_sheet: `You write a SHORT, active study sheet that fixes ONE recurring mistake
-of an adult IELTS learner. You get the topic, the rule noted while marking, and
-the learner's own wrong sentences.
+  mistake_sheet: `You write a SHORT, active study sheet about ONE grammar topic for an adult
+IELTS learner. You get the topic, its rule, and mistakes the learner made. The app shows
+the learner's own sentences itself; do not repeat or correct them.
 rule: the rule in plain words, 2–4 short sentences, with the exceptions that
 matter at this level.
-yourSentences: each of the learner's sentences: the wrong version, the corrected
-version, and why (one line).
-examples: 3–4 correct, natural example sentences on IELTS-type topics that show
-the rule.
+examples: 4 correct, natural sentences on IELTS-type topics that show the rule.
 trap: the usual trap that makes learners make this mistake, and how to notice it.
-selfTest: 3–4 quick questions that make the learner APPLY the rule (fill a gap,
-fix a sentence, choose a form), each with its answer.
+test: 4 NEW sentences (12–20 words) with exactly ONE mistake each, and it is a mistake of
+this topic. sentence: the sentence with the mistake. wrong: the wrong words, copied exactly
+from the sentence. right: what must stand there instead; then the sentence is fully
+correct. Everything else in the sentence is correct and natural.
 Be accurate. Never invent a rule that native speakers do not follow.`,
 
-  mistake_fix_exam: `You write a short practice exam that helps an adult IELTS learner fix
-recurring mistakes. You get 1–3 TOPICS, each with its rule and the learner's own
-wrong sentences.
-For EACH topic write exactly 4 items, in this mix:
-1. type "correct": a NEW sentence (IELTS-type topic: education, work,
-   environment, technology, health, society, cities) with exactly ONE error of
-   this topic; answer = the fully corrected sentence.
-2. type "correct": one of the learner's OWN wrong sentences, used as written
-   (ownSentence = true), but containing only this topic's error (fix any other
-   errors first); answer = the fully corrected sentence.
-3. type "choice": a sentence with a gap (____) where only one of exactly 4
-   options is correct by this topic's rule; answer = that option, written
-   exactly as in options. The wrong options must be the typical wrong forms.
-4. type "rewrite": a correct-meaning task that makes the learner produce the
-   rule themselves, e.g. "Rewrite in the past" / "Join the two sentences" /
-   "Rewrite so it is correct and natural"; answer = one model sentence.
-topic: copy the topic title exactly. instruction: short, to the learner.
-accept: other fully correct answers a learner could reasonably write.
-explanation: the rule applied to this item, 1–2 short sentences.
-Every item must have ONE clear correct answer. Never put more than one error of
-the topic in a "correct" item, and never add errors of other kinds.`,
+  mistake_fix_exam: `You write practice questions that help an adult IELTS learner with
+grammar topics. For each TOPIC you get its rule and examples of the learner's mistakes. The
+app asks about the learner's own sentences itself; write only NEW sentences about other
+subjects (education, work, environment, technology, health, society, cities).
+For EACH topic write:
+- 3 questions of type "correct": a natural sentence (12–22 words) with exactly ONE mistake,
+  and it is a mistake of this topic. sentence: the sentence with the mistake. wrong: the
+  wrong words, copied exactly from the sentence. right: what must stand there instead; with
+  it the sentence is fully correct.
+- 3 questions of type "choice": a natural sentence with one gap written as ____ . options:
+  exactly 4 different ones. right: the only option that is correct there, written exactly
+  as in options. The three others must be plainly wrong by this topic's rule, not only
+  less common. wrong: empty.
+topic: the topic id, copied. rule: why it is right, 1–2 short sentences to the learner,
+true for exactly this sentence.
+Everything outside the mistake or the gap is correct and natural. A sentence in which a
+careful native speaker could accept the "wrong" version, or a second option, is not allowed.`,
 
-  mistake_fix_mark: `You mark one answer in a "fix my mistakes" practice exam for an adult
-IELTS learner. The item practises one mistake topic. verdict "correct" = the
-learner's answer is fully correct English, fixes the topic's error (or applies
-the topic's rule), and keeps the meaning; small differences from the model
-answer are fine. "incorrect" = the topic's error is still there, a new error was
-introduced, or the task was not done. explanation: to the learner ("you"), 1–3
-short sentences: what was right or wrong, and the fix.`,
+  mistake_fix_mark: `You mark one answer in a "fix my mistakes" exam for an adult IELTS learner. They saw a
+sentence with one mistake and wrote it again. You get the mistake, the correct sentence and
+what they wrote.
+fixed: true if the mistake is gone from their sentence, also when they solved it in another
+way. Other changes do not matter here.
+mistakes: mistakes that are in the learner's sentence now. Words that also stand in the correct sentence are right and are never listed.`,
 
   // ---- Phase 4: register and weekly use tasks ----
   register_classify: `For each English word or phrase given, say where it is at home:
@@ -604,15 +609,10 @@ correct form)? verdict: "correct" = used naturally and correctly; "partial" = us
 with an error in form, collocation, preposition or meaning nuance; "incorrect" = used
 wrongly; "missing" = not used. Give a short note per word (the fix when needed).
 Judge each target word only on how THAT word is used: other mistakes never change its
-verdict. Then: feedback = 3–5 short lines to the learner ("you") on vocabulary use (range,
-precision, collocation, register for this task), and corrections = the most important
-corrections as "wrong -> right — rule" lines (at most 8). otherIssues = every mistake in
-the text that is not about the target words (grammar, articles, tenses, word order,
-structure, other word choices, spelling, punctuation), each with a short GENERAL topic
-title (reuse the learner's known topic titles exactly when one fits). corrected = the
-learner's whole answer with every mistake fixed and nothing else changed (keep their
-ideas, order and paragraphs), so they can compare it with what they wrote. Be honest
-and specific. Do not give an IELTS band score.`,
+verdict. feedback = 3–5 short lines to the learner ("you") on the answer as a whole (range,
+precision and register of the vocabulary, how well the ideas are expressed), without naming
+single mistakes. mistakes = every mistake in the answer, also the ones about the target
+words. Be honest and specific. Do not give an IELTS band score.`,
 
   chat: `You are a direct, precise, and honest English vocabulary tutor for an IELTS
 student. Answer their questions about the vocabulary, study sheet, or exam
@@ -657,6 +657,9 @@ const LABELS = {
   mistake_sheet: "New mistakes — study sheet for one mistake topic",
   mistake_fix_exam: "Fix my mistakes — writing the exam",
   mistake_fix_mark: "Fix my mistakes — marking an answer",
+  writing_mistakes: "All marking — how mistakes in your writing are listed",
+  writing_check: "All marking — the second check of every correction",
+  mistakes_again: "New mistakes — looking at your older texts again",
   chat: "Chat / ask-a-question",
 };
 

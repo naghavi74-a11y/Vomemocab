@@ -246,18 +246,20 @@
   // ---- who is answering ----
   function renderNow() {
     const { list, totals } = ui.st;
-    const at = list.findIndex((k) => k.answering);
-    const k = list[at];
+    const k = list.find((x) => x.answering);
+    const nr = (x) => list.indexOf(x) + 1;
+    const first = list.find((x) => x.model && !x.marks) || list.find((x) => x.model);
+    const strong = list.find((x) => x.marks && x.model);
     const ready = list.filter((x) => works(x) && x.model && !x.restUntil).length;
     let b;
     if (!list.some((x) => x.model)) b = `<div class="banner warn"><span>No AI yet. Add a key below.</span></div>`;
-    else if (at < 0)
+    else if (!k)
       b = `<div class="banner error"><span><strong>No key is working.</strong> Users can't get AI answers. Add credit or another key, then press <em>Check</em>.</span></div>`;
-    else if (at === 0 && k.status === "small")
-      b = `<div class="banner warn"><span>Key 1 is answering: <strong>${esc(k.model)}</strong> (${esc(shortName(k.provider))}), but some requests were too long for it.${list.length > 1 ? " The next key answers those." : " Add a backup key, or choose a bigger model."}</span></div>`;
-    else if (at === 0) b = `<div class="banner success"><span>Key 1 is answering: <strong>${esc(k.model)}</strong> (${esc(shortName(k.provider))}).</span></div>`;
+    else if (k === first && k.status === "small")
+      b = `<div class="banner warn"><span>Key ${nr(k)} is answering: <strong>${esc(k.model)}</strong> (${esc(shortName(k.provider))}), but some requests were too long for it.${list.length > 1 ? " The next key answers those." : " Add a backup key, or choose a bigger model."}</span></div>`;
+    else if (k === first) b = `<div class="banner success"><span>Key ${nr(k)} is answering: <strong>${esc(k.model)}</strong> (${esc(shortName(k.provider))}).${strong && strong !== k ? ` Key ${nr(strong)} marks what people write: <strong>${esc(strong.model)}</strong>.` : ""}</span></div>`;
     else
-      b = `<div class="banner warn"><span>Key ${at === 1 ? "1 can't answer" : `1 to ${at} can't answer`} right now. <strong>Key ${at + 1} has taken over</strong>: ${esc(k.model)} (${esc(shortName(k.provider))}).</span></div>`;
+      b = `<div class="banner warn"><span>Key ${nr(first)} can't answer right now. <strong>Key ${nr(k)} has taken over</strong>: ${esc(k.model)} (${esc(shortName(k.provider))}).</span></div>`;
     $("c-now").innerHTML = `
       <div class="card-title-row"><h2>Now</h2></div>
       ${b}
@@ -273,7 +275,7 @@
   function rowHtml(k, i, n) {
     const busy = ui.busy && ui.busy.id === k.id ? ui.busy.what : "";
     const off = ui.busy ? "disabled" : "";
-    const [tone, text] = !k.model ? ["mid", "No model chosen"] : k.answering && k.status !== "small" ? ["now", "Answering now"] : STATUS[k.status] || STATUS.down;
+    const [tone, text] = !k.model ? ["mid", "No model chosen"] : k.answering && k.status !== "small" ? ["now", "Answering now"] : k.marks && works(k) && !k.restUntil ? ["now", "Marks writing"] : STATUS[k.status] || STATUS.down;
     const failed = k.model && !works(k);
     const why = failed || (k.model && k.status === "small");
     return `<li class="adm-item ${k.answering ? "is-now" : ""} ${failed ? "is-off" : ""}" data-id="${esc(k.id)}">
@@ -281,6 +283,7 @@
       <div class="adm-what">
         <strong>${esc(k.model || shortName(k.provider)).replace(/\//g, "/<wbr>")}</strong>
         <span class="muted">${esc(shortName(k.provider))} · …${esc(k.last4)}${k.model ? ` · ${k.usedToday} answer${k.usedToday === 1 ? "" : "s"} today` : ""}</span>
+        ${k.marks ? `<span class="muted">For marking what people write. Other requests use it only when the other keys fail.</span>` : ""}
       </div>
       <span class="adm-pill ${tone}">${text}</span>
       <div class="adm-move" ${n === 1 ? "hidden" : ""}>
@@ -299,6 +302,7 @@
           : `<div class="adm-acts">
                ${k.model ? `<button class="secondary" data-do="check" ${off}>${busy === "check" ? '<span class="spinner"></span> Checking…' : "Check"}</button>` : ""}
                <button class="secondary" data-do="change" ${off}>${k.model ? "Change" : "Choose a model"}</button>
+               ${k.model && (n > 1 || k.marks) ? `<button class="secondary" data-do="role" ${off}>${k.marks ? "Use for everything" : "Use only for marking"}</button>` : ""}
                <button class="danger" data-do="remove" ${off}>Remove</button></div>`
       }
     </li>`;
@@ -364,6 +368,7 @@
     let args = { id };
     let action = what;
     if (what === "yes") action = "remove";
+    if (what === "role") args.marks = !k.marks;
     if (what === "up" || what === "down") {
       action = "order";
       const ids = list.map((x) => x.id);
@@ -1092,7 +1097,8 @@
     ["Exams", /^(exam_|grading)/],
     ["Today and Progress", /^(today_|practice_|problem_word)/],
     ["This week", /^use_/],
-    ["New mistakes", /^mistake_/],
+    ["Marking", /^writing_/],
+    ["New mistakes", /^mistakes?_/],
     ["Words", /^(word_value|register_)/],
     ["Chat", /^chat$/],
   ];
