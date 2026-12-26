@@ -33,7 +33,13 @@ jobs:
       # Weeks of simulated practice, on words and answers of an older version.
       - run: node test/practice.cjs
         working-directory: web
+      # Questions stay with the meaning studied; reported ones don't count.
+      - run: node test/meaning.cjs
+        working-directory: web
       - run: node test/taps.cjs dist
+        working-directory: web
+      # Reports arrive, and the mascot follows the AI that works.
+      - run: node test/reports.cjs dist
         working-directory: web
       # A person's own API key follows the owner's choice.
       - run: node test/ownkey.cjs dist

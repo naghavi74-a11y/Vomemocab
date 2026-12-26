@@ -85,7 +85,7 @@ function isTimeout(err) {
 // strictest mode first and step down on rejection OR timeout (some Gemini
 // models hang on strict schema mode — observed live). The prompt always
 // describes the schema too, so even the weakest mode still produces usable JSON.
-async function chatJson({ apiKey, baseURL, headers, model, system, user, schema, maxTokens, jsonMode }) {
+async function chatJson({ apiKey, baseURL, headers, model, system, user, schema, maxTokens, jsonMode, onAnswer }) {
   const client = makeClient({ apiKey, baseURL, headers });
 
   const attempts = [];
@@ -128,9 +128,11 @@ async function chatJson({ apiKey, baseURL, headers, model, system, user, schema,
           `The model returned an empty response (finish_reason: ${finish || "unknown"}).`
         );
       }
+      const real = String(res.model || model).replace(/^models\//, "");
+      if (onAnswer) onAnswer(real);
       logger.ok(
         "ai",
-        `${String(res.model || model).replace(/^models\//, "")} responded in ${((Date.now() - t0) / 1000).toFixed(1)}s (${attempt.label}, ${text.length} chars).`
+        `${real} responded in ${((Date.now() - t0) / 1000).toFixed(1)}s (${attempt.label}, ${text.length} chars).`
       );
       return text;
     } catch (err) {

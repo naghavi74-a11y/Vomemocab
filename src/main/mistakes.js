@@ -453,7 +453,7 @@ const ANALYSIS_SCHEMA = {
 };
 
 let analysing = false;
-async function analyse() {
+async function analyse({ quiet = false } = {}) {
   if (!ai.isConfigured()) return { error: "Connect an AI model in Settings first." };
   if (analysing) return { error: "The analysis is already running." };
   const ov = overview();
@@ -469,7 +469,7 @@ async function analyse() {
         .map((t) => `- ${t.title} (${t.count}×, last ${String(t.lastSeen).slice(0, 10)}): ${t.examples.slice(0, 3).map((e) => `"${e.wrong}" → "${e.right}"`).join("; ")}`)
         .join("\n") +
       `\n\nWord-choice notes:\n${ov.words.suggest.slice(0, 10).map((w) => `- ${w.word}: ${w.why}`).join("\n") || "none"}`;
-    const data = await ai.callJson({ feature: "mistakes", system: prompts.getPrompt("mistake_analysis"), user, schema: ANALYSIS_SCHEMA, maxTokens: 2500 });
+    const data = await ai.callJson({ feature: "mistakes", quiet, system: prompts.getPrompt("mistake_analysis"), user, schema: ANALYSIS_SCHEMA, maxTokens: 2500 });
     const out = {
       summary: clip(data && data.summary, 1500),
       weaknesses: ((data && data.weaknesses) || []).slice(0, 5).map((w) => ({ title: clip(w.title, 120), why: clip(w.why, 400) })),
@@ -498,7 +498,7 @@ function maybeAutoAnalyse() {
     const n = h()
       .prepare(`SELECT COUNT(*) AS n FROM found_mistakes WHERE kind = 'general' AND dismissed = 0 AND created_at > ?`)
       .get(a ? a.at : "0").n;
-    if (n >= AUTO_ANALYSE_EVERY) analyse().catch(() => {});
+    if (n >= AUTO_ANALYSE_EVERY) analyse({ quiet: true }).catch(() => {});
   } catch (e) {
     /* never let the analysis break marking */
   }
@@ -680,6 +680,7 @@ function publicFix(s) {
           ownSentence: cur.ownSentence,
           retry: s.queue.slice(0, s.pos).includes(cur.id),
           answered: s.answeredPos === s.pos,
+          reported: !!cur.reported,
           feedback: s.answeredPos === s.pos ? s.lastFeedback : null,
         }
       : null,
@@ -844,11 +845,40 @@ async function fixAnswer({ itemId, answer }) {
   return { result: s.lastFeedback, session: publicFix(s) };
 }
 
+/** The learner says that this question is wrong: it leaves the exam and counts for nothing. */
+function fixReport({ itemId }) {
+  const s = loadFix();
+  const it = s && !s.finished ? s.items.find((x) => x.id === itemId) : null;
+  if (!it || it.reported) return { error: "This question is out of date.", session: publicFix(s) };
+  const answered = s.answeredPos === s.pos;
+  const last = it.attempts[it.attempts.length - 1];
+  const about = {
+    type: it.type === "choice" ? "fix_choice" : "fix_sentence",
+    word: "",
+    meaning: (s.topics.find((t) => t.id === it.topicId) || {}).title || "",
+    question: { situation: it.instruction, sentence: it.sentence, options: it.options, right: it.answer, why: it.explanation },
+    answer: last ? last.answer : "",
+    result: answered && s.lastFeedback ? `${s.lastFeedback.correct ? "correct" : "wrong"} | ${s.lastFeedback.explanation || ""}` : "not answered",
+  };
+  it.reported = true;
+  s.queue = s.queue.filter((id, i) => i <= s.pos || id !== it.id);
+  if (answered) {
+    s.lastFeedback = { ...s.lastFeedback, retry: false };
+    saveFix(s);
+    return { about, session: publicFix(s) };
+  }
+  s.answeredPos = s.pos;
+  s.lastFeedback = null;
+  saveFix(s);
+  return { about, session: fixNext().session };
+}
+
 function finishFix(s) {
   const d = h();
   const today = dayKey();
+  const asked = s.items.filter((x) => !x.reported);
   const results = s.topics.map((t) => {
-    const its = s.items.filter((x) => x.topicId === t.id);
+    const its = asked.filter((x) => x.topicId === t.id);
     const first = its.filter((x) => x.attempts[0] && x.attempts[0].correct).length;
     const passed = its.length > 0 && first / its.length >= 0.75;
     const row = d.prepare(`SELECT * FROM mistake_topics WHERE id = ?`).get(t.id);
@@ -872,8 +902,8 @@ function finishFix(s) {
     }
     return { id: t.id, title: t.title, firstTry: first, total: its.length, passed, fixDays: days.length, fixNeeded: FIX_DAYS_NEEDED, fixed: status === "fixed", due };
   });
-  const first = s.items.filter((x) => x.attempts[0] && x.attempts[0].correct).length;
-  s.results = { topics: results, firstTry: first, total: s.items.length, score: s.items.length ? Math.round((first / s.items.length) * 100) : 0 };
+  const first = asked.filter((x) => x.attempts[0] && x.attempts[0].correct).length;
+  s.results = { topics: results, firstTry: first, total: asked.length, score: asked.length ? Math.round((first / asked.length) * 100) : 0 };
   s.finished = true;
   s.finishedAt = nowIso();
   let hist = [];
@@ -934,6 +964,7 @@ module.exports = {
   fixStart,
   fixAnswer,
   fixNext,
+  fixReport,
   fixDiscard,
   fixGet: () => ({ session: publicFix(loadFix()) }),
   clearAll,

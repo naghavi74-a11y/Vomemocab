@@ -288,6 +288,8 @@ function init() {
     "ALTER TABLE words ADD COLUMN step INTEGER",
     "ALTER TABLE words ADD COLUMN seen_json TEXT",
     "ALTER TABLE words ADD COLUMN practice_json TEXT",
+    // v42: which sentences use the meaning studied (senses.js).
+    "ALTER TABLE words ADD COLUMN sense_json TEXT",
   ]) {
     try {
       db.exec(sql);
@@ -635,6 +637,23 @@ function voidEvents(examId, questionIndex) {
     .all(examId, questionIndex);
   db.prepare(`UPDATE word_events SET voided = 1 WHERE exam_id = ? AND question_index = ?`).run(examId, questionIndex);
   return rows.map((r) => r.word_id);
+}
+
+/** Single answers that no longer count (a question the learner reported). Returns them. */
+function voidEventRows(ids) {
+  const out = [];
+  for (const id of ids) {
+    const e = db.prepare(`SELECT id, word_id, correct FROM word_events WHERE id = ? AND voided = 0`).get(id);
+    if (!e) continue;
+    db.prepare(`UPDATE word_events SET voided = 1 WHERE id = ?`).run(id);
+    out.push(e);
+  }
+  return out;
+}
+/** The marks that one written text gave to its words. */
+function eventsOfText(wordIds, questionType, text) {
+  const q = db.prepare(`SELECT id FROM word_events WHERE word_id = ? AND question_type = ? AND user_answer = ? AND voided = 0 ORDER BY id DESC LIMIT 1`);
+  return wordIds.map((id) => q.get(id, questionType, text)).filter(Boolean).map((e) => e.id);
 }
 
 // Most recent answers for the given words — used to give any model the
@@ -1111,6 +1130,8 @@ module.exports = {
   getSkillsForWord,
   replaceSkills,
   voidEvents,
+  voidEventRows,
+  eventsOfText,
   updateEventResult,
   countWordsFirstSeenSince,
   countTodayAnswersSince,

@@ -97,4 +97,4 @@ function forget() {
   queue = [];
 }
 
-module.exports = { start, send, flush, forget, clean };
+module.exports = { start, send, flush, forget, clean, platform };

@@ -1155,7 +1155,8 @@ function feedbackHtml(fb, it, ctx) {
         : ""
       : `<div class="fb-answer"><span class="today-word small">${ctx.esc(fb.correctAnswer || fb.word)}</span></div>`;
   const notes = [];
-  if (fb.guessedRight) notes.push("You were guessing, so this counts as weaker evidence and the word comes back a little sooner.");
+  if (it.reported) notes.push("You reported this question. It doesn't count.");
+  else if (fb.guessedRight) notes.push("You were guessing, so this counts as weaker evidence and the word comes back a little sooner.");
   if (fb.sureWrong && !it.retry) notes.push("You were sure, so this one is worth a closer look.");
   if (fb.retry) notes.push(it.type === "copy" ? "Type it once more at the end of this part." : "It comes back at the end of this part, in another way and with more help.");
   else if (fb.back != null && !it.retry) notes.push(fb.back <= 1 ? "Next time: tomorrow." : `Next time: in ${fb.back} days.`);
@@ -1230,6 +1231,7 @@ function renderSession(view, sess) {
         <div id="today-item">${itemHtml(it, ctx)}</div>
         <div id="today-fb"></div>
         <div id="today-err"></div>
+        ${it.reported ? "" : window.Report.link("", it.type === "intro" ? "Something is wrong with this card" : it.type === "write_text" ? "Something is wrong here" : undefined)}
       </div>
     </div>`;
   window.Pron.bind(container);
@@ -1329,6 +1331,25 @@ function renderSession(view, sess) {
     renderSession(view, r.session);
   };
 
+  const rq = container.querySelector("[data-report]");
+  if (rq)
+    rq.addEventListener("click", async () => {
+      if (busy || it.pending) return;
+      const heard = ["listen_meaning", "listen_gap", "dictation"].includes(it.type);
+      const answered = showingFeedback;
+      const text = it.type === "write_text";
+      const card = it.type === "intro";
+      const reasons = text
+        ? [answered && "wrong_marking", "ambiguous"]
+        : card
+        ? ["other_meaning", "unnatural"]
+        : ["other_meaning", "two_correct", answered && "no_correct", answered && "wrong_marking", heard && "audio", !["choose_meaning", "choose_word", "dictation"].includes(it.type) && "unnatural"];
+      const r = await window.Report.send({ place: "today", itemId: it.id }, { reasons: reasons.filter(Boolean), counts: !card });
+      if (!r || !r.ok || !view.alive) return;
+      if (answered) renderSession(view, r.session);
+      else goNext();
+    });
+
   const showFeedback = (fb) => {
     showingFeedback = true;
     // Lock the answer, but keep the Play button: you can listen again after
@@ -1404,7 +1425,10 @@ function renderSession(view, sess) {
   };
 
   // Already answered (e.g. came back to the tab): show its feedback again.
-  if (it.answered && it.feedback) {
+  if (it.answered && it.feedback && it.feedback.status === "reported") {
+    goNext();
+    return;
+  } else if (it.answered && it.feedback) {
     showFeedback(it.feedback);
   } else if (it.pending) {
     waitForPending();
@@ -1599,10 +1623,12 @@ function renderReading(view, t, shell) {
         <div class="option-row">${q.options
           .map((o, k) => `<label class="option-label"><input type="radio" name="rq${i}" value="${ctx.esc(o)}" /><span>${q.type === "mcq" ? `<strong>${"ABCD"[k]})</strong> ` : ""}${ctx.esc(o)}</span></label>`)
           .join("")}</div>
+        ${window.Report.link(`data-n="${i}"`)}
       </div>`
       )
       .join("")}
     <div class="today-actions"><button class="primary" id="use-submit">Check my answers</button></div>`);
+  wireWeekReports(view, "reading");
   view.container.querySelector("#use-submit").addEventListener("click", async () => {
     const answers = task.questions.map((_, i) => {
       const c = view.container.querySelector(`input[name="rq${i}"]:checked`);
@@ -1643,12 +1669,25 @@ function renderReadingResult(view, t, shell) {
           <div class="use-q-text"><span class="use-q-n">${i + 1}</span><span>${ctx.esc(q.question)}</span></div>
           <p class="fb-expl">${m.correct ? "Correct" : `Your answer: ${ctx.esc(m.given || "(none)")} — correct: <strong>${ctx.esc(m.answer)}</strong>`}</p>
           ${m.explanation ? `<p class="text-muted">${ctx.esc(m.explanation)}</p>` : ""}
+          ${window.Report.link(`data-n="${i}"`)}
         </div>`;
       })
       .join("")}
     <h3 class="use-sub">Your words in this passage</h3>
     <div class="use-gloss">${targets.map((w) => `<div><strong>${ctx.esc(w.word)}</strong> — ${ctx.esc(w.meaning)}</div>`).join("")}</div>
     <div class="reading-text marked">${paragraphs(task.passage, ctx, mark)}</div>`);
+  wireWeekReports(view, "reading", true);
+}
+
+/** The report links of a weekly task. They only tell the app's maker; the result stays as it is. */
+function wireWeekReports(view, kind, marked) {
+  view.container.querySelectorAll("[data-report]").forEach((b) =>
+    b.addEventListener("click", async () => {
+      const reasons = kind === "reading" ? ["two_correct", marked && "no_correct", "ambiguous", "unnatural"] : [marked && "wrong_marking", "ambiguous"];
+      const r = await window.Report.send({ place: "week", kind, n: Number(b.dataset.n || 0) }, { reasons: reasons.filter(Boolean), counts: false });
+      if (r && r.ok) b.closest(".rq-row").remove();
+    })
+  );
 }
 
 function draftKey(kind) {
@@ -1671,7 +1710,9 @@ function renderWritingTask(view, t, shell) {
     <ol class="use-ideas">${task.ideas.map((i) => `<li>${ctx.esc(i)}</li>`).join("")}</ol>
     <textarea id="use-text" rows="${t.kind === "writing" ? 14 : 8}" placeholder="${t.kind === "writing" ? "Write your essay here…" : "Type what you would say, as if you were speaking for 1–2 minutes…"}">${ctx.esc(draft)}</textarea>
     <div class="use-count text-muted" id="use-count"></div>
-    <div class="today-actions"><button class="primary" id="use-submit">Mark my answer</button></div>`);
+    <div class="today-actions"><button class="primary" id="use-submit">Mark my answer</button></div>
+    ${window.Report.link()}`);
+  wireWeekReports(view, t.kind);
   const box = view.container.querySelector("#use-text");
   const count = view.container.querySelector("#use-count");
   const upd = () => {
@@ -1741,5 +1782,7 @@ function renderWritingResult(view, t, shell) {
       res.corrected && window.SentenceFeedback
         ? `<h3 class="use-sub">Your answer and the corrected version</h3>${window.SentenceFeedback.compare(res.answer, res.corrected, { yours: "Your answer", fixed: "Corrected" })}`
         : `<h3 class="use-sub">Your answer</h3><div class="reading-text">${paragraphs(res.answer, ctx)}</div>`
-    }`);
+    }
+    ${window.Report.link()}`);
+  wireWeekReports(view, t.kind, true);
 }

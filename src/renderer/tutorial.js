@@ -82,6 +82,7 @@ window.Tutorial = (() => {
         ["Four short parts", "Choose, type, listen, use. Any two keep your streak, all four make a full day."],
         ["A mistake", "The question comes back at the end of the part, with another sentence and more help, until you get it right."],
         ["I'm guessing", "Press this when you are not sure. The word then comes back sooner."],
+        ["Something is wrong", "Press this under a question that is wrong. It no longer counts, and it is sent to be fixed."],
         ["Keep going", "After a full day: more words, new ones first, and harder questions."],
         e.tasks && ["This week", "A reading, a writing and a speaking task made with your words."],
       ],
@@ -92,7 +93,7 @@ window.Tutorial = (() => {
       points: [
         ["New exam", "Choose the words and the size. Smart review picks the best words for you."],
         ["Your answers", e.explain ? "Every answer is corrected. Explain more gives the full reason." : "Every answer is corrected, with the reason."],
-        ["Report a problem", "Was a question wrong? Report it and it no longer counts."],
+        ["Something is wrong", "Press this under a question that is wrong. It no longer counts, and it is sent to be fixed."],
         ["Practise my mistakes", "Makes a new exam from the words you got wrong."],
         e.mistakes && ["Fix my mistakes", "A short exam about the topics in New mistakes."],
       ],

@@ -560,6 +560,7 @@ function renderExamForm(view, exam, gradeError, prefill) {
   body.querySelector("#exam-answered").addEventListener("click", jumpToUnanswered);
   updateProgress();
   view.flushDraft = flushDraft;
+  wireReports(view, exam, { taking: true });
 
   const doSubmit = async (auto) => {
     view.stopTimer();
@@ -720,6 +721,7 @@ function buildSectionedHtml(questions, ctx) {
           <div class="question-number">${n + 1}</div>
           ${sectionedPromptHtml(questions[i], ctx)}
           ${sectionedAnswerHtml(questions[i], i, ctx)}
+          ${window.Report.link(`data-q="${i}"`)}
         </div>`
       )
       .join("");
@@ -794,6 +796,7 @@ function buildQuestionsHtml(questions, ctx) {
         <div class="question-number">${blocks.length + 1}</div>
         <div class="question-prompt">${ctx.esc(q.prompt)}</div>
         ${answer}
+        ${window.Report.link(`data-q="${i}"`)}
       </div>`);
   });
 
@@ -891,7 +894,7 @@ function correctionCard(q, i, c, userAnswer, ctx, numberLabel) {
   return `
     <div class="correction-card ${c.voided ? "voided" : cls}" data-qi="${i}">
       <div class="correction-verdict"><span class="q-num">${numberLabel}</span><span class="cc-word">${ctx.esc(q.word || "")}</span><span class="cc-verdict">${label}</span>${marker}${voided}
-        ${q.section ? `<button class="link-btn report-btn" data-qi="${i}">Report a problem</button>` : ""}</div>
+</div>
       ${body}
       ${explanation ? `<div style="font-size:13.5px;">${pre(explanation)}</div>` : ""}
       ${
@@ -901,7 +904,7 @@ function correctionCard(q, i, c, userAnswer, ctx, numberLabel) {
              <div class="more-slot" hidden></div>`
           : ""
       }
-      <div class="report-slot"></div>
+      ${c.voided ? "" : window.Report.link(`data-q="${i}"`)}
     </div>`;
 }
 
@@ -965,7 +968,6 @@ async function wireExplainMore(view, exam) {
       btn.classList.add("loading");
       slot.hidden = false;
       slot.innerHTML = `<div class="more-wait"><span class="spinner"></span> Your AI model is writing a full explanation… this takes up to half a minute.</div>`;
-      if (window.Sfx) window.Sfx.play("think");
       const r = await window.api.explainExamQuestion({ examId: exam.id, questionIndex: i, refresh: !!refresh });
       btn.disabled = false;
       btn.classList.remove("loading");
@@ -991,62 +993,43 @@ async function wireExplainMore(view, exam) {
   });
 }
 
-// Problems the student can report, per level. Reasons marked void remove the
-// item from the score; every report is remembered and shown to the AI in
-// future exams so the same kind of flaw is avoided.
+// What can be wrong with a question, per level. Most reasons take the question
+// out of the score; every report is remembered and shown to the AI in future
+// exams, so the same kind of flaw is avoided.
 const REPORT_REASONS = {
-  mcq: [["two_correct", "More than one option is correct"], ["no_correct", "No option is correct"], ["ambiguous", "The question is ambiguous"], ["wrong_marking", "My answer was marked wrongly"], ["unnatural", "The English is unnatural"], ["too_easy", "Too easy / gives the answer away"], ["other", "Other"]],
-  error_correction: [["no_error", "The sentence had no error"], ["extra_error", "It had more than one error"], ["wrong_marking", "My correction was marked wrongly"], ["ambiguous", "Ambiguous"], ["unnatural", "The English is unnatural"], ["other", "Other"]],
-  definitions: [["two_correct", "More than one option is correct"], ["no_correct", "No option is correct"], ["ambiguous", "The definition fits another word too"], ["wrong_marking", "My answer was marked wrongly"], ["too_easy", "Too easy / gives the answer away"], ["other", "Other"]],
-  writing: [["wrong_marking", "The marking was wrong"], ["unnatural", "The task was unnatural or unclear"], ["other", "Other"]],
+  mcq: ["other_meaning", "two_correct", "no_correct", "wrong_marking", "unnatural", "too_easy"],
+  error_correction: ["no_error", "extra_error", "wrong_marking", "unnatural"],
+  definitions: ["other_meaning", "two_correct", "no_correct", "wrong_marking", "too_easy"],
+  writing: ["wrong_marking", "ambiguous"],
 };
-const VOIDING = ["two_correct", "no_correct", "no_error", "extra_error", "ambiguous", "wrong_marking"];
 
-function wireReports(view, exam) {
-  const { body, ctx } = view;
-  body.querySelectorAll(".report-btn").forEach((btn) =>
-    btn.addEventListener("click", () => {
-      const i = Number(btn.dataset.qi);
+/** taking: the exam is not marked yet. */
+function wireReports(view, exam, { taking = false } = {}) {
+  const { body } = view;
+  body.querySelectorAll("[data-report]").forEach((btn) =>
+    btn.addEventListener("click", async () => {
+      const i = Number(btn.dataset.q);
       const q = exam.questions[i];
-      const card = body.querySelector(`.correction-card[data-qi="${i}"]`);
-      const slot = card.querySelector(".report-slot");
-      if (slot.innerHTML) {
-        slot.innerHTML = "";
-        return;
-      }
-      const reasons = REPORT_REASONS[q.section] || REPORT_REASONS.writing;
-      slot.innerHTML = `
-        <div class="report-form">
-          <select class="report-reason">${reasons.map(([v, l]) => `<option value="${v}">${ctx.esc(l)}</option>`).join("")}</select>
-          <input type="text" class="report-note" placeholder="Optional: explain (helps the AI avoid it next time)" />
-          <div class="btn-row">
-            <button class="primary small report-send">Send report</button>
-            <span class="text-muted report-hint"></span>
-          </div>
-        </div>`;
-      const sel = slot.querySelector(".report-reason");
-      const hint = slot.querySelector(".report-hint");
-      const showHint = () =>
-        (hint.textContent = VOIDING.includes(sel.value)
-          ? "This question will be removed from your score, and its penalty taken back."
-          : "Recorded so future exams avoid it; the score is not changed.");
-      sel.addEventListener("change", showHint);
-      showHint();
-      slot.querySelector(".report-send").addEventListener("click", async () => {
-        const res = await window.api.flagQuestion({
-          examId: exam.id,
-          questionIndex: i,
-          reason: sel.value,
-          note: slot.querySelector(".report-note").value.trim(),
-        });
-        if (res && res.ok) {
-          renderResults(view, res.exam, null, `Thanks — reported.${res.voided ? " The question no longer counts and your score was updated." : ""} Future exams will avoid this.`);
-        } else {
-          hint.textContent = (res && res.error) || "Could not save the report.";
-        }
-      });
+      const reasons = (REPORT_REASONS[q.section] || ["other_meaning", "two_correct", "no_correct", "wrong_marking"]).filter((r) => !taking || !["wrong_marking", "no_correct"].includes(r));
+      const x = await window.Report.ask({ reasons });
+      if (!x) return;
+      const res = await window.api.flagQuestion({ examId: exam.id, questionIndex: i, ...x, ...(taking ? { answer: collectAnswers(body, exam.questions)[i] } : {}) });
+      if (!res || !res.ok) return window.AppDialog.alert((res && res.error) || "The report could not be saved.");
+      window.Report.thanks(res);
+      if (!body.isConnected) return;
+      if (taking) markReported(btn);
+      else renderResults(view, res.exam, null, res.voided ? "The question no longer counts, and your score was updated." : "");
     })
   );
+  if (taking && window.api.examFeedback)
+    window.api
+      .examFeedback(exam.id)
+      .then((list) => (list || []).forEach((f) => body.querySelectorAll(`[data-report][data-q="${f.question_index}"]`).forEach(markReported)))
+      .catch(() => {});
+}
+function markReported(btn) {
+  const row = btn.closest(".rq-row");
+  if (row) row.innerHTML = `<span class="rq-done">${window.Report.FLAG}<span>Reported. It won't count.</span></span>`;
 }
 
 function renderResults(view, exam, summary, notice) {

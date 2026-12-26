@@ -184,6 +184,7 @@ window.FixExam = (() => {
                <div class="today-actions"><button class="primary" id="fx-check">Check <kbd>Ctrl+Enter</kbd></button></div>`
         }
         <div id="fx-fb">${fb ? feedbackHtml(fb, it) : ""}</div>
+        ${it.reported ? "" : window.Report.link()}
       </div>`;
     // v24: a new question slides in from the right; feedback opens below it.
     if (window.Motion) {
@@ -262,6 +263,14 @@ window.FixExam = (() => {
         r.session && r.session.finished ? results(view, r.session) : question(view, r.session);
       });
     }
+    const rq = body.querySelector("[data-report]");
+    if (rq)
+      rq.addEventListener("click", async () => {
+        const reasons = it.type === "choice" ? ["two_correct", fb && "no_correct", "unnatural"] : ["no_error", "extra_error", fb && "wrong_marking", "unnatural"];
+        const r = await window.Report.send({ place: "mistakes", itemId: it.id }, { reasons: reasons.filter(Boolean) });
+        if (!r || !r.ok || !body.isConnected) return;
+        r.session && r.session.finished ? results(view, r.session) : question(view, r.session);
+      });
     body.querySelector("#fx-quit").addEventListener("click", async () => {
       if (!(await window.AppDialog.confirm("Your answers so far will not count.", { title: "Stop this exam?", ok: "Stop", danger: true }))) return;
       await window.api.fixDiscard();
@@ -283,6 +292,7 @@ window.FixExam = (() => {
               : `<div class="fx-model"><span class="nm-sub">Correct</span> ${esc(fb.answer)}</div>`
         }
         ${fb.explanation ? `<p class="fb-expl">${esc(fb.explanation)}</p>` : ""}
+        ${it && it.reported ? `<p class="fb-note">You reported this question. It doesn't count.</p>` : ""}
         ${fb.retry ? `<p class="fb-note">It comes back later in this exam, so you can get it right once.</p>` : ""}
         <div class="today-actions"><button class="primary" id="fx-next">Next <kbd>Enter</kbd></button></div>
       </div>`;

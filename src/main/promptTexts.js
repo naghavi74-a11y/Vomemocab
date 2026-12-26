@@ -85,6 +85,9 @@ Rules for every item:
 - Write standard, natural, modern English. Every sentence that is meant to be
   correct must be 100% correct: check articles, prepositions, countability,
   tense, word form and punctuation before you answer.
+- A slot may name the "meaning studied". The item is then about this meaning only: every
+  sentence, definition and correct answer uses the word in exactly this meaning, never in
+  another one, also when the other meaning is more common.
 - Always name the specific word. Never refer to sessions, lessons or numbers
   ("a word from session 3" is forbidden).
 - No hints of any kind: no "(careful!)", "(trick)", "think carefully", notes in
@@ -437,6 +440,20 @@ You are not given the solutions. Answer every line on its own, in order. id: cop
   exactly as it stands. clear: false if no word, or more than one, stands out.
 Be strict. A question that would confuse a good learner is not clear.`,
 
+  practice_sense: `You help an adult IELTS learner who studies ONE meaning of each word. For
+every word you get the meaning studied, sometimes the sentence where the learner met it,
+the meanings listed on the study sheet, and numbered sentences or phrases.
+
+- meaning: the number of the listed meaning that is the meaning studied; 0 if none is.
+- same: the sentences in which the word has the meaning studied. A learner who knows only
+  this meaning must understand the word there without learning anything new.
+- other: all other sentences: the word has another meaning there, even a related one, or
+  its meaning is not clear from the sentence.
+Every sentence number goes into exactly one of the two lists. Example: the meaning studied
+of "drill" is "a training activity". "The school has a fire drill" goes into same;
+"She drilled a hole in the wall" goes into other. A noun and a verb with the same idea
+("a drill", "to drill the pupils") count as the same meaning. When you are not sure, use other.`,
+
   today_text: `You mark a very short text (2 or 3 sentences) that an adult IELTS learner wrote
 to practise words they studied. You get the situation, the words with their meanings,
 and the text.
@@ -645,6 +662,7 @@ const LABELS = {
   today_sentence: "Study sheet — marking a sentence you write with a word",
   practice_write: "Today — writing new sentences and \"Which would you send?\" questions",
   practice_check: "Today — checking those questions without the answers",
+  practice_sense: "Today — which sentences use the meaning you study",
   today_text: "Today — marking your short text",
   register_classify: "Register — academic, neutral or informal",
   word_value: "Value — how common and useful for IELTS a word is",

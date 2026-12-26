@@ -37,6 +37,7 @@
           <h2 id="app-dlg-title">${esc(opts.title || "")}</h2>
         </div>
         <p class="app-dialog-msg" id="app-dlg-msg">${esc(opts.message || "")}</p>
+        ${opts.body || ""}
         ${opts.detail ? `<p class="app-dialog-detail">${esc(opts.detail)}</p>` : ""}
         <div class="app-dialog-btns">
           ${opts.buttons
@@ -50,6 +51,7 @@
 
     const btns = [...wrap.querySelectorAll(".app-dialog-btns button")];
     const done = (value) => {
+      if (value && opts.read) value = opts.read();
       document.removeEventListener("keydown", onKey, true);
       wrap.classList.add("closing");
       setTimeout(() => {
@@ -66,10 +68,13 @@
         done(opts.cancelValue);
       } else if (e.key === "Tab") {
         // keep focus inside the dialog
-        const i = btns.indexOf(document.activeElement);
+        const all = opts.body ? [...wrap.querySelectorAll("input, textarea, button")].filter((x) => !x.disabled && (x.type !== "radio" || x.checked || !wrap.querySelector(`input[name="${x.name}"]:checked`))) : btns;
+        const i = all.indexOf(document.activeElement);
         e.preventDefault();
-        btns[(i + (e.shiftKey ? -1 : 1) + btns.length) % btns.length].focus();
+        all[(i + (e.shiftKey ? -1 : 1) + all.length) % all.length].focus();
       }
+      // (what is typed here is not meant for the page behind it)
+      if (opts.body) e.stopImmediatePropagation();
     };
     document.addEventListener("keydown", onKey, true);
     btns.forEach((b) => b.addEventListener("click", () => done(opts.buttons[Number(b.dataset.i)].value)));
@@ -81,7 +86,8 @@
       }
     });
     const def = btns[opts.defaultIndex != null ? opts.defaultIndex : btns.length - 1];
-    setTimeout(() => def && def.focus(), 0);
+    const start = opts.ready && opts.ready(wrap);
+    setTimeout(() => (start || def) && (start || def).focus(), 0);
   }
 
   // Split "Question?\n\nMore detail" into a title-like first line and the rest.

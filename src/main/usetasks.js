@@ -416,6 +416,34 @@ async function submitTask(kind, text) {
   return { result: s.result, status: status() };
 }
 
+/** What is sent when the learner says that something in a weekly task is wrong. n: the question of the reading passage. */
+function about(kind, n) {
+  const s = load()[kind];
+  const t = s && s.task;
+  if (!t) return null;
+  const r = s.result;
+  if (kind === "reading") {
+    const q = t.questions[n];
+    if (!q) return null;
+    const m = r && r.marks && r.marks[n];
+    return {
+      type: `reading_${q.type}`,
+      word: (t.targets || []).map((x) => x.word).join(", "),
+      question: { situation: t.passage, sentence: q.question, options: q.options, right: q.answer, why: q.explanation },
+      answer: m ? m.given : "",
+      result: m ? (m.correct ? "correct" : "wrong") : "not answered",
+    };
+  }
+  return {
+    type: `task_${kind}`,
+    word: t.targets.map((x) => x.word).join(", "),
+    meaning: t.targets.map((x) => `${x.word}: ${x.idea}`).join("; "),
+    question: { situation: t.prompt },
+    answer: r ? r.answer : "",
+    result: r ? JSON.stringify({ words: r.words.map(({ word, verdict, note }) => ({ word, verdict, note })), corrections: r.corrections }) : "not answered",
+  };
+}
+
 async function submit(kind, payload) {
   if (kind === "reading") return submitReading(payload && payload.answers);
   if (KINDS[kind]) return submitTask(kind, payload && payload.text);
@@ -443,6 +471,7 @@ async function fillRegister(limit = 60) {
   try {
     const data = await ai.callJson({
       feature: "auto",
+      quiet: true,
       system: prompts.getPrompt("register_classify"),
       user: todo.map(({ w, info }) => `- ${headword(w.word)}${info && info.meaning ? `: ${info.meaning}` : ""}`).join("\n"),
       schema: {
@@ -475,4 +504,4 @@ async function fillRegister(limit = 60) {
   }
 }
 
-module.exports = { KINDS, status, generate, submit, discard, fillRegister, _internal: { pickTargets, findForm, checkReading } };
+module.exports = { KINDS, status, about, generate, submit, discard, fillRegister, _internal: { pickTargets, findForm, checkReading } };

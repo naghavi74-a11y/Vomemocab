@@ -221,7 +221,8 @@ const App = {
     if (!window.Mascot) return;
     const c = this.state.connection || {};
     const job = this.state.job;
-    const thinking = !job && !!this.state.aiBusy; // v23: any AI call waiting for an answer
+    const ask = this.state.aiBusy; // the AI call that waits for an answer now: { model, quiet }
+    const work = this._work; // see syncWork()
     // v25: a sound when the AI connects or drops out (not at start-up).
     const on = !!c.connected;
     if (window.Sfx && this._wasConnected !== undefined && on !== this._wasConnected) {
@@ -229,14 +230,65 @@ const App = {
     }
     if (c.providerId !== undefined || c.connected !== undefined) this._wasConnected = on;
     // v25: a soft loop plays for as long as the AI is working.
-    if (window.Sfx && window.Sfx.waiting) window.Sfx.waiting(!!job || thinking);
+    if (window.Sfx && window.Sfx.waiting) window.Sfx.waiting(!!work && !work.quiet);
     window.Mascot.update({
       providerId: c.providerId,
-      modelId: c.modelId,
-      connected: !!c.connected,
-      working: !!job || thinking,
-      detail: job ? job.label : thinking ? "Thinking…" : c.connected ? "" : c.error || "",
+      // The AI that is asked now, or was asked last, until the work is over.
+      modelId: (work && work.model) || this._shownModel || c.modelId,
+      connected: !!c.connected || !!ask,
+      working: !!work,
+      plain: !work && this._lastWorkQuiet,
+      detail: job ? job.label : work ? "Thinking…" : c.connected ? "" : c.error || "",
     });
+  },
+
+  // One piece of work often takes several requests, one after another (marking,
+  // then the second check). It is one piece for the learner too: it starts once
+  // and is finished once, after a moment in which nothing new has begun.
+  syncWork() {
+    const { job, aiBusy } = this.state;
+    const loud = !!job || (!!aiBusy && !aiBusy.quiet); // somebody waits for it
+    if (job || aiBusy) {
+      const w = this._work || (this._work = { quiet: true, job: false, model: null });
+      if (loud) {
+        clearTimeout(this._workEnd);
+        this._workEnd = null;
+        if (w.quiet) {
+          w.quiet = false;
+          if (window.Sfx) window.Sfx.play("think");
+        }
+      }
+      if (job) w.job = true;
+      if (aiBusy && aiBusy.model) w.model = aiBusy.model;
+    }
+    if (this._work && !loud && !this._workEnd && !(this._work.quiet && aiBusy)) {
+      this._workEnd = setTimeout(() => {
+        this._workEnd = null;
+        const w = this._work;
+        const tune = this._tune;
+        this._tune = null;
+        if (window.Sfx) {
+          if (tune) tune();
+          else if (w.job) window.Sfx.play("done");
+        }
+        this._lastWorkQuiet = w.quiet;
+        // Work in the background may go on, without sounds.
+        // The one that finished the work also takes the bow.
+        this._shownModel = w.model;
+        setTimeout(() => {
+          this._shownModel = null;
+          this.refreshMascot();
+        }, 2600);
+        this._work = this.state.aiBusy ? { quiet: true, job: false, model: w.model } : null;
+        this.refreshMascot();
+      }, 1200);
+    }
+    this.refreshMascot();
+  },
+  /** The sound of a result. It takes the place of the "finished" jingle. */
+  finishWith(tune) {
+    if (this._work && !this._work.quiet) this._tune = tune;
+    else tune();
   },
 
   updateJobUI(job) {
@@ -251,7 +303,7 @@ const App = {
         el.style.display = "none";
       }
     }
-    this.refreshMascot();
+    this.syncWork();
   },
 
   _wireGlobalIpc() {
@@ -261,12 +313,9 @@ const App = {
     });
     if (window.api.onAiBusy) {
       window.api.onAiBusy((b) => {
-        const busy = !!(b && b.busy);
-        if (busy === !!this.state.aiBusy) return;
-        // v25: any AI call starting gives the "computing" bleeps (jobs have their own).
-        if (busy && !this.state.job && window.Sfx) window.Sfx.play("think");
-        this.state.aiBusy = busy;
-        this.refreshMascot();
+        this.state.aiBusy = b && b.busy ? b : null;
+        if (this._work && b && b.model) this._work.model = b.model;
+        this.syncWork();
       });
     }
     // v36: the account was logged in or out, or the owner changed its pages.
@@ -277,12 +326,6 @@ const App = {
         else this.navigate("today");
       });
     window.api.onJobUpdate((job) => {
-      // v25: longer AI work starts with "computing" bleeps and ends with a jingle.
-      if (window.Sfx) {
-        if (job && !this._sfxJob) window.Sfx.play("think");
-        if (!job && this._sfxJob) window.Sfx.play("done");
-        this._sfxJob = job ? job.id || job.type || true : null;
-      }
       this.updateJobUI(job);
       window.dispatchEvent(new CustomEvent("app:job", { detail: job }));
     });
@@ -293,14 +336,14 @@ const App = {
     // v25: results that arrive in the background are announced.
     if (window.Sfx) {
       const S = window.Sfx;
-      window.addEventListener("app:exam-ready", () => setTimeout(() => S.music("ready") || S.play("notify"), 450));
+      window.addEventListener("app:exam-ready", () => this.finishWith(() => S.music("ready") || S.play("notify")));
       window.addEventListener("app:exam-graded", (e) => {
         const score = Number(e.detail && e.detail.exam && e.detail.exam.score) || 0;
         // 90% or more gets the big fanfare.
-        setTimeout(() => S.music(score >= 90 ? "fanfare" : "results") || S.play("done"), 450);
+        this.finishWith(() => S.music(score >= 90 ? "fanfare" : "results") || S.play("done"));
       });
-      window.addEventListener("app:sheet-ready", () => setTimeout(() => S.play("item"), 450));
-      ["app:exam-error", "app:exam-grade-error", "app:sheet-error"].forEach((n) => window.addEventListener(n, () => S.play("error")));
+      window.addEventListener("app:sheet-ready", () => this.finishWith(() => S.play("item")));
+      ["app:exam-error", "app:exam-grade-error", "app:sheet-error"].forEach((n) => window.addEventListener(n, () => this.finishWith(() => S.play("error"))));
     }
     window.api.onSheetReady((p) => rebroadcast("app:sheet-ready", p));
     window.api.onSheetError((p) => rebroadcast("app:sheet-error", p));

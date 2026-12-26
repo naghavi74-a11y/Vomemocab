@@ -220,6 +220,7 @@
     ["plans", "Plans", "What Free and Pro accounts get. You can change it for one person under Users.", ["c-plans"]],
     ["keys", "AI keys", "The AI every Vomemocab user gets. Users never see these keys.", ["c-help", "c-now", "c-list", "c-form"]],
     ["setup", "AI setup", "What the AI is told in the apps of all other users. Your own app keeps its own AI setup.", ["c-lang", "c-notes", "c-prompts"]],
+    ["reports", "Reports", "Questions that users marked as wrong. Copy them for Claude, fix the cause, then mark them as solved.", ["c-reports"]],
   ];
   function openPage(where, focus) {
     const [id, ...rest] = String(where || "").split("/");
@@ -233,7 +234,7 @@
     main.classList.toggle("wide", !!email);
     main.innerHTML = `
       <nav class="adm-tabs" aria-label="Pages">${PAGES.map(
-        (p) => `<button data-page="${p[0]}" ${p === page ? 'class="on" aria-current="page"' : ""}>${p[1]}</button>`
+        (p) => `<button data-page="${p[0]}" ${p === page ? 'class="on" aria-current="page"' : ""}>${p[1]}${p[0] === "reports" ? `<b class="adm-count" id="rep-count" ${ui.st.reports ? "" : "hidden"}>${ui.st.reports || 0}</b>` : ""}</button>`
       ).join("")}</nav>
       ${email ? `<div id="person"><p class="muted"><span class="spinner"></span> Loading…</p></div>` : `<div><h1>${page[1]}${page[0] === "keys" ? `<button type="button" class="adm-help" id="btn-help" aria-expanded="false" aria-controls="c-help">${HELP_ICON}<span>Help</span></button>` : ""}</h1><p class="muted">${page[2]}</p></div>${page[3].map((c) => `<div class="card" id="${c}"></div>`).join("")}`}`;
     main.querySelectorAll("[data-page]").forEach((b) => b.addEventListener("click", () => openPage(b.dataset.page, true)));
@@ -248,6 +249,7 @@
       renderAll();
     } else if (page[0] === "users") renderUsersPage();
     else if (page[0] === "plans") renderPlans();
+    else if (page[0] === "reports") openReports();
     else openSetup();
   }
   addEventListener("popstate", () => session && ui.st && openPage(location.hash.slice(1)));
@@ -893,6 +895,118 @@
     }
     list.busy = null;
     renderUsers({ email, plan });
+  }
+
+  // ---------------- questions marked as wrong ----------------
+  const REASONS = {
+    other_meaning: "Another meaning of the word", two_correct: "More than one answer is right", no_correct: "The right answer is wrong",
+    no_error: "The sentence had no error", extra_error: "More than one error", wrong_marking: "Marked wrongly", unnatural: "Wrong or unnatural sentence",
+    ambiguous: "Unclear question", audio: "Wrong or unclear audio", too_easy: "Gives the answer away", other: "Something else",
+  };
+  const PLACES = { today: "Today", exam: "Exam", mistakes: "Fix my mistakes", week: "Weekly task", check: "Retention check" };
+  const TYPES = {
+    intro: "word card", choose_meaning: "choose the meaning", choose_word: "choose the word", dictation: "type what you hear", listen_meaning: "listen, choose the meaning",
+    listen_gap: "listen, type the word", recall_cued: "type the word, with help", recall_free: "type the word", copy: "type it again", send: "which would you send?", spot: "find the wrong word",
+    write_text: "short text", definitions: "word meanings", mcq: "multiple choice", error_correction: "error correction", writing: "free writing", fix_choice: "choose the right option",
+    fix_sentence: "correct the sentence", reading_mcq: "reading, multiple choice", reading_tfng: "reading, true or false", task_writing: "writing task", task_speaking: "speaking task",
+  };
+  const rep = { show: "open", list: null, total: 0 };
+  // What a report says, once for the page and once for Claude.
+  const repLines = (x) => {
+    const q = x.question || {};
+    return [
+      ["Word", x.word], ["Meaning studied", x.meaning], ["Task", q.situation], ["Sentence", q.sentence], ["Shown as", q.gap],
+      ["Options", (q.options || []).join(" | ")], ["Right answer", q.right], ["Better word", q.better], ["Explanation", q.why],
+      ["User's answer", x.answer], ["Result", x.result === "idk" ? "did not know it" : x.result], ["User's note", x.note],
+    ].filter(([, v]) => v);
+  };
+  const repKind = (x) => `${PLACES[x.place] || x.place}${x.type ? `, ${TYPES[x.type] || x.type.replace(/_/g, " ")}` : ""}`;
+  const forClaude = (list) =>
+    `${list.length === 1 ? "A question" : `${list.length} questions`} of my app Vomemocab ${list.length === 1 ? "was" : "were"} reported as wrong. Find the cause, fix it and make sure it does not happen again.\n\n` +
+    list.map((x) => [`REPORT ${x.id}: ${REASONS[x.reason] || x.reason}`, `Where: ${repKind(x)} (${x.lang === "de" ? "German" : "English"}, app version ${x.version || "?"}, ${x.at.slice(0, 16).replace("T", " ")} UTC${x.model ? `, ${x.model}` : ""})`, ...repLines(x).map(([k, v]) => `${k}: ${v}`)].join("\n")).join("\n\n");
+
+  async function openReports() {
+    rep.list = null;
+    renderReports();
+    await loadReports();
+  }
+  async function loadReports(more) {
+    const page = location.hash;
+    try {
+      const r = await call("reports", { show: rep.show, off: more ? rep.list.length : 0 });
+      if (location.hash !== page) return;
+      rep.list = more ? [...rep.list, ...r.reports.filter((x) => !rep.list.some((y) => y.id === x.id))] : r.reports;
+      rep.total = r.total;
+      if (rep.show === "open") countReports(r.total);
+      renderReports();
+    } catch (e) {
+      if (location.hash === page) renderReports(e.message);
+    }
+  }
+  function countReports(n) {
+    ui.st.reports = n;
+    const b = $("rep-count");
+    if (b) Object.assign(b, { hidden: !n, textContent: n });
+  }
+  function renderReports(error) {
+    const box = $("c-reports");
+    if (!box) return;
+    const l = rep.list;
+    const open = rep.show === "open";
+    const item = (x) => `
+      <li class="adm-rep" data-id="${x.id}">
+        <div class="adm-rep-head"><strong>${esc(REASONS[x.reason] || x.reason)}</strong><small>${esc(repKind(x))}</small></div>
+        <dl>${repLines(x).map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join("")}</dl>
+        <p class="adm-rep-from">${mail(x.email || "")}, ${when(x.at)}, version ${esc(x.version || "?")}${x.platform ? ` on ${esc(x.platform)}` : ""}</p>
+        <div class="btn-row"><button class="secondary" data-copy>Copy for Claude</button><button class="${open ? "primary" : "secondary"}" data-solve>${open ? "Mark as solved" : "Open again"}</button></div>
+      </li>`;
+    box.innerHTML = `
+      <div class="adm-rep-top">
+        <div class="adm-seg" role="group" aria-label="Which reports">
+          <button data-show="open" class="${open ? "on" : ""}" aria-pressed="${open}">To check</button><button data-show="done" class="${open ? "" : "on"}" aria-pressed="${!open}">Solved</button>
+        </div>
+        ${l && l.length > 1 ? `<div class="btn-row"><button class="secondary" id="rep-copy">Copy all ${l.length} for Claude</button>${open ? `<button class="secondary" id="rep-all">Mark these as solved</button>` : ""}</div>` : ""}
+      </div>
+      ${error ? `<div class="banner error">${esc(error)}</div>` : ""}
+      ${!l ? (error ? "" : `<p class="muted"><span class="spinner"></span> Loading…</p>`) : l.length ? `<ul class="adm-reps">${l.map(item).join("")}</ul>` : `<p class="muted">${open ? "Nothing to check. A report appears here when a user presses “Something is wrong with this question”." : "No solved reports yet."}</p>`}
+      ${l && l.length < rep.total ? `<button class="secondary" id="rep-more">Show more (${rep.total - l.length})</button>` : ""}`;
+    box.querySelectorAll("[data-show]").forEach((b) =>
+      b.addEventListener("click", () => {
+        rep.show = b.dataset.show;
+        openReports();
+      })
+    );
+    const copy = async (b, list) => {
+      const label = b.textContent;
+      try {
+        await navigator.clipboard.writeText(forClaude(list));
+        b.textContent = "Copied";
+      } catch (e) {
+        b.textContent = "Copying is not allowed here";
+      }
+      setTimeout(() => (b.textContent = label), 2000);
+    };
+    const solve = async (b, ids) => {
+      b.disabled = true;
+      try {
+        const r = await call("solveReports", { ids, done: open });
+        countReports(r.open);
+        rep.list = rep.list.filter((x) => !ids.includes(x.id));
+        rep.total -= ids.length;
+        if (!rep.list.length && rep.total > 0) return loadReports();
+        renderReports();
+      } catch (e) {
+        renderReports(e.message);
+      }
+    };
+    box.querySelectorAll(".adm-rep").forEach((li) => {
+      const x = l.find((y) => y.id === Number(li.dataset.id));
+      li.querySelector("[data-copy]").addEventListener("click", (e) => copy(e.currentTarget, [x]));
+      li.querySelector("[data-solve]").addEventListener("click", (e) => solve(e.currentTarget, [x.id]));
+    });
+    if ($("rep-copy")) $("rep-copy").addEventListener("click", (e) => copy(e.currentTarget, l));
+    if ($("rep-all")) $("rep-all").addEventListener("click", (e) => solve(e.currentTarget, l.map((x) => x.id)));
+    if ($("rep-more")) $("rep-more").addEventListener("click", () => loadReports(true));
   }
 
   // ---------------- one user ----------------

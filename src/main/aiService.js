@@ -94,7 +94,7 @@ async function resolveFor(providerId, baseUrlOverride, feature) {
   if (isAccount(providerId)) {
     const a = await account.aiAccess();
     const provider = { id: "vomemocab", label: "Vomemocab AI", shortLabel: "Vomemocab AI", kind: a.kind, jsonMode: a.jsonMode, fallbackModels: [] };
-    return { provider, driver: driverFor(provider), apiKey: a.token, baseURL: a.baseURL, headers: { "x-vm-wait": "1", ...(feature ? { "x-vm-feature": feature } : {}) }, model: a.model, isAccount: true };
+    return { provider, driver: driverFor(provider), apiKey: a.token, baseURL: a.baseURL, headers: { "x-vm-wait": "1", ...(feature ? { "x-vm-feature": feature } : {}) }, model: expectedModel(a, feature), isAccount: true };
   }
   if (!account.ownKey()) throw new Error(account.NO_OWN_KEY);
   return Object.assign(resolve(providerId, baseUrlOverride), { model: config.modelId });
@@ -216,41 +216,63 @@ async function checkConnection(deep = false) {
 // v23: how many AI calls are waiting for an answer right now. The renderer
 // shows the mascot "thinking" while this is above zero, so a wait never looks
 // like a frozen app.
-let inFlight = 0;
+// v42: with the model that is being asked, so that its own mascot is shown.
+// quiet: work in the background that nobody waits for (no sounds).
+const calls = new Set();
+let lastModel = null;
 let busyListener = null;
 function setBusyListener(fn) {
   busyListener = fn;
 }
-function busyChange(d) {
-  inFlight = Math.max(0, inFlight + d);
-  if (busyListener) {
-    try {
-      busyListener(inFlight);
-    } catch (e) {
-      /* window may be closing */
-    }
-  }
+/** { busy, count, model, quiet }: the newest request somebody waits for comes first. */
+function busyState() {
+  const all = [...calls];
+  const shown = all.filter((c) => !c.quiet).pop() || all[all.length - 1];
+  return { busy: all.length > 0, count: all.length, model: (shown && shown.model) || (all.length ? null : lastModel), quiet: !!all.length && all.every((c) => c.quiet) };
 }
-async function tracked(fn) {
-  busyChange(1);
+function busyChange() {
+  if (!busyListener) return;
   try {
-    return await fn();
-  } finally {
-    busyChange(-1);
+    busyListener(busyState());
+  } catch (e) {
+    /* window may be closing */
   }
 }
-function busyCount() {
-  return inFlight;
+async function tracked({ quiet, feature }, fn) {
+  const model = isAccount(config.providerId) ? expectedModel({ model: account.cachedAiModel(), marking: account.cachedMarking() }, feature) : config.modelId;
+  const call = { quiet: !!quiet, model: model || null };
+  calls.add(call);
+  busyChange();
+  try {
+    return await fn((model) => {
+      if (!model || call.model === model) return;
+      call.model = lastModel = model;
+      busyChange();
+    });
+  } finally {
+    calls.delete(call);
+    busyChange();
+  }
+}
+const busyCount = () => calls.size;
+
+// Which model answers written work is the server's choice. The last one that
+// really answered is expected again; before that, the one the server names.
+let marker = { at: 0, model: null };
+const isMarking = (feature) => feature === "writing";
+function expectedModel(a, feature) {
+  if (!isMarking(feature)) return a.model;
+  return Date.now() - marker.at < 10 * 60000 && marker.model ? marker.model : a.marking || a.model;
 }
 
 function callJson(args) {
-  return tracked(() => callJsonInner(args));
+  return tracked(args, (onModel) => callJsonInner(args, onModel));
 }
 
 // v34: `feature` says what the request is for (sheet, exam, explain, mark,
 // practice, tasks, mistakes, auto, chat). The server uses it for the Free and
 // Pro accounts; it is not sent to any AI company.
-async function callJsonInner({ system, user, schema, maxTokens, feature }) {
+async function callJsonInner({ system, user, schema, maxTokens, feature }, onModel) {
   if (!isConfigured()) throw new Error("No AI model is configured. Open Settings and select one.");
   // v26: every instruction is adapted to the language being learned, here, in one place.
   const lang = require("./lang");
@@ -259,6 +281,7 @@ async function callJsonInner({ system, user, schema, maxTokens, feature }) {
   const r = await resolveFor(config.providerId, null, feature);
   const { provider, driver, apiKey, baseURL, headers } = r;
   const model = r.model;
+  onModel(model);
 
   // Belt-and-braces: describe the required shape in the prompt too, so even
   // providers with weak/no JSON mode still return the right structure.
@@ -283,6 +306,11 @@ async function callJsonInner({ system, user, schema, maxTokens, feature }) {
         schema,
         maxTokens,
         jsonMode: provider.jsonMode,
+        // (another key may have answered than the one expected)
+        onAnswer: (real) => {
+          if (r.isAccount && isMarking(feature)) marker = { at: Date.now(), model: real };
+          onModel(real);
+        },
       });
       break;
     } catch (err) {
@@ -605,7 +633,7 @@ async function gradeExam(questions, answers, learnerContext) {
     .join("\n\n");
 
   return callJson({
-    feature: "mark",
+    feature: "writing", // (the strong model marks everything that was written)
     system: prompts.getPrompt("grade"),
     user: (learnerContext ? learnerContext + "\n\n" : "") + `Grade this exam:\n\n${qa}`,
     schema: GRADE_SCHEMA,
@@ -618,14 +646,15 @@ async function gradeExam(questions, answers, learnerContext) {
 // student is looking at; `learnerContext` is their history; `history` is the
 // prior turns of this conversation; `userMessage` is the new question.
 function chat(args) {
-  return tracked(() => chatInner(args));
+  return tracked({ feature: "chat" }, (onModel) => chatInner(args, onModel));
 }
 
 const CHAT_MEMORY = 8;
-async function chatInner({ contextText, learnerContext, history, userMessage }) {
+async function chatInner({ contextText, learnerContext, history, userMessage }, onModel) {
   if (!isConfigured()) throw new Error("No AI model is configured. Open Settings and select one.");
   const r = await resolveFor(config.providerId, null, "chat");
   const { provider, driver, apiKey, baseURL, headers, model } = r;
+  onModel(model);
 
   const systemParts = [require("./lang").adaptSystem(prompts.getPrompt("chat"))];
   if (learnerContext) systemParts.push(learnerContext);
@@ -676,4 +705,5 @@ module.exports = {
   chat,
   setBusyListener,
   busyCount,
+  busyState,
 };

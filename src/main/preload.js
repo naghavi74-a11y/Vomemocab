@@ -62,6 +62,7 @@ contextBridge.exposeInMainWorld("api", {
   onVoiceProgress: on("voice:progress"),
   aiBusy: () => ipcRenderer.invoke("ai:busy"),
   onAiBusy: on("ai:busy"),
+  reportQuestion: (payload) => ipcRenderer.invoke("report:question", payload),
   todayNext: () => ipcRenderer.invoke("today:next"),
   todayGetSettings: () => ipcRenderer.invoke("today:getSettings"),
   todaySetSettings: (s) => ipcRenderer.invoke("today:setSettings", s),

@@ -635,7 +635,6 @@ button.ex-go { width: 100%; justify-content: center; text-align: center; padding
 .correction-card.correct .cc-verdict { background: #E4F6EE; color: #0B6B49; }
 .correction-card.wrong .cc-verdict { background: #FDECEA; color: #8F2A23; }
 .correction-card.partial .cc-verdict { background: #FFF6DC; color: #6E4A00; }
-.correction-verdict .report-btn { margin-left: auto; font-weight: 400; }
 
 /* past exams */
 .ex-hist-stats { margin: 0; font-size: 13.5px; }
@@ -1145,3 +1144,16 @@ button.ex-go { width: 100%; justify-content: center; text-align: center; padding
   .done-brain-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 }
 @media (prefers-reduced-motion: reduce) { .day-sun .now.on { animation: none; } }
+
+/* v42: "Something is wrong with this question" */
+.rq-row { margin-top: 14px; display: flex; justify-content: flex-end; clear: both; }
+.rq-link, .rq-done { display: inline-flex; align-items: center; gap: 7px; min-height: 32px; padding: 4px 2px; font: inherit; font-size: 13px; line-height: 1.35; text-align: left; color: var(--text-muted); }
+.rq-link { background: none !important; border: 0 !important; box-shadow: none !important; cursor: pointer; }
+.rq-link:hover, .rq-link:focus-visible { color: var(--text); text-decoration: underline; text-underline-offset: 3px; }
+.rq-flag { width: 10px; height: 12px; flex: 0 0 auto; fill: currentColor; }
+.is-busy ~ .rq-row { visibility: hidden; }
+.rq-reasons { margin: 4px 0 14px; }
+.rq-note { display: block; margin: 0 0 8px; font-size: 14px; }
+.rq-note > span { display: block; margin-bottom: 5px; }
+.rq-note textarea { width: 100%; margin: 0; resize: vertical; font-size: 16px; }
+.rq-privacy { margin: 0; font-size: 13px; line-height: 1.45; color: var(--text-muted); }

@@ -265,7 +265,7 @@ async function writeBatch(batch) {
       `${partners ? `\n  known partners: ${partners}` : ""}${old ? `\n  sentences the learner already has (write different ones):\n${old}` : ""}${asked ? `\n  situations already used (choose others):\n${asked}` : ""}`
     );
   });
-  const data = await ai.callJson({ feature: "practice", system: prompts.getPrompt("practice_write"), user: lines.join("\n\n"), schema: WRITE_SCHEMA, maxTokens: 7000 });
+  const data = await ai.callJson({ feature: "practice", quiet: true, system: prompts.getPrompt("practice_write"), user: lines.join("\n\n"), schema: WRITE_SCHEMA, maxTokens: 7000 });
   const made = new Map(); // word id -> what passed the checks by code
   for (const it of (data && data.items) || []) {
     const hit = batch.find(({ w }) => plain(headword(w.word)) === plain(headword(it && it.word)));
@@ -305,7 +305,7 @@ async function blindCheck(batch, made) {
     });
   }
   if (!lines.length) return;
-  const data = await ai.callJson({ feature: "practice", system: prompts.getPrompt("practice_check"), user: lines.join("\n"), schema: CHECK_SCHEMA, maxTokens: 4000 });
+  const data = await ai.callJson({ feature: "practice", quiet: true, system: prompts.getPrompt("practice_check"), user: lines.join("\n"), schema: CHECK_SCHEMA, maxTokens: 4000 });
   const ok = new Set();
   for (const r of (data && data.answers) || []) {
     const id = String((r && r.id) || "").trim();

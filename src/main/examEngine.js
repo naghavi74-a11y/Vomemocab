@@ -114,8 +114,16 @@ function countOccurrences(hay, needle) {
   return n;
 }
 
+/** The meaning studied: the learner's note, or what the study sheet says for the sentence met. */
+function meaningOf(w) {
+  if (!w) return "";
+  if (w.note && String(w.note).trim()) return String(w.note).trim();
+  const info = require("./today")._internal.infoFor(w, {});
+  return (info && info.meaning) || "";
+}
 function wordLabel(w) {
-  return w.note ? `"${w.word}" (meaning studied: ${w.note})` : `"${w.word}"`;
+  const m = meaningOf(w);
+  return m ? `"${w.word}" (meaning studied: ${m})` : `"${w.word}"`;
 }
 
 function errorSummary(w) {
@@ -591,13 +599,17 @@ async function crossCheckDefinitions(items) {
 
 // Level 3A: the deliberate error must be a real one, and the sentence must have
 // no mistake left once it is corrected.
-async function crossCheckErrors(items) {
+async function crossCheckErrors(items, targets) {
   const out = items.map(() => []);
   if (!items.length) return out;
   try {
     const parts = items.map(errorParts);
-    const res = await writing.review(parts.flatMap((x) => [{ kind: "part", ...x }, { kind: "clean", sentence: x.head + x.right + x.tail }]));
+    const uses = items.map((_, k) => usesMeaning(parts[k].head + parts[k].right + parts[k].tail, targets[k].word));
+    const asked = uses.filter(Boolean);
+    const res = await writing.review([...parts.flatMap((x) => [{ kind: "part", ...x }, { kind: "clean", sentence: x.head + x.right + x.tail }]), ...asked]);
     items.forEach((_, k) => {
+      const use = uses[k] && res[2 * items.length + asked.indexOf(uses[k])];
+      if (use && !use.pass) out[k].push(otherMeaning(targets[k].word));
       const [part, clean] = [res[2 * k], res[2 * k + 1]];
       if (part && !part.pass) out[k].push(`An independent examiner did not agree that "${parts[k].wrong}" is wrong and "${parts[k].right}" is right in this sentence. Build a new sentence with an error that every teacher marks as wrong.`);
       if (clean && !clean.pass) out[k].push("An independent examiner found another mistake, or unnatural English, in the corrected sentence. Everything outside the one error must be correct and natural.");
@@ -607,6 +619,34 @@ async function crossCheckErrors(items) {
   }
   return out;
 }
+// The sentence must use the meaning the student learns, not another one of the same word.
+const otherMeaning = (w) => `An independent examiner found that this sentence does not use "${w.word}" with the meaning studied: ${meaningOf(w)}. Write another item with exactly this meaning.`;
+function usesMeaning(sentence, w) {
+  const meaning = meaningOf(w);
+  const at = meaning && writing.formAt(sentence, headword(w.word));
+  return at ? { kind: "word", word: headword(w.word), meaning, sentence: `${sentence.slice(0, at[0])}[${sentence.slice(at[0], at[1])}]${sentence.slice(at[1])}` } : null;
+}
+async function crossCheckMeaning(items, targets) {
+  const out = items.map(() => []);
+  const list = items.map((it, k) => {
+    const correct = String(it.correct || "").trim();
+    const stem = String(it.stem || "").trim();
+    return usesMeaning(it.format === "sentence" ? correct : /_{2,}/.test(stem) ? stem.replace(/_{2,}/, correct) : stem, targets[k].word);
+  });
+  const asked = list.filter(Boolean);
+  if (!asked.length) return out;
+  try {
+    const res = await writing.review(asked);
+    list.forEach((x, k) => {
+      const r = x && res[asked.indexOf(x)];
+      if (r && !r.pass) out[k].push(otherMeaning(targets[k].word));
+    });
+  } catch (err) {
+    logger.warn("exam", `The check of the meanings could not run (${err.message}); items were used without it.`);
+  }
+  return out;
+}
+
 /** An error sentence taken apart: what stands before and after its error. */
 function errorParts(m) {
   const sentence = String(m.sentence || "").trim();
@@ -641,7 +681,8 @@ async function runSection(section, targets, ctx) {
     if (def.crossCheck) {
       const idx = list.map((it, i) => (it && !probs[i].length ? i : -1)).filter((i) => i >= 0);
       if (idx.length) {
-        const more = await (section === "error_correction" ? crossCheckErrors : crossCheckDefinitions)(idx.map((i) => list[i]));
+        const check = { error_correction: crossCheckErrors, mcq: crossCheckMeaning }[section] || crossCheckDefinitions;
+        const more = await check(idx.map((i) => list[i]), idx.map((i) => tgts[i]));
         idx.forEach((i, k) => probs[i].push(...more[k]));
       }
     }
@@ -827,6 +868,7 @@ function feedbackLessons() {
     no_correct: "no option was correct",
     no_error: "the 'error' sentence actually had no error",
     extra_error: "the sentence contained more than one error",
+    other_meaning: "the question used another meaning of the word than the one studied",
     ambiguous: "the question was ambiguous",
     unnatural: "the English in the question was unnatural",
     wrong_marking: "the marking was wrong",
@@ -1366,7 +1408,7 @@ async function grade(exam, answers, words) {
       const r = results[i];
       if (q.section === "error_correction") return { text, mistakes: writing.locate(text, r.mistakes).filter((e) => !writing.has(q.meta.correctedSentence, e.wrong)), store: false };
       const bad = (w) => (r.wordResults || []).some((x) => String(x.word || "").toLowerCase() === String(w).toLowerCase() && x.verdict !== "correct");
-      const meaning = (k) => ((words || []).find((w) => w.id === (q.wordIds || [])[k]) || {}).note || "";
+      const meaning = (k) => meaningOf((words || []).find((w) => w.id === (q.wordIds || [])[k]));
       return { text, mistakes: r.mistakes, words: (q.words || []).map((word, k) => ({ word, meaning: meaning(k), ok: !bad(word) })), source: "exam" };
     });
     const checked = await writing.check(jobs);
@@ -1410,6 +1452,7 @@ function computeScore(questions, results) {
 
 module.exports = {
   IDK,
+  meaningOf,
   generate,
   grade,
   computeScore,
@@ -1420,5 +1463,5 @@ module.exports = {
   weakDimensions,
   FOCUS_ROTATION,
   // exported for tests
-  _internal: { markEarly, assignDirections, distractorPool, crossCheckDefinitions, validateDefinition, validateMcq, validateError, validateWriting, gradeByCode, placeBySlot, toQuestion, norm, normAnswer, bareWord, leakRegex, containsWord },
+  _internal: { crossCheckMeaning, markEarly, assignDirections, distractorPool, crossCheckDefinitions, validateDefinition, validateMcq, validateError, validateWriting, gradeByCode, placeBySlot, toQuestion, norm, normAnswer, bareWord, leakRegex, containsWord },
 };

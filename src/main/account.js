@@ -226,6 +226,7 @@ async function whyNot(feature, need) {
     return "There is not enough AI left today for this. Choose fewer questions, or try again tomorrow.";
   return "";
 }
+const cachedMarking = () => (aiCache && aiCache.cfg && aiCache.cfg.marking) || null;
 const cachedAiModel = () => (aiCache && aiCache.cfg && aiCache.cfg.model) || null;
 
 /** What aiService needs to call the app's AI: kind, model, address and token. */
@@ -235,6 +236,7 @@ async function aiAccess() {
   return {
     kind: c.kind,
     model: c.model,
+    marking: c.marking || null,
     jsonMode: c.jsonMode,
     baseURL: `${cfg.url}/functions/v1/ai/${c.kind === "anthropic" ? "anthropic" : "openai"}`,
     token,
@@ -264,6 +266,7 @@ module.exports = {
   aiConfig,
   aiAccess,
   cachedAiModel,
+  cachedMarking,
   forgetAiConfig,
   whyNot,
   isOwner,

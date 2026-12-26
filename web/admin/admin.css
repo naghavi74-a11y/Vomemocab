@@ -283,3 +283,22 @@ body.admin { height: auto; min-height: 100vh; background: var(--bg); }
 @media (max-width: 900px) {
   .adm-grid { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* Questions marked as wrong */
+.adm-count { display: inline-block; min-width: 20px; margin-left: 8px; padding: 1px 6px; background: #FBBF24; color: #17213A; font: 700 12.5px/18px var(--sans); text-align: center; }
+.adm-count[hidden] { display: none; }
+.adm-rep-top { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; margin-bottom: 6px; }
+.adm-rep-top .btn-row { margin: 0; }
+.adm-seg button.on { background: var(--ink); color: #FFFFFF; }
+.adm-reps { list-style: none; margin: 0 0 16px; padding: 0; }
+.adm-rep { padding: 20px 0; border-bottom: 1px solid var(--border); }
+.adm-rep:last-child { border-bottom: 0; }
+.adm-rep-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin-bottom: 10px; }
+.adm-rep-head strong { font-size: 16px; }
+.adm-rep-head small, .adm-rep-from { color: var(--text-muted); font-size: 13.5px; }
+.adm-rep dl { margin: 0; }
+.adm-rep dl div { display: grid; grid-template-columns: 130px minmax(0, 1fr); gap: 12px; padding: 3px 0; line-height: 1.5; }
+.adm-rep dt { color: var(--text-muted); font-size: 14px; }
+.adm-rep dd { margin: 0; overflow-wrap: anywhere; white-space: pre-line; }
+.adm-rep-from { margin: 10px 0 12px; overflow-wrap: anywhere; }
+@media (max-width: 560px) { .adm-rep dl div { grid-template-columns: 1fr; gap: 0; padding: 5px 0; } }

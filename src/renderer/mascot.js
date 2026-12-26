@@ -470,7 +470,8 @@ window.Mascot = (function () {
   //   working -> not connected     sleep2 (a shake first, then sleep)
   //   another AI selected          swap   (the new character drops in)
   // Returns false when nothing changed (so nothing is redrawn).
-  function paint(el, providerId, state) {
+  // plain: no celebration at the end (background work, or another AI goes on).
+  function paint(el, providerId, state, plain) {
     const prevP = el.dataset.mprov, prevS = el.dataset.mstate;
     let trans = "";
     if (prevS) {
@@ -479,7 +480,7 @@ window.Mascot = (function () {
       else if (prevS === "offline") trans = "wake";
       else if (state === "offline") trans = prevS === "thinking" ? "sleep2" : "sleep";
       else if (prevS === "idle" && state === "thinking") trans = "work";
-      else if (prevS === "thinking" && state === "idle") trans = "done";
+      else if (prevS === "thinking" && state === "idle") trans = plain ? "" : "done";
     }
     el.dataset.mprov = providerId;
     el.dataset.mstate = state;
@@ -491,7 +492,20 @@ window.Mascot = (function () {
   // The current AI's character in a given state, for "the AI is writing…" screens.
   function current(state, size) {
     const px = size || 56;
-    return `<span class="mascot-wait" style="width:${px}px;height:${px}px">${svg(lastProvider, state || "thinking")}</span>`;
+    return `<span class="mascot-wait" data-mprov="${lastProvider}" data-mstate="${state || "thinking"}" style="width:${px}px;height:${px}px">${svg(lastProvider, state || "thinking")}</span>`;
+  }
+  // The pictures on "please wait" screens follow the AI that is asked now.
+  function follow(id) {
+    lastProvider = id;
+    document.querySelectorAll(".mascot-wait[data-mprov]").forEach((el) => {
+      if (el.dataset.mprov === id) return;
+      el.dataset.mprov = id;
+      el.innerHTML = svg(id, el.dataset.mstate);
+    });
+  }
+  function show(modelId) {
+    const id = familyOf(modelId);
+    if (id) follow(id);
   }
 
   /**
@@ -521,11 +535,11 @@ window.Mascot = (function () {
 
   function update(s) {
     const providerId = s.connected || s.providerId ? characterFor(s.providerId, s.modelId) || "none" : "none";
-    lastProvider = providerId;
+    follow(providerId);
     const state = !s.connected ? "offline" : s.working ? "thinking" : "idle";
     const mini = document.getElementById("mascot-mini");
     if (mini) {
-      paint(mini, providerId, state);
+      paint(mini, providerId, state, s.plain);
       mini.title = s.modelId ? `${label(providerId)} — ${s.modelId}` : "No AI model selected";
     }
     const float = document.getElementById("mascot-float");
@@ -535,7 +549,7 @@ window.Mascot = (function () {
       if (!float.querySelector(".mascot-float-art")) {
         float.innerHTML = `<span class="mascot-float-art"></span><div class="mascot-badge"></div>`;
       }
-      paint(float.querySelector(".mascot-float-art"), providerId, state);
+      paint(float.querySelector(".mascot-float-art"), providerId, state, s.plain);
       float.querySelector(".mascot-badge").innerHTML = `
           <div class="mascot-name">${escapeHtml(label(providerId))}</div>
           <div class="mascot-model">${escapeHtml(s.modelId || "not connected")}</div>
@@ -557,5 +571,5 @@ window.Mascot = (function () {
     if (id) lastProvider = characterFor(id, modelId);
   }
 
-  return { svg, paint, label, update, current, wait, setProvider, familyOf, active: () => lastProvider, PROVIDERS };
+  return { svg, paint, label, update, show, current, wait, setProvider, familyOf, active: () => lastProvider, PROVIDERS };
 })();

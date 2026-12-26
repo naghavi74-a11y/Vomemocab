@@ -85,6 +85,7 @@ async function markAgain(list) {
   const key = list.map((x) => x.text).join("\n\n");
   const data = marked && marked.key === key ? marked.data : await ai.callJson({
     feature: "writing",
+    quiet: true,
     system: writing.system("mistakes_again"),
     user: list.map((x, i) => `TEXT ${i + 1}${x.word ? ` (target word: ${x.word})` : ""}\n${x.text}`).join("\n\n"),
     schema: SCHEMA(),

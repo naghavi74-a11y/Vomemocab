@@ -93,6 +93,19 @@ function startCheck() {
   return { status: checkStatus() };
 }
 
+/** A question of the check that is wrong: it leaves the check. */
+function reportCheck(itemId) {
+  const cur = getJson("retention_current", null);
+  const it = cur && cur.items.find((x) => x.id === itemId);
+  if (!it) return { error: "This question is out of date." };
+  const w = db.getWordById(it.wordId);
+  if (w && it.cloze) require("./senses").block(w, it.meaning, [it.filled]);
+  cur.items = cur.items.filter((x) => x !== it);
+  if (cur.items.length) setJson("retention_current", cur);
+  else db.setSetting("retention_current", "");
+  return { about: { type: "check", word: it.word, meaning: it.meaning, question: { sentence: it.filled, gap: it.cloze, right: it.answer }, answer: "", result: "not answered" }, status: checkStatus() };
+}
+
 function submitCheck(answers) {
   const cur = getJson("retention_current", null);
   if (!cur) return { error: "There is no retention check running." };
@@ -200,6 +213,7 @@ async function freshHelp(wordId) {
 async function rateValue(lines) {
   const data = await ai.callJson({
     feature: "auto",
+      quiet: true,
     system: prompts.getPrompt("word_value"),
     user: lines.join("\n"),
     schema: {
@@ -443,6 +457,7 @@ module.exports = {
   checkStatus,
   startCheck,
   submitCheck,
+  reportCheck,
   problemWords,
   freshHelp,
   fillValue,

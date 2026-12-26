@@ -40,7 +40,7 @@ async function verifyModel({ apiKey, baseURL, model }) {
   );
 }
 
-async function chatJson({ apiKey, baseURL, headers, model, system, user, schema, maxTokens }) {
+async function chatJson({ apiKey, baseURL, headers, model, system, user, schema, maxTokens, onAnswer }) {
   const client = makeClient({ apiKey, baseURL, headers });
   const t0 = Date.now();
   logger.info("ai", `Sending request to ${model} (Anthropic structured output)…`);
@@ -60,7 +60,9 @@ async function chatJson({ apiKey, baseURL, headers, model, system, user, schema,
   }
   const textBlock = response.content.find((b) => b.type === "text");
   if (!textBlock) throw new Error("The model returned no text content.");
-  logger.ok("ai", `${model} responded in ${((Date.now() - t0) / 1000).toFixed(1)}s (${textBlock.text.length} chars).`);
+  const real = response.model || model;
+  if (onAnswer) onAnswer(real);
+  logger.ok("ai", `${real} responded in ${((Date.now() - t0) / 1000).toFixed(1)}s (${textBlock.text.length} chars).`);
   return textBlock.text;
 }
 

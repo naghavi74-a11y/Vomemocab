@@ -410,7 +410,7 @@ window.Sfx = (() => {
   // "Add to Inbox") leave the sound to that result.
   const QUIET = "[data-sfx='none'], [data-dismiss], .mo-toast-btn";
   // Answer buttons: a short "sent" blip now, the result's sound when it comes.
-  const ANSWER = "[data-conf], #fx-check, .fx-opt, [data-idk], .report-send";
+  const ANSWER = "[data-conf], #fx-check, .fx-opt, [data-idk]";
   const CLICKABLE = "button, a, [role='button'], [role='tab'], [role='option'], .option-label, .wd-row-main, .source-card, summary, label, .tok, [data-toggle], [data-sheet], [tabindex='0']";
   const SAVE_RE = /^(save|keep|apply|update|rename|done|ok\b)/i;
   const SUBMIT_RE = /^(submit|finish|hand in|check|mark|send|report)\b/i;

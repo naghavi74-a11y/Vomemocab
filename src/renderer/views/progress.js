@@ -96,6 +96,7 @@ async function renderProgress(view) {
               <div class="check-meaning">${e(it.meaning)} ${it.pos ? `<span class="pos-tag">${e(it.pos)}</span>` : ""}</div>
               ${it.cloze ? `<div class="today-cloze">${e(it.cloze)}</div>` : ""}
               <input type="text" class="check-input" data-i="${i}" autocomplete="off" spellcheck="false" placeholder="Type the word" />
+              ${window.Report.link(`data-id="${e(it.id)}"`)}
             </div>
           </div>`
           )
@@ -183,6 +184,15 @@ async function renderProgress(view) {
       }
       renderProgress(view);
     });
+  container.querySelectorAll("#check-area [data-report]").forEach((b) =>
+    b.addEventListener("click", async () => {
+      const r = await window.Report.send({ place: "check", itemId: b.dataset.id }, { reasons: ["other_meaning", "two_correct", "unnatural"] });
+      if (!r || !r.ok) return;
+      b.closest(".check-item").remove();
+      container.querySelectorAll(".check-n").forEach((x, i) => (x.textContent = i + 1));
+      if (!container.querySelector(".check-item")) renderProgress(view);
+    })
+  );
   const submit = container.querySelector("#check-submit");
   if (submit)
     submit.addEventListener("click", async () => {

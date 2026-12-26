@@ -16,6 +16,7 @@
       .aiConfig()
       .then((c) => c && window.Mascot.setProvider(c.providerId, c.modelId))
       .catch(() => {});
+    if (window.api.onAiBusy) window.api.onAiBusy((b) => b && b.busy && b.model && window.Mascot.show(b.model));
   }
 
   let zoom = 1;

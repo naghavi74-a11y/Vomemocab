@@ -28,6 +28,7 @@ const mistakes = require("./mistakes");
 const writing = require("./writing");
 const plan = require("./todayPlan");
 const bank = require("./practiceBank");
+const senses = require("./senses");
 const SITUATIONS = require("./textSituations");
 
 const IDK = "__idk__";
@@ -189,14 +190,7 @@ function infoFor(word, cache) {
   const meaning = studied || (meanings[0] && meanings[0].meaning) || "";
   if (!meaning) return null;
   const context = word.context && word.context.trim() ? word.context.trim() : "";
-  const examples = [
-    context,
-    ...meanings.map((m) => m.example),
-    ...((e && e.collocations) || []).map((c) => c && c.example),
-    ...((e && e.prepositions) || []).map((p) => p && p.example),
-  ]
-    .filter(Boolean)
-    .map((x) => String(x).trim().replace(/^["“]|["”]$/g, ""));
+  const tidy = (x) => String(x || "").trim().replace(/^["“]|["”]$/g, "");
   // A problem word's fresh explanation (Phase 5) brings a new hook and examples.
   let help = null;
   try {
@@ -204,22 +198,58 @@ function infoFor(word, cache) {
   } catch (err) {
     help = null;
   }
-  if (help && Array.isArray(help.examples)) help.examples.forEach((x) => x && examples.push(String(x).trim()));
-  // Your own sentence comes first; "example" is the sheet's own example.
-  const sheetExample = examples.find((x) => x && x !== context) || "";
+  const phrases = (list, field) => (Array.isArray(list) ? list : []).filter((x) => x && x[field]).map((x) => ({ text: x[field], s: tidy(x.example) || tidy(x[field]), phrase: !x.example }));
+  const collocations = phrases(e && e.collocations, "phrase");
+  const prepositions = phrases(e && e.prepositions, "correctForm");
+  const lines = [
+    { s: tidy(context), from: "own" },
+    ...meanings.map((m, i) => ({ s: tidy(m.example), from: "meaning", i })),
+    ...[...collocations, ...prepositions].map((x) => ({ s: x.s, from: "sheet", phrase: x.phrase })),
+    ...((help && Array.isArray(help.examples) && help.examples) || []).map((x) => ({ s: tidy(x), from: "help" })),
+  ].filter((x) => x.s);
+
+  // Only what belongs to the meaning studied is asked and shown (senses.js).
+  const sense = senses.of(word, meaning);
+  const mine = sense.m != null ? sense.m : meaningStudied(meanings, studied, context);
+  const no = new Set(sense.no);
+  const fits = (x) => {
+    const c = senses.code(x.s);
+    if (no.has(c)) return false;
+    if (x.from === "own") return true;
+    if (sense.v[c] !== undefined) return sense.v[c] === 1;
+    return meanings.length < 2 && !studied ? true : x.from === "help" || (x.from === "meaning" && x.i === mine);
+  };
+  const good = lines.filter(fits);
+  const goodText = new Set(good.map((x) => x.s));
+  const examples = Array.from(new Set(good.filter((x) => !x.phrase).map((x) => x.s)));
+  const first = (list) => (list.find((x) => goodText.has(x.s)) || { text: "" }).text;
+  const kinds = new Set(meanings.map((m) => m.partOfSpeech));
   return {
     meaning,
-    context,
+    meanings,
+    lines,
+    // Made-up sentences and questions were written for this meaning: used unless found wrong.
+    refused: (key) => no.has(senses.code(key)) || sense.v[senses.code(key)] === 0,
+    context: goodText.has(tidy(context)) ? context : "",
     source: word.source_note || "",
-    pos: (meanings[0] && meanings[0].partOfSpeech) || (e && e.partsOfSpeech && e.partsOfSpeech[0]) || "",
-    examples: Array.from(new Set(examples.filter(Boolean))),
-    example: sheetExample,
+    pos: (meanings[mine] && meanings[mine].partOfSpeech) || (kinds.size === 1 && meanings[0].partOfSpeech) || (!meanings.length && e && e.partsOfSpeech && e.partsOfSpeech[0]) || "",
+    examples,
+    // Your own sentence comes first; "example" is the sheet's own example.
+    example: (good.find((x) => x.from !== "own" && !x.phrase && x.s !== tidy(context)) || { s: "" }).s,
     hook: (help && help.memoryHook) || (e && e.memoryHook) || "",
     tip: (help && help.tip) || "",
     notes: (e && e.criticalNotes) || [],
-    collocation: (e && e.collocations && e.collocations[0] && e.collocations[0].phrase) || "",
-    preposition: (e && e.prepositions && e.prepositions[0] && e.prepositions[0].correctForm) || "",
+    collocation: first(collocations),
+    preposition: first(prepositions),
   };
+}
+
+/** Which meaning of the sheet is the one studied: its place in the list, or -1. */
+function meaningStudied(meanings, studied, context) {
+  const met = context ? meanings.findIndex((m) => norm(m.example) === norm(context)) : -1;
+  if (met >= 0) return met;
+  if (!studied) return meanings.length ? 0 : -1;
+  return meanings.findIndex((m) => sameIdea(m.meaning, studied));
 }
 
 // The regular forms of a word (commence: commences, commenced, commencing…).
@@ -267,6 +297,7 @@ function markSeen(word, text) {
 function sentencesOf(word, info) {
   const out = [];
   for (const g of bank.get(word).gaps) {
+    if (info.refused && info.refused(g.s)) continue;
     const gap = bank.gapped(g.s, g.f);
     if (gap) out.push({ s: g.s, f: g.f, gap });
   }
@@ -446,7 +477,7 @@ function makeUseItem(word, info, { hard = false, not = "", retry = false } = {})
   const b = bank.get(word);
   const seen = bank.seenOf(word);
   const all = [...b.send.map((q) => ({ q, type: "send", text: bank.keyOf(q) })), ...b.spot.map((q) => ({ q, type: "spot", text: bank.keyOf(q) }))]
-    .filter((x) => bank.codeOf(x.text) !== not)
+    .filter((x) => bank.codeOf(x.text) !== not && !(info.refused && info.refused(x.text)))
     // one never asked goes first; then the kind that suits the word
     .map((x) => ({ ...x, score: seen.indexOf(bank.codeOf(x.text)) + 1 + ((x.type === "spot") === hard ? 0 : 0.6) + 0.5 * Math.random() }))
     .sort((a, c) => a.score - c.score);
@@ -521,7 +552,7 @@ function gather() {
       continue;
     }
     const b = bank.get(w);
-    const c = { w, info, rows, value: valueScore(w), lastType: lastTypes[w.id] || "", hasSend: !!(b.send.length || b.spot.length) };
+    const c = { w, info, rows, value: valueScore(w), lastType: lastTypes[w.id] || "", hasSend: [...b.send, ...b.spot].some((q) => !info.refused(bank.keyOf(q))) };
     (met ? known : fresh).push(c);
     const m = rows.find((r) => r.skill === "meaning");
     pool.push({ id: w.id, word: headword(w.word), meaning: info.meaning, cls: classOf(info.pos), known: !!(m && memory.skillStrength(m) >= 60) || ["learned", "mastered"].includes(w.state) });
@@ -686,6 +717,7 @@ function loadKind(kind) {
       }
     }
     sessions.loaded = true;
+    for (const k of ["daily", "extra"]) if (sessionValid(sessions[k])) renewSentences(sessions[k]);
   }
   if (!sessionValid(sessions[kind])) sessions[kind] = null;
   return sessions[kind];
@@ -705,7 +737,7 @@ const idsOf = (it) => (it.type === "write_text" ? it.words.map((w) => w.id) : it
 
 function publicItem(it) {
   if (!it) return null;
-  const out = { id: it.id, type: it.type, retry: it.retry, pos: it.pos, meaning: it.meaning, answered: !!it.answered };
+  const out = { id: it.id, type: it.type, retry: it.retry, pos: it.pos, meaning: it.meaning, answered: !!it.answered, reported: !!it.reported };
   if (it.type === "intro") Object.assign(out, { word: it.word, context: it.context, source: it.source, example: it.example, keyPhrase: it.keyPhrase, register: it.register, registerNote: it.registerNote });
   if (it.type === "choose_meaning") Object.assign(out, { word: it.word, options: it.options });
   if (it.type === "choose_word") Object.assign(out, { options: it.options });
@@ -746,7 +778,7 @@ function saveDraft({ itemId, text } = {}) {
 }
 
 const partNow = (s) => (s.items[Math.min(s.pos, s.items.length - 1)] || { part: 0 }).part;
-const isExtraQuestion = (it) => it.retry || it.type === "intro";
+const isExtraQuestion = (it) => it.retry || it.reported || it.type === "intro";
 const partsWithWork = (s) => s.parts.filter((p) => p.cards + p.planned > 0);
 /** Parts needed to keep the streak: any two (or all, on a day with fewer). */
 const partsNeeded = (s) => Math.min(2, partsWithWork(s).length);
@@ -757,7 +789,7 @@ function place(s) {
   if (!it) return null;
   const mine = s.items.filter((x) => x.part === it.part);
   const phase = it.type === "intro" ? "card" : it.retry ? "fix" : "question";
-  const same = mine.filter((x) => (phase === "card" ? x.type === "intro" : phase === "fix" ? x.retry : !isExtraQuestion(x)));
+  const same = mine.filter((x) => (phase === "card" ? x.type === "intro" : phase === "fix" ? x.retry : x === it || !isExtraQuestion(x)));
   return { phase, n: same.indexOf(it) + 1, of: same.length, planned: s.parts[it.part].planned, done: mine.filter((x) => !isExtraQuestion(x) && x.answered).length, toFix: mine.filter((x) => x.retry && !x.answered).length };
 }
 
@@ -915,7 +947,7 @@ function summary() {
     lastExamDays: lastExamDays(),
     settings: getSettings(),
     aiOn: ai.isConfigured(),
-    bank: bank.status(infoFor),
+    bank: { canFill: bank.status(infoFor).canFill || senses.canCheck(infoFor) },
     texts: { waiting: texts.filter((t) => t.status === "wait").length, ready: texts.filter((t) => t.status === "done" && !t.seen).length, all: texts.length },
     session: publicSession(),
     result: s && s.finished ? publicSession(s) : null, // to look at again
@@ -989,9 +1021,143 @@ function waitingWordIds() {
   const s = loadKind("daily");
   return s && !s.finished ? s.items.filter((it) => it.waiting).map((it) => it.wordId) : [];
 }
-/** Make sentences and "Which would you send?" questions in the background. */
-function prepare() {
-  return bank.fill(infoFor, { first: waitingWordIds() });
+/** The words of questions that are still to come today. */
+function comingWordIds() {
+  const out = [];
+  for (const kind of ["daily", "extra"]) {
+    const s = loadKind(kind);
+    if (s && !s.finished) out.push(...s.items.slice(s.pos).flatMap(idsOf));
+  }
+  return out;
+}
+/** In the background: which sentences use the meaning studied, then new
+ *  sentences and "Which would you send?" questions. */
+async function prepare() {
+  let checked = 0;
+  try {
+    checked = (await senses.check(infoFor, { first: comingWordIds() })).checked;
+    if (checked) renewSentences();
+  } catch (e) {
+    if (e.offline) throw e;
+    require("./logger").warn("today", `The sentences could not be compared with your meanings now: ${e.message}`);
+  }
+  const r = await bank.fill(infoFor, { first: waitingWordIds() });
+  if (r.made) {
+    checked += (await senses.check(infoFor, { first: comingWordIds(), most: 1 }).catch(() => ({ checked: 0 }))).checked;
+  }
+  return { ...r, checked };
+}
+
+/** Questions already set for later today get another sentence when theirs has another meaning. */
+function renewSentences(s = null) {
+  for (const x of s ? [s] : ["daily", "extra"].map(loadKind)) {
+    if (!x || x.finished) continue;
+    let changed = false;
+    x.items = x.items.map((it, i) => {
+      // (the question on the screen stays as it is)
+      if (it.answered || it.waiting || it.wordId == null || i < x.pos || (i === x.pos && !x.paused)) return it;
+      const word = db.getWordById(it.wordId);
+      const info = word && infoFor(word, {});
+      if (!info) return it;
+      const next = withRightSentence(it, word, info);
+      if (next !== it) changed = true;
+      return next;
+    });
+    if (changed) saveSession(x);
+  }
+}
+function withRightSentence(it, word, info) {
+  if (it.type === "intro") {
+    const fresh = makeItem("intro", word, info, []);
+    return it.example === fresh.example && JSON.stringify(it.keyPhrase) === JSON.stringify(fresh.keyPhrase) ? it : { ...it, example: fresh.example, keyPhrase: fresh.keyPhrase, pos: fresh.pos };
+  }
+  if ((it.type === "send" || it.type === "spot") && info.refused(it.type === "send" ? it.situation + it.correctOption : it.situation + it.text)) {
+    const other = makeUseItem(word, info, { retry: it.retry }) || makeItem("recall_free", word, info, [], { retry: it.retry, keep: true });
+    return { ...other, id: it.id, part: it.part, tries: it.tries };
+  }
+  const now = it.transcript || (it.cloze && it.filled);
+  if (!now || !["listen_meaning", "listen_gap", "recall_cued", "recall_free"].includes(it.type)) return it;
+  if (sentencesOf(word, info).some((x) => x.s === now)) return it;
+  const x = pickSentence(word, info, { noCard: true });
+  if (it.type === "listen_meaning" && x) return { ...it, audioText: x.s, transcript: x.s };
+  const other = makeItem(it.type === "listen_meaning" ? "dictation" : it.type, word, info, [], { retry: it.retry, keep: true, noCard: true, level: it.level });
+  return { ...other, id: it.id, part: it.part, tries: it.tries };
+}
+
+// ------------------------------------------------------------ "something is wrong with this question"
+
+// Reasons that say nothing about the sentence: it may be asked again.
+const SENTENCE_IS_FINE = ["audio", "wrong_marking"];
+
+/**
+ * The learner says that a question is wrong. Its answer does not count, it is
+ * not asked again, and the word simply comes back another time.
+ * Returns what the app's maker gets to see (reports.js), and the session.
+ */
+function report({ itemId, reason }) {
+  const s = loadSession();
+  const it = s && s.items.find((x) => x.id === itemId);
+  if (!it || it.reported || isPending(it)) return { error: "This question is out of date.", session: publicSession() };
+  const word = it.wordId != null ? db.getWordById(it.wordId) : null;
+  const fb = it.feedback || {};
+  const about = {
+    type: it.type,
+    word: it.word || (it.words || []).map((w) => w.word).join(", "),
+    meaning: it.meaning || (it.words || []).map((w) => `${w.word}: ${w.meaning}`).join("; "),
+    question: {
+      situation: it.situation,
+      sentence: it.type === "intro" || it.type === "copy" ? it.example : it.transcript || it.filled || it.text,
+      gap: it.cloze,
+      options: it.options,
+      right: it.correctOption || it.answer,
+      better: it.better,
+      why: it.why,
+    },
+    answer: it.given || "",
+    result: it.answered ? [fb.status, fb.explanation, fb.text && JSON.stringify(fb.text)].filter(Boolean).join(" | ") : "not answered",
+  };
+  if (word && !SENTENCE_IS_FINE.includes(reason)) {
+    const use = it.type === "send" ? it.situation + it.correctOption : it.type === "spot" ? it.situation + it.text : "";
+    senses.block(word, it.meaning, [use, it.transcript, it.filled, ["intro", "copy"].includes(it.type) ? it.example : ""]);
+  }
+  takeBack(s, it);
+  it.reported = true;
+  if (!it.answered) {
+    it.answered = true;
+    it.feedback = { status: "reported" };
+    it.draft = "";
+  }
+  const part = s.parts[it.part];
+  part.planned = planned(s.items, it.part);
+  if (it.type === "write_text") part.text = false;
+  renewSentences(s);
+  saveSession(s);
+  return { about, session: publicSession(s) };
+}
+
+/** An answer that no longer counts: its marks, its place in the numbers, and its repeat. */
+function takeBack(s, it) {
+  const ids = new Set(it.type === "write_text" ? it.words.map((w) => w.id) : [it.wordId]);
+  const rows = it.type === "write_text" ? db.eventsOfText([...ids], "today:write_text", String(it.given || "").slice(0, 1500)) : it.eventIds || (it.eventId ? [it.eventId] : []);
+  for (const e of db.voidEventRows(rows)) {
+    bumpCounters(e.word_id, -1, e.correct ? -1 : 0, null);
+  }
+  if (rows.length && it.stepBefore !== undefined && it.wordId != null) db.updateWord(it.wordId, { step: it.stepBefore });
+  for (const id of ids) if (rows.length && db.getWordById(id)) memory.recomputeWord(id);
+  if (it.answered && !it.retry && it.type !== "intro" && !(it.feedback && it.feedback.skipped)) {
+    s.stats.answered = Math.max(0, s.stats.answered - 1);
+    if (it.right) s.stats.firstTryRight = Math.max(0, s.stats.firstTryRight - 1);
+  }
+  if (s.misses) s.misses = s.misses.filter((m) => m.word !== it.word);
+  if (it.retryScheduled) {
+    const at = s.items.findIndex((x) => x.id === it.retryScheduled);
+    if (at > s.pos) {
+      s.items.splice(at, 1);
+      s.stats.retries--;
+    }
+    it.retryScheduled = null;
+  }
+  if (it.feedback) Object.assign(it.feedback, { retry: false, canClaim: false, back: null });
 }
 
 // The questions of Part 4 are set when it starts. A word whose questions are
@@ -1270,6 +1436,7 @@ async function answerInner(p) {
   const idk = raw === IDK;
   const skill = SKILL_OF[it.type];
   const first = !it.retry;
+  if (!p.claimSynonym) it.given = idk ? "(I don't know)" : raw;
 
   // "My word also fits": the learner claims a synonym after a wrong answer.
   if (p.claimSynonym) {
@@ -1378,10 +1545,11 @@ async function answerInner(p) {
     if (!isNewEvent) {
       db.updateEventResult(it.eventId, { rating, correct, explanation });
     } else {
+      it.stepBefore = word ? word.step : undefined;
       it.eventId = logAnswer(it, { skill, rating, correct, userAnswer, correctAnswer, explanation, confidence, idk });
       let events = 1;
       if (spellingRating != null) {
-        logAnswer(it, { skill: "spelling", rating: spellingRating, correct: spellingRating > 1, userAnswer, correctAnswer, explanation: "", confidence, idk: false });
+        it.eventIds = [it.eventId, logAnswer(it, { skill: "spelling", rating: spellingRating, correct: spellingRating > 1, userAnswer, correctAnswer, explanation: "", confidence, idk: false })];
         events++;
       }
       bumpCounters(it.wordId, events, (correct ? 1 : 0) + (spellingRating > 1 ? 1 : 0), null);
@@ -1523,6 +1691,7 @@ const publicText = (text, m, issues) => ({
 async function answerText(s, it, p) {
   const text = String(p.answer == null ? "" : p.answer).trim();
   const skip = text === IDK || !text;
+  it.given = skip ? "(I don't know)" : text;
   const used = skip ? [] : it.words.filter((w) => bank.uses(text, w.word));
   // Checked here first, so that no request is spent on an unfinished text.
   if (!skip && !p.anyway && !it.warned) {
@@ -1840,6 +2009,7 @@ function dropWords(wordIds) {
 module.exports = {
   IDK,
   dropWords,
+  report,
   getSettings,
   setSettings,
   summary,
@@ -1866,6 +2036,8 @@ module.exports = {
     norm,
     levenshtein,
     makeItem,
+    makeUseItem,
+    renewSentences,
     sentencesOf,
     pickSentence,
     wrongOptions,

@@ -62,6 +62,7 @@ const capture = require("./capture");
 const tray = require("./tray");
 const mistakes = require("./mistakes");
 const recheck = require("./recheck");
+const reports = require("./reports");
 const examConfig = require("./examConfig");
 const examEngine = require("./examEngine");
 const examPlanner = require("./examPlanner");
@@ -171,7 +172,10 @@ function broadcast(channel, payload) {
 }
 
 // v23: tell the window while any AI call is waiting, so the mascot thinks.
-ai.setBusyListener((n) => broadcast("ai:busy", { busy: n > 0, count: n }));
+ai.setBusyListener((state) => {
+  broadcast("ai:busy", state);
+  sheetWindows.forEach((w) => !w.isDestroyed() && w.webContents.send("ai:busy", state));
+});
 
 async function pollConnection(deep = false) {
   const status = await ai.checkConnection(deep);
@@ -357,13 +361,12 @@ function startExamGeneration(planId, timeLimitEnabled) {
   return { started: true };
 }
 
-// The student reports a problem with one question. The report is stored and
-// shown to the AI in future exams. If the question itself was flawed (or the
+// The student reports a problem with one question, before or after marking. The
+// report is stored, shown to the AI in future exams and sent to the app's maker. If the question itself was flawed (or the
 // marking wrong) the item is voided: removed from the score, and the penalty
 // it caused to the word and to the mistake pattern is taken back.
-const VOIDING_REASONS = new Set(["two_correct", "no_correct", "no_error", "extra_error", "ambiguous", "wrong_marking"]);
 
-function flagQuestion({ examId, questionIndex, reason, note }) {
+async function flagQuestion({ examId, questionIndex, reason, note, answer }) {
   const exam = db.getExamById(examId);
   if (!exam) return { ok: false, error: "Exam not found." };
   const q = exam.questions[questionIndex];
@@ -378,11 +381,34 @@ function flagQuestion({ examId, questionIndex, reason, note }) {
     question: { prompt: q.prompt, options: q.options, word: q.word, answerKey: q.answerKey },
   });
   logger.info("exam", `Problem reported on exam #${examId}, question ${questionIndex + 1}: ${reason}. Future exams will avoid it.`);
+  const marked = (exam.corrections || []).find((c) => c.questionIndex === questionIndex);
+  const words = db.getWordsByIds(q.wordIds || (q.wordId != null ? [q.wordId] : []));
+  const given = answer != null ? answer : (exam.answers || [])[questionIndex];
+  const m = q.meta || {};
+  const { sent } = await reports.add({
+    place: "exam",
+    reason,
+    note,
+    model: exam.model_used,
+    about: {
+      type: q.section || q.type,
+      word: words.map((w) => w.word).join(", ") || q.word,
+      meaning: words.map((w) => `${w.word}: ${examEngine.meaningOf(w)}`).join("; "),
+      question: { situation: m.instruction, sentence: q.prompt, options: q.options, right: (marked && marked.correctAnswer) || q.answerKey, why: m.rule || m.whyCorrect },
+      answer: given === examEngine.IDK ? "(I don't know)" : given,
+      result: marked ? [marked.verdict, marked.explanation].filter(Boolean).join(" | ") : "not marked yet",
+    },
+  });
+  return { ok: true, sent, voided: voidQuestion(examId, questionIndex, reason), exam: db.getExamById(examId) };
+}
 
+/** Take a marked question out of the score, with everything its answer caused. */
+function voidQuestion(examId, questionIndex, reason) {
+  const exam = db.getExamById(examId);
   let voided = false;
   const corrections = (exam.corrections || []).slice();
   const ci = corrections.findIndex((c) => c.questionIndex === questionIndex);
-  if (VOIDING_REASONS.has(reason) && ci >= 0 && !corrections[ci].voided) {
+  if (ci >= 0 && !corrections[ci].voided) {
     const c = { ...corrections[ci], voided: true, voidReason: reason };
     corrections[ci] = c;
     voided = true;
@@ -420,7 +446,7 @@ function flagQuestion({ examId, questionIndex, reason, note }) {
       db.updateExamCorrections(examId, corrections, counted.length ? Math.round((pts / counted.length) * 100) : 0);
     }
   }
-  return { ok: true, voided, exam: db.getExamById(examId) };
+  return voided;
 }
 
 // Numbers for the top of the Exam center.
@@ -575,7 +601,11 @@ function startExamGrading(examId, answers) {
         if (w) wordUpdates.push(w);
       }
 
-      const saved = db.saveExamGrading(examId, { answers, corrections: results, score, summary });
+      let saved = db.saveExamGrading(examId, { answers, corrections: results, score, summary });
+      // Questions that were reported while the exam was taken don't count.
+      for (const f of db.getFeedbackForExam(examId)) voidQuestion(examId, f.question_index, f.reason);
+      saved = db.getExamById(examId) || saved;
+      score = saved.score;
       logger.ok("exam", `Exam #${examId} marked: ${score}%. Memory updated for ${wordUpdates.length} word(s), one review per skill per day.`);
       broadcast("exam:graded", { exam: saved, summary, wordUpdates });
     } catch (err) {
@@ -972,6 +1002,20 @@ function registerIpcHandlers() {
       return { filled: 0, error: e.message };
     }
   });
+  // ---- "Something is wrong with this question" (exams: exam:flag) ----
+  ipcMain.handle("report:question", async (_evt, { place, reason, note, itemId, kind, n } = {}) => {
+    const r =
+      place === "today" ? today.report({ itemId, reason })
+      : place === "mistakes" ? mistakes.fixReport({ itemId })
+      : place === "check" ? progress.reportCheck(itemId)
+      : place === "week" ? { about: usetasks.about(kind, n) }
+      : {};
+    if (!r.about) return { error: r.error || "This question is out of date.", session: r.session };
+    const { about, ...rest } = r;
+    const { sent } = await reports.add({ place, reason, note, about, model: ai.getConfig().modelId });
+    return { ok: true, sent, ...rest };
+  });
+
   ipcMain.handle("today:start", () => {
     const r = today.start();
     prepareToday(); // the questions of Part 4, while the first parts are done
@@ -1105,7 +1149,7 @@ function registerIpcHandlers() {
     }
   });
   ipcMain.handle("today:draft", (_evt, payload) => today.saveDraft(payload || {}));
-  ipcMain.handle("ai:busy", () => ({ busy: ai.busyCount() > 0, count: ai.busyCount() }));
+  ipcMain.handle("ai:busy", () => ai.busyState());
   ipcMain.handle("today:next", () => today.next());
   ipcMain.handle("today:getSettings", () => today.getSettings());
   // Words without a study sheet can't be practised on the Today screen.
@@ -1568,6 +1612,7 @@ if (!gotLock) {
     logger.info("app", `App started (version ${require("./version")}).`);
     require("./account").watch();
     require("./logShare").start();
+    reports.start();
     if (process.platform !== "web")
       process.on("unhandledRejection", (e) => logger.error("app", `Unexpected problem: ${(e && e.message) || e}`, e && e.stack));
 
