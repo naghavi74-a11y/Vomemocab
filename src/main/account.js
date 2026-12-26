@@ -151,6 +151,10 @@ const PAGES = ["aisetup", "log"];
 const me = () => (isSignedIn() && load().me) || null;
 const isOwner = () => !!(me() && me().owner);
 const can = (page) => !PAGES.includes(page) || isOwner() || !!(me() && me().pages && me().pages[page]);
+// v41: may this person use an API key of his own? The owner decides (his panel).
+// After "no", logging out does not bring it back on this device.
+const NO_OWN_KEY = "Own API keys are switched off for your account.";
+const ownKey = () => isOwner() || (me() ? !(me().pages && me().pages.ownkey === false) : !load().noOwnKey);
 
 function status() {
   const s = load();
@@ -165,6 +169,7 @@ function status() {
     owner: isOwner(),
     paused: !!(me() && me().paused), // no AI for this account
     pages: Object.fromEntries(PAGES.map((p) => [p, can(p)])),
+    ownKey: ownKey(),
   };
 }
 
@@ -183,7 +188,7 @@ async function aiConfig(fresh) {
   if (j.me) {
     const { setup, ...mine } = j.me;
     if (JSON.stringify(mine) !== JSON.stringify(load().me || null)) {
-      update({ me: mine });
+      update({ me: mine, noOwnKey: !mine.owner && !!mine.pages && mine.pages.ownkey === false });
       onPlanChange();
     }
     if (!mine.owner) await ownerSetup.follow(setup, token);
@@ -242,9 +247,9 @@ function forgetAiConfig() {
 // With the app's own AI the account is asked about twice a minute (the light in
 // the menu). With a personal API key it is asked here.
 function watch() {
-  const ask = () => isSignedIn() && aiConfig(false).catch(() => {});
+  const ask = () => isSignedIn() && (!aiCache || Date.now() - aiCache.at > 50000) && aiConfig(true).catch(() => {});
   ask();
-  setInterval(ask, 5 * 60 * 1000 + 1000);
+  setInterval(ask, 60000);
 }
 
 module.exports = {
@@ -263,6 +268,8 @@ module.exports = {
   whyNot,
   isOwner,
   can,
+  ownKey,
+  NO_OWN_KEY,
   watch,
   setHooks,
   state: () => load(),

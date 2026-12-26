@@ -35,6 +35,9 @@ jobs:
         working-directory: web
       - run: node test/taps.cjs dist
         working-directory: web
+      # A person's own API key follows the owner's choice.
+      - run: node test/ownkey.cjs dist
+        working-directory: web
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

@@ -4,7 +4,8 @@
 //             he uses, and the activity log of his app.
 //   Plans:    what Free and Pro may use per day, and which options they have.
 //   AI keys:  a list of API keys. Key 1 answers every user; when it runs out, the
-//             next one takes over.
+//             next one takes over. A strong model can be kept for marking. "Help"
+//             explains how to choose them.
 //   AI setup: the AI instructions of everyone but the owner, for each learning
 //             language.
 // The page talks only to the app's server (Supabase "admin" function); keys
@@ -183,9 +184,22 @@
   const company = (id) => ui.st.providers.find((p) => p.id === id) || { id, label: id, keyPlaceholder: "" };
   const shortName = (id) => company(id).label.replace(/ \(.*\)$/, "");
   const works = (k) => ["ok", "new", "small"].includes(k.status);
+  // Strong or fast? The companies show it in the names: Lite, Luna, Haiku, mini … are
+  // the small, fast ones. "" when the name says nothing.
+  function sizeOf(id) {
+    const m = String(id || "").toLowerCase().replace(/^.*\//, "").replace(/:free$/, "");
+    const b = /(?:^|[-_.:])(\d{1,3})b(?=$|[-_.:])/.exec(m); // (open models: gpt-oss-120b)
+    if (b) return Number(b[1]) >= 70 ? "strong" : "fast";
+    if (/(?:^|[-_.:])(?:lite|mini|nano|luna|haiku|instant|small|tiny|fast)(?=$|[-_.:\d])/.test(m)) return "fast";
+    if (/^deepseek/.test(m)) return /pro|reasoner|-r\d/.test(m) ? "strong" : "fast";
+    return /^gemini-|^gpt-[4-9]|^gpt-\d\d|^claude-|^grok-\d|^o\d|-large/.test(m) ? "strong" : "";
+  }
+  // The keys for a job, in the order in which they are asked.
+  const lineFor = (keys, marks) => [...keys.filter((x) => x.marks === marks), ...keys.filter((x) => x.marks !== marks)].filter((x) => x.model);
   const clock = (iso) => new Date(iso).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
   const short = (n) => ((n = Number(n) || 0) >= 999500 ? `${(n / 1e6).toFixed(1)}M` : n >= 9950 ? `${Math.round(n / 1000)}k` : n.toLocaleString("en-US"));
   const banner = (n) => (n ? `<div class="banner ${n.kind}" role="status"><span>${esc(n.text)}</span></div>` : "");
+  const HELP_ICON = `<svg viewBox="0 0 12 12" shape-rendering="crispEdges" aria-hidden="true"><path class="acc" fill="currentColor" d="M4 2h4v1h1v3H8v1H7v1H5V6h1V5h1V4H5v1H3V3h1zM5 9h2v2H5z"/></svg>`;
   const ARROW = (d) =>
     `<svg width="14" height="14" viewBox="0 0 7 7" shape-rendering="crispEdges" aria-hidden="true" ${d ? 'style="transform:scaleY(-1)"' : ""}><path d="M3 0h1v7H3zM2 1h1v1H2zM4 1h1v1H4zM1 2h1v1H1zM5 2h1v1H5zM0 3h1v1H0zM6 3h1v1H6z" fill="currentColor"/></svg>`;
 
@@ -204,7 +218,7 @@
   const PAGES = [
     ["users", "Users", "Everyone with a Vomemocab account. Open one to see and change what this person may use.", ["c-totals", "c-users", "c-give"]],
     ["plans", "Plans", "What Free and Pro accounts get. You can change it for one person under Users.", ["c-plans"]],
-    ["keys", "AI keys", "The AI every Vomemocab user gets. Users never see these keys.", ["c-now", "c-list", "c-form"]],
+    ["keys", "AI keys", "The AI every Vomemocab user gets. Users never see these keys.", ["c-help", "c-now", "c-list", "c-form"]],
     ["setup", "AI setup", "What the AI is told in the apps of all other users. Your own app keeps its own AI setup.", ["c-lang", "c-notes", "c-prompts"]],
   ];
   function openPage(where, focus) {
@@ -221,7 +235,7 @@
       <nav class="adm-tabs" aria-label="Pages">${PAGES.map(
         (p) => `<button data-page="${p[0]}" ${p === page ? 'class="on" aria-current="page"' : ""}>${p[1]}</button>`
       ).join("")}</nav>
-      ${email ? `<div id="person"><p class="muted"><span class="spinner"></span> Loading…</p></div>` : `<div><h1>${page[1]}</h1><p class="muted">${page[2]}</p></div>${page[3].map((c) => `<div class="card" id="${c}"></div>`).join("")}`}`;
+      ${email ? `<div id="person"><p class="muted"><span class="spinner"></span> Loading…</p></div>` : `<div><h1>${page[1]}${page[0] === "keys" ? `<button type="button" class="adm-help" id="btn-help" aria-expanded="false" aria-controls="c-help">${HELP_ICON}<span>Help</span></button>` : ""}</h1><p class="muted">${page[2]}</p></div>${page[3].map((c) => `<div class="card" id="${c}"></div>`).join("")}`}`;
     main.querySelectorAll("[data-page]").forEach((b) => b.addEventListener("click", () => openPage(b.dataset.page, true)));
     if (focus) {
       scrollTo(0, 0);
@@ -230,6 +244,7 @@
     if (email) openPerson(email.toLowerCase());
     else if (page[0] === "keys") {
       if (!ui.st.list.length) ui.form = newForm();
+      renderHelp();
       renderAll();
     } else if (page[0] === "users") renderUsersPage();
     else if (page[0] === "plans") renderPlans();
@@ -244,12 +259,36 @@
   }
 
   // ---- who is answering ----
+  function jobsHtml(list) {
+    const nr = (x) => list.indexOf(x) + 1;
+    const able = (x) => works(x) && !x.restUntil;
+    const who = (x) => `<b>${esc(x.model).replace(/\//g, "/<wbr>")}</b><small>${esc(shortName(x.provider))}, key ${nr(x)}</small>`;
+    const row = (job, what, pill, note) => `<li><span class="adm-job">${job}</span><span class="adm-jobwho">${what}</span>${pill ? `<span class="adm-pill ${pill[0]}">${pill[1]}</span>` : ""}${note ? `<small class="adm-jobnote">${note}</small>` : ""}</li>`;
+    const one = (job, marks) => {
+      const line = lineFor(list, marks);
+      const k = line.find(able);
+      if (!k) return row(job, "Nobody right now", ["bad", "No AI"]);
+      const size = sizeOf(k.model);
+      const pill = !size ? null : size === "strong" ? [marks ? "good" : "plain", "Strong model"] : [marks ? "mid" : "good", "Fast model"];
+      const note =
+        k !== line[0]
+          ? `Key ${nr(line[0])} can't answer right now, so key ${nr(k)} does this job.`
+          : marks && size === "fast"
+          ? "A strong model corrects better."
+          : !marks && size === "strong" && !list.every((x) => sizeOf(x.model) === "strong")
+          ? "A fast model is cheaper here."
+          : "";
+      return row(job, who(k), pill, note);
+    };
+    const names = [...new Set(list.filter((x) => x.model && able(x)).map((x) => shortName(x.provider)))];
+    const backup = names.length > 1 ? row("Backup", `<b>${names.map(esc).join(", ")}</b>`, ["good", `${names.length} companies`]) : names.length ? row("Backup", `<b>${esc(names[0])}</b>`, ["mid", "One company"], `If ${esc(names[0])} has a problem, nobody gets AI.`) : "";
+    return `<ul class="adm-jobs">${one("Marking what people write", true)}${one("Everything else", false)}${backup}</ul>`;
+  }
   function renderNow() {
     const { list, totals } = ui.st;
     const k = list.find((x) => x.answering);
     const nr = (x) => list.indexOf(x) + 1;
     const first = list.find((x) => x.model && !x.marks) || list.find((x) => x.model);
-    const strong = list.find((x) => x.marks && x.model);
     const ready = list.filter((x) => works(x) && x.model && !x.restUntil).length;
     let b;
     if (!list.some((x) => x.model)) b = `<div class="banner warn"><span>No AI yet. Add a key below.</span></div>`;
@@ -257,18 +296,81 @@
       b = `<div class="banner error"><span><strong>No key is working.</strong> Users can't get AI answers. Add credit or another key, then press <em>Check</em>.</span></div>`;
     else if (k === first && k.status === "small")
       b = `<div class="banner warn"><span>Key ${nr(k)} is answering: <strong>${esc(k.model)}</strong> (${esc(shortName(k.provider))}), but some requests were too long for it.${list.length > 1 ? " The next key answers those." : " Add a backup key, or choose a bigger model."}</span></div>`;
-    else if (k === first) b = `<div class="banner success"><span>Key ${nr(k)} is answering: <strong>${esc(k.model)}</strong> (${esc(shortName(k.provider))}).${strong && strong !== k ? ` Key ${nr(strong)} marks what people write: <strong>${esc(strong.model)}</strong>.` : ""}</span></div>`;
+    else if (k === first) b = "";
     else
       b = `<div class="banner warn"><span>Key ${nr(first)} can't answer right now. <strong>Key ${nr(k)} has taken over</strong>: ${esc(k.model)} (${esc(shortName(k.provider))}).</span></div>`;
     $("c-now").innerHTML = `
       <div class="card-title-row"><h2>Now</h2></div>
       ${b}
+      ${k ? jobsHtml(list) : ""}
       <div class="adm-stats">
         <div class="adm-stat"><b>${ready}</b><span>of ${list.length} keys ready</span></div>
         <div class="adm-stat"><b>${short(totals.requestsToday)}</b><span>AI requests today</span></div>
         <div class="adm-stat"><b>${short(totals.tokensToday)}</b><span>tokens today</span></div>
         <div class="adm-stat"><b>${short(totals.usersToday)}</b><span>people used AI today</span></div>
       </div>`;
+  }
+
+  // ---- help: how to choose the keys ----
+  // Checked at the companies on December 26, 2026. Names change often; sizeOf() goes by
+  // the parts of a name that stay (Lite, Haiku, mini …).
+  const MODELS = [
+    ["Google (Gemini)", "Flash-Lite", "Flash", "Free every day up to a limit"],
+    ["OpenAI (GPT)", "Luna", "Sol", "Paid"],
+    ["Anthropic (Claude)", "Haiku", "Sonnet", "Paid"],
+    ["DeepSeek", "Flash", "Pro", "Paid"],
+    ["xAI (Grok)", "none", "Grok 4.7", "Paid"],
+    ["Groq", "gpt-oss-20b", "gpt-oss-120b", "Free, but only a few requests"],
+    ["OpenRouter", "any fast one from this table", "any strong one from this table", "Paid, some free"],
+  ];
+  function renderHelp() {
+    const lane = (job, a, b) => `<div class="adm-lane"><b>${job}</b><span class="adm-box ${a[0]}">${a[1]}</span><i aria-hidden="true">${ARROW(0)}</i><span class="adm-box ${b[0]}">${b[1]}</span></div>`;
+    const S = ["is-strong", "Keys “Only marking”"];
+    const F = ["is-fast", "Keys for everything"];
+    $("c-help").hidden = true;
+    $("c-help").innerHTML = `
+      <div class="card-title-row"><h2>How to choose your AI keys</h2></div>
+      <p><strong>You decide, not the app.</strong> Every key in your list has a company, a model and a job. This works the same with every company.</p>
+
+      <h3>Two jobs, two kinds of models</h3>
+      <div class="adm-kinds">
+        <div class="is-strong"><b>Strong model</b><strong>Marks what people write</strong><p>It corrects sentences and texts, and checks every correction again. These are few requests, but a mistake here teaches people something wrong.</p></div>
+        <div class="is-fast"><b>Fast model</b><strong>Does everything else</strong><p>Study sheets, exams, practice questions and word ratings. These are most of the requests, so speed and price count.</p></div>
+      </div>
+
+      <h3>Which key answers</h3>
+      <div class="adm-lanes">${lane("Marking", S, F)}${lane("Everything else", F, S)}</div>
+      <p class="muted">Inside a group, the order of your list counts. If a key fails or its limit is reached, the next one takes over. Without a key for marking, key 1 does both jobs.</p>
+
+      <h3 id="help-models">Which model to choose</h3>
+      <table class="adm-models">
+        <thead><tr><th>Company</th><th>Fast</th><th>Strong</th><th>Cost</th></tr></thead>
+        <tbody>${MODELS.map(([c, f, s, cost]) => `<tr><th scope="row">${c}</th><td data-name="Fast">${f}</td><td data-name="Strong">${s}</td><td data-name="Cost">${cost}</td></tr>`).join("")}</tbody>
+      </table>
+      <p class="muted">Take the newest version. If it is often busy, take the one before it. The biggest models (Opus, Astra, Argon) cost more, and you don't need them here. Names change: when you add a key, the model list is sorted into strong and fast for you.</p>
+
+      <h3>Change to another company</h3>
+      <ol class="adm-steps">
+        <li>Press <b>Add a backup key</b>. Choose the company, paste the key and press <b>Load models</b>.</li>
+        <li>Choose a <b>fast</b> model, use it for <b>Everything</b>, and press <b>Test and add</b>.</li>
+        <li>Press <b>Add a backup key</b> again. Choose <b>Saved key</b>, a <b>strong</b> model, and <b>Only marking</b>.</li>
+        <li>Move the new keys above the old ones with the arrows, or remove the old ones.</li>
+        <li>Look at <b>Now</b>: it shows which model does which job.</li>
+      </ol>
+
+      <h3>Good to know</h3>
+      <ul class="adm-tips">
+        <li><b>Safest:</b> keys from two companies. Then one can fail and nobody notices.</li>
+        <li><b>Free Google keys:</b> the limit counts per Google project, not per key. Two keys of the same project share it.</li>
+        <li><b>Privacy:</b> outside the EU, the UK and Switzerland, Google may use texts sent with a free key to improve its products. With a paid key it doesn't.</li>
+      </ul>`;
+    $("btn-help").addEventListener("click", () => showHelp($("c-help").hidden));
+  }
+  function showHelp(on, at) {
+    $("c-help").hidden = !on;
+    $("btn-help").setAttribute("aria-expanded", String(on));
+    $("btn-help").classList.toggle("on", on);
+    if (at) $("c-help").querySelector(at).scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
   }
 
   // ---- the keys, in order ----
@@ -419,6 +521,7 @@
       key: "",
       baseUrl: k ? k.baseUrl : "",
       model: k ? k.model || "" : "",
+      marks: k ? !!k.marks : false,
       models: [],
       manual: false,
       freeOnly: false,
@@ -442,6 +545,11 @@
     const free = f.models.filter((m) => m.free).length;
     const shown = f.freeOnly ? f.models.filter((m) => m.free) : f.models;
     const off = f.busy ? "disabled" : "";
+    const opt = (m) => `<option value="${esc(m.id)}" ${m.id === f.model ? "selected" : ""}>${esc(m.label || m.id)}${m.free ? " — FREE" : ""}</option>`;
+    const groups = [["strong", "Strong: good for marking"], ["fast", "Fast: good for everything else"], ["", "Other models"]].map(([size, name]) => [name, shown.filter((m) => sizeOf(m.id) === size)]).filter((g) => g[1].length);
+    // One key alone does everything; with others, it can be kept for marking.
+    f.askJob = old ? list.length > 1 || !!old.marks : list.length > 0;
+    const fit = () => (f.marks && sizeOf(f.model) === "fast" ? "This is a fast model. A strong one corrects better." : !f.marks && f.askJob && sizeOf(f.model) === "strong" ? "This is a strong model. For everything, a fast one is cheaper and quicker." : "");
     card.innerHTML = `
       <div class="card-title-row"><h2>${old ? `Change key ${list.indexOf(old) + 1}` : list.length ? "Add a backup key" : his ? (ui.person.owner ? "Add a key only for you" : "Add a key only for this person") : "Add your first key"}</h2></div>
       ${
@@ -474,10 +582,18 @@
         f.models.length
           ? `<div class="field"><label for="f-model">Model (${f.models.length} available${free ? `, ${free} free` : ""})</label>
                ${free ? `<label class="option-label" style="margin-bottom:8px;"><input type="checkbox" id="f-free" ${f.freeOnly ? "checked" : ""} ${off} /><span>Show only free models</span></label>` : ""}
-               <select id="f-model" ${off}><option value="">Choose a model</option>${shown.map((m) => `<option value="${esc(m.id)}" ${m.id === f.model ? "selected" : ""}>${esc(m.label || m.id)}${m.free ? " — FREE" : ""}</option>`).join("")}</select></div>`
+               <select id="f-model" ${off}><option value="">Choose a model</option>${groups.length > 1 ? groups.map(([name, ms]) => `<optgroup label="${name}">${ms.map(opt).join("")}</optgroup>`).join("") : shown.map(opt).join("")}</select>
+               ${his ? "" : `<button type="button" class="adm-link" id="f-help">Which one should I choose?</button>`}</div>`
           : f.manual
           ? `<div class="field"><label for="f-model">Model name</label>
                <input id="f-model" type="text" autocapitalize="off" spellcheck="false" value="${esc(f.model)}" ${off} /></div>`
+          : ""
+      }
+      ${
+        f.askJob && (f.models.length || f.manual)
+          ? `<div class="field"><span class="adm-flabel" id="l-job">Use it for</span>
+               <div class="adm-seg" role="group" aria-labelledby="l-job">${[[false, "Everything"], [true, "Only marking"]].map(([v, text]) => `<button type="button" data-job="${v}" class="${v === f.marks ? "on" : ""}" aria-pressed="${v === f.marks}" ${off}>${text}</button>`).join("")}</div>
+               <p class="muted adm-hint" id="f-fit">${fit()}</p></div>`
           : ""
       }
       <div class="adm-note">${banner(f.note)}</div>
@@ -524,7 +640,18 @@
       renderForm();
       $("f-free").focus();
     });
-    on("f-model", "input", (e) => (f.model = e.target.value.trim()));
+    on("f-model", "input", (e) => {
+      f.model = e.target.value.trim();
+      if ($("f-fit")) $("f-fit").textContent = fit();
+    });
+    on("f-help", "click", () => showHelp(true, "#help-models"));
+    card.querySelectorAll("[data-job]").forEach((b) =>
+      b.addEventListener("click", () => {
+        f.marks = b.dataset.job === "true";
+        renderForm();
+        $("c-form").querySelector(`[data-job="${f.marks}"]`).focus();
+      })
+    );
     on("f-load", "click", loadModels);
     on("f-save", "click", save);
     on("f-cancel", "click", () => {
@@ -539,7 +666,7 @@
     }
   }
 
-  const formArgs = (f) => ({ id: f.id || undefined, provider: f.provider, fromId: f.fromId || undefined, key: f.key, baseUrl: f.baseUrl, model: f.model });
+  const formArgs = (f) => ({ id: f.id || undefined, provider: f.provider, fromId: f.fromId || undefined, key: f.key, baseUrl: f.baseUrl, model: f.model, marks: f.askJob ? f.marks : undefined });
 
   async function loadModels() {
     const f = ui.form;
@@ -580,7 +707,7 @@
       const list = keyList();
       const n = f.id ? list.findIndex((k) => k.id === f.id) + 1 : list.length;
       const first = whose() ? `Only ${ui.person.owner ? "you get" : "this person gets"} answers from it.` : "It is key 1 and answers everyone now.";
-      ui.note = { kind: "success", text: `${f.model} answered in ${r.seconds} s. ${f.id ? `Key ${n} is saved.` : n === 1 ? first : `It is key ${n} now.`}` };
+      ui.note = { kind: "success", text: `${f.model} answered in ${r.seconds} s. ${f.id ? `Key ${n} is saved.` : n === 1 ? first : `It is key ${n} now${f.marks ? " and marks what people write" : ""}.`}` };
       ui.form = null;
       if ($("c-list")) renderAll();
       return;
@@ -818,7 +945,7 @@
       `<div class="adm-seg small" role="group" aria-label="${esc(label)}">${[false, true].map((v) => `<button data-set="${what}" data-v="${v}" class="${v === on ? "on" : ""}" aria-pressed="${v === on}" ${off}>${texts[v ? 1 : 0]}</button>`).join("")}</div>`;
     const row = (f) => {
       const changed = p.can[f.id] !== inPlan(p.plan, f);
-      return `<div class="adm-row ${changed ? "is-changed" : ""}"><span class="adm-plabel">${esc(f.label)}${changed ? `<small>Changed: ${planName()} has it ${inPlan(p.plan, f) ? "on" : "off"}</small>` : ""}</span>${seg(f.id, p.can[f.id], f.label)}</div>`;
+      return `<div class="adm-row ${changed ? "is-changed" : ""}"><span class="adm-plabel">${esc(f.label)}${f.hint ? `<small>${esc(f.hint)}</small>` : ""}${changed ? `<small>Changed: ${planName()} has it ${inPlan(p.plan, f) ? "on" : "off"}</small>` : ""}</span>${seg(f.id, p.can[f.id], f.label)}</div>`;
     };
     const fs = ui.st.features.filter((f) => !f.always);
     const P = planOf(p.plan);
@@ -1039,7 +1166,7 @@
     const cost = (id) => (totals.byFeature && Number(totals.byFeature[id])) || 0;
     const num = (key, label, step) => `<div class="adm-prow"><span class="adm-plabel" id="l-${key}">${label}</span>
         ${["free", "pro"].map((id) => `<input type="number" min="0" step="${step}" id="p-${id}-${key}" aria-labelledby="h-${id} l-${key}" value="${esc(P[id][key])}" />`).join("")}</div>`;
-    const row = (f) => `<div class="adm-prow"><span class="adm-plabel" id="l-${f.id}">${esc(f.label)}${cost(f.id) ? `<small>${short(cost(f.id))} tokens in 30 days</small>` : ""}</span>
+    const row = (f) => `<div class="adm-prow"><span class="adm-plabel" id="l-${f.id}">${esc(f.label)}${f.hint ? `<small>${esc(f.hint)}</small>` : ""}${cost(f.id) ? `<small>${short(cost(f.id))} tokens in 30 days</small>` : ""}</span>
         ${["free", "pro"]
           .map((id) =>
             f.always

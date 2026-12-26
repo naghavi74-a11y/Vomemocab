@@ -125,7 +125,7 @@ window.Tutorial = (() => {
       points: [
         ["Account", "Log in with your email and a code. You then have your words on every device, and AI is included."],
         ["Language", "Choose the language you learn, and the language of the menus."],
-        ["AI model", "Use the AI of your account, or your own API key. The green light shows that it works."],
+        ["AI model", e.ownKey ? "Use the AI of your account, or your own API key. The green light shows that it works." : "The AI comes with your account. The green light shows that it works."],
         e.web ? ["Sounds", "Choose the sound effects, the music and the volume."] : ["Word capture", "Choose the keys that send a word to the Inbox. Voices and sounds are here too."],
         ["Backup", "Save all your learning in one file, or bring it back."],
       ],
@@ -247,6 +247,7 @@ window.Tutorial = (() => {
       explain: !off.explain,
       tasks: !off.tasks,
       mistakes: !off.mistakes,
+      ownKey: acc.ownKey !== false,
       learning: (window.LANG && window.LANG.code) || "en",
     };
   }

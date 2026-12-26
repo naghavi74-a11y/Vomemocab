@@ -643,7 +643,10 @@ function registerIpcHandlers() {
 
   ipcMain.handle("ai:config", () => ai.getConfig());
 
+  const mayUse = (providerId) => providerId === "vomemocab" || require("./account").ownKey();
+  const noOwnKey = () => ({ ok: false, error: require("./account").NO_OWN_KEY });
   ipcMain.handle("ai:saveKey", async (_evt, { providerId, apiKey }) => {
+    if (!mayUse(providerId)) return noOwnKey();
     try {
       keyStorage.setKey(providerId, String(apiKey).trim());
       logger.info("settings", `API key saved for ${registry.getProviderLabel(providerId)}.`);
@@ -655,6 +658,7 @@ function registerIpcHandlers() {
   });
 
   ipcMain.handle("ai:listModels", async (_evt, { providerId, baseUrl }) => {
+    if (!mayUse(providerId)) return noOwnKey();
     logger.info("settings", `Fetching model list from ${registry.getProviderLabel(providerId)}…`);
     try {
       const models = await ai.listModels(providerId, baseUrl);
@@ -672,6 +676,7 @@ function registerIpcHandlers() {
   // Select provider+model, then PROVE it works with a real test request
   // before the light goes green.
   ipcMain.handle("ai:selectModel", async (_evt, { providerId, modelId, baseUrl }) => {
+    if (!mayUse(providerId)) return noOwnKey();
     try {
       ai.setConfig({ providerId, modelId, baseUrl });
       logger.info(
@@ -709,7 +714,12 @@ function registerIpcHandlers() {
   const logShare = require("./logShare");
   ipcMain.handle("account:status", () => account.status());
   // v34: Free or Pro, and what was used today (asked again each time Settings opens).
-  account.setHooks({ onPlanChange: () => broadcast("account:status", account.status()) });
+  account.setHooks({
+    onPlanChange: () => {
+      if (ai.followAccount()) pollConnection(true).then((st) => st.connected && startConnectionPolling());
+      broadcast("account:status", account.status());
+    },
+  });
   ipcMain.handle("account:plan", async () => {
     if (account.isSignedIn()) await account.aiConfig(true).catch(() => {});
     return account.status();
@@ -1621,6 +1631,7 @@ if (!gotLock) {
     });
 
     if (ai.loadFromStorage()) {
+      ai.followAccount();
       const cfg = ai.getConfig();
       logger.info(
         "app",

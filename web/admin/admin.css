@@ -57,6 +57,54 @@ body.admin { height: auto; min-height: 100vh; background: var(--bg); }
 .adm-tabs button:hover { border-color: var(--ink); }
 .adm-tabs button.on { background: var(--ink); color: #FFFFFF; border-color: var(--ink); }
 
+/* Who does which job now */
+.adm-jobs { list-style: none; margin: 4px 0 0; padding: 0; }
+.adm-jobs li { display: grid; grid-template-columns: 200px minmax(0, 1fr) auto; gap: 2px 14px; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--border); }
+.adm-job { font-size: 14.5px; color: var(--text-muted); }
+.adm-jobwho b { display: block; color: var(--ink); overflow-wrap: break-word; line-height: 1.3; }
+.adm-jobwho small, .adm-jobnote { font-size: 12.5px; color: var(--text-muted); }
+.adm-jobnote { grid-column: 2 / -1; }
+.adm-flabel { display: block; margin-bottom: 6px; font-size: 14px; font-weight: 600; color: var(--ink); }
+#c-form .adm-seg { display: inline-flex; }
+.adm-link { padding: 4px 0; margin-top: 6px; background: none; border: 0; box-shadow: none; color: var(--accent); font: 500 13.5px var(--sans) !important; text-decoration: underline; text-underline-offset: 3px; }
+.adm-link:hover { background: none; color: var(--ink); }
+
+/* Help: how to choose the keys */
+.adm-help {
+  display: inline-flex; align-items: center; gap: 7px; vertical-align: middle; margin: 0 0 4px 14px; padding: 5px 11px 5px 6px;
+  background: var(--surface); color: var(--ink); border: 2px solid var(--border); font: 500 14px/20px var(--sans) !important;
+}
+.adm-help svg { width: 20px; height: 20px; flex: none; background: var(--ink); }
+.adm-help .acc { fill: var(--sun); }
+.adm-help:hover, .adm-help.on { border-color: var(--ink); background: var(--surface); color: var(--ink); }
+#c-help { line-height: 1.55; }
+#c-help h2 { font: 600 20px/1.3 var(--sans) !important; }
+#c-help h3 { margin: 26px 0 10px; font: 600 16px/1.3 var(--sans) !important; color: var(--ink); scroll-margin-top: 90px; }
+#c-help p { margin: 0; }
+#c-help p.muted { margin-top: 10px; font-size: 13.5px; }
+.adm-kinds { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.adm-kinds > div { padding: 14px 16px; border: 2px solid var(--border); border-top-width: 6px; }
+.adm-kinds b { display: block; font-size: 13px; font-weight: 500; color: var(--text-muted); }
+.adm-kinds strong { display: block; margin-bottom: 4px; color: var(--ink); }
+.adm-kinds p { font-size: 14px; }
+.adm-kinds .is-strong { border-top-color: var(--ink); }
+.adm-kinds .is-fast { border-top-color: var(--sun); }
+.adm-lanes { display: flex; flex-direction: column; gap: 8px; }
+.adm-lane { display: grid; grid-template-columns: 130px minmax(0, 1fr) 18px minmax(0, 1fr); gap: 10px; align-items: center; }
+.adm-lane b { font-weight: 600; font-size: 14.5px; color: var(--ink); }
+.adm-lane i { display: grid; place-items: center; color: var(--text-muted); transform: rotate(90deg); }
+.adm-box { padding: 9px 12px; font-size: 14px; text-align: center; }
+.adm-box.is-strong { background: var(--ink); color: #FFFFFF; }
+.adm-box.is-fast { background: #FFE9AE; color: var(--ink); }
+.adm-models { width: 100%; border-collapse: collapse; font-size: 14px; }
+.adm-models th, .adm-models td { padding: 9px 10px 9px 0; text-align: left; vertical-align: top; border-bottom: 1px solid var(--border); font-weight: 400; }
+.adm-models thead th { font-weight: 600; color: var(--ink); border-bottom: 2px solid var(--ink); }
+.adm-models tbody th { font-size: 14px; font-weight: 600; color: var(--ink); }
+.adm-models tbody tr:last-child > * { border-bottom: 0; }
+.adm-models td:last-child { color: var(--text-muted); }
+.adm-steps, .adm-tips { margin: 0; padding-left: 22px; display: flex; flex-direction: column; gap: 6px; }
+.adm-steps b, .adm-tips b { color: var(--ink); }
+
 /* Users */
 .adm-main.wide { max-width: 1120px; }
 .adm-stat.is-bad { background: #FDECEA; border-color: #EFB9B4; }
@@ -183,6 +231,22 @@ body.admin { height: auto; min-height: 100vh; background: var(--bg); }
 .adm-inline { display: flex; gap: 10px; align-items: flex-end; flex-wrap: wrap; }
 .adm-inline .field { flex: 0 1 auto; margin: 0; }
 @media (max-width: 560px) {
+  .adm-jobs li { grid-template-columns: minmax(0, 1fr) auto; }
+  .adm-jobs .adm-job { grid-column: 1 / -1; font-size: 13px; }
+  .adm-jobs .adm-pill { grid-column: 2; grid-row: 2; }
+  .adm-jobnote { grid-column: 1 / -1; }
+  #c-form .adm-seg { display: flex; }
+  #c-form .adm-seg button { flex: 1; }
+  .adm-kinds { grid-template-columns: 1fr; }
+  .adm-lane { grid-template-columns: minmax(0, 1fr) 16px minmax(0, 1fr); gap: 4px 6px; }
+  .adm-lane b { grid-column: 1 / -1; }
+  .adm-box { padding: 9px 6px; font-size: 13px; }
+  .adm-models thead { display: none; }
+  .adm-models tr { display: grid; grid-template-columns: 62px minmax(0, 1fr); padding: 10px 0; border-bottom: 1px solid var(--border); }
+  .adm-models tbody th { grid-column: 1 / -1; }
+  .adm-models th, .adm-models td { padding: 2px 0; border: 0; }
+  .adm-models td { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; }
+  .adm-models td::before { content: attr(data-name); color: var(--text-muted); }
   .adm-prow { grid-template-columns: minmax(0, 1fr) 84px 84px; gap: 8px; }
   .adm-prow input[type="number"] { padding-left: 4px; padding-right: 4px; font-size: 14px; }
   .adm-tabs { gap: 6px; flex-wrap: nowrap; }

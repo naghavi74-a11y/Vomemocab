@@ -39,8 +39,15 @@ window.Views.setup = {
     render(container, ctx, state);
     // v32: the account card's "saved" line follows the sync.
     if (window.api.onAccountStatus) {
-      window.api.onAccountStatus((st) => {
+      window.api.onAccountStatus(async (st) => {
+        const before = state.account;
         state.account = st;
+        // The owner switched own API keys on or off: the AI card looks different then.
+        if (before.ownKey !== st.ownKey) {
+          state.cfg = await window.api.aiConfig();
+          Object.assign(state, { models: [], error: null, notice: null, selectedProviderId: state.cfg.providerId || "vomemocab" });
+          if (container.isConnected) return render(container, ctx, state);
+        }
         const line = container.querySelector("#acc-sync");
         if (line) line.innerHTML = syncLine(ctx, st);
         const plan = container.querySelector("#acc-plan");
@@ -158,6 +165,8 @@ function modelOptionsHtml(ctx, state, freeCount) {
 }
 
 function render(container, ctx, state) {
+  const own = state.account.ownKey !== false; // v41: own API keys can be switched off for an account
+  if (!own) state.selectedProviderId = "vomemocab";
   const p = providerById(state, state.selectedProviderId);
   const hasKey = state.withKeys.includes(p.id);
   const isActive = state.cfg.providerId === p.id && state.cfg.modelId;
@@ -222,11 +231,15 @@ function render(container, ctx, state) {
 
     <div class="card">
       <div class="card-title-row"><h2>AI model</h2></div>
-      <p class="muted" style="margin-bottom:14px;">
+      ${
+        own
+          ? `<p class="muted" style="margin-bottom:14px;">
         Choose which AI company and model powers your study sheets, exams, and grading.
         Your words, scores, and mistake history always stay in this app — switching
         model never loses them.
-      </p>
+      </p>`
+          : ""
+      }
 
       ${
         state.cfg.configured
@@ -243,7 +256,9 @@ function render(container, ctx, state) {
              </div>`
       }
 
-      <div class="field">
+      ${
+        own
+          ? `<div class="field">
         <label for="provider-select">AI company</label>
         <select id="provider-select">
           ${state.providers
@@ -255,7 +270,11 @@ function render(container, ctx, state) {
             )
             .join("")}
         </select>
-      </div>
+      </div>`
+          : state.withKeys.length
+          ? `<div class="banner info" style="margin-bottom:14px;"><span>Own API keys are switched off for your account.</span></div>`
+          : ""
+      }
 
 ${
         p.noKey
@@ -578,7 +597,8 @@ ${
   });
 
   // ---- provider change
-  container.querySelector("#provider-select").addEventListener("change", (e) => {
+  const companies = container.querySelector("#provider-select");
+  if (companies) companies.addEventListener("change", (e) => {
     state.selectedProviderId = e.target.value;
     state.customUrl = null;
     state.models = [];

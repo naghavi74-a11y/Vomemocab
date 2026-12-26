@@ -62,6 +62,14 @@ function setConfig({ providerId, modelId, baseUrl }) {
   db.setSetting("base_url", config.baseUrl || "");
 }
 
+/** v41: a personal key that this person may no longer use gives way to the account's AI. */
+function followAccount() {
+  if (!config.providerId || isAccount(config.providerId) || account.ownKey()) return false;
+  setConfig({ providerId: "vomemocab", modelId: "server" });
+  logger.info("settings", `${account.NO_OWN_KEY} Vomemocab AI is used now.`);
+  return true;
+}
+
 function clearConfig() {
   config = { providerId: null, modelId: null, baseUrl: null };
   db.setSetting("provider_id", "");
@@ -88,6 +96,7 @@ async function resolveFor(providerId, baseUrlOverride, feature) {
     const provider = { id: "vomemocab", label: "Vomemocab AI", shortLabel: "Vomemocab AI", kind: a.kind, jsonMode: a.jsonMode, fallbackModels: [] };
     return { provider, driver: driverFor(provider), apiKey: a.token, baseURL: a.baseURL, headers: { "x-vm-wait": "1", ...(feature ? { "x-vm-feature": feature } : {}) }, model: a.model, isAccount: true };
   }
+  if (!account.ownKey()) throw new Error(account.NO_OWN_KEY);
   return Object.assign(resolve(providerId, baseUrlOverride), { model: config.modelId });
 }
 
@@ -658,6 +667,7 @@ module.exports = {
   loadFromStorage,
   setConfig,
   clearConfig,
+  followAccount,
   listModels,
   checkConnection,
   generateStudySheet,

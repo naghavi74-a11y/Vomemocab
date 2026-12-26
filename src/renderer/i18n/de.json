@@ -2083,7 +2083,9 @@
 "{n}× · last yesterday": "{1}× · zuletzt gestern",
 "{n}× · last yesterday · came back": "{1}× · zuletzt gestern · kam wieder",
 "{n}× · last {n} days ago": "{1}× · zuletzt vor {2} Tagen",
-"{n}× · last {n} days ago · came back": "{1}× · zuletzt vor {2} Tagen · kam wieder"
+"{n}× · last {n} days ago · came back": "{1}× · zuletzt vor {2} Tagen · kam wieder",
+"Own API keys are switched off for your account.": "Eigene API-Schlüssel sind für dein Konto ausgeschaltet.",
+"The AI comes with your account. The green light shows that it works.": "Die KI gehört zu deinem Konto. Das grüne Licht zeigt, dass sie läuft."
 },
 "patterns": {
 "request, on top of your history — e.g. {x}, or “explain grammar simply”.": "Anfrage gesendet wird, zusätzlich zu deinem Verlauf – z. B. {x} oder „erkläre Grammatik einfach“.",
