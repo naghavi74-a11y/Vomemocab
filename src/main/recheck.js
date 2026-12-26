@@ -242,6 +242,7 @@ async function step() {
     fails = 0;
     return true;
   } catch (e) {
+    if (!db.handle()) return false; // (the data was just replaced by newer data; the app starts again)
     fails++;
     notBefore = Date.now() + (e.offline ? 30000 : Math.min(360, 5 * 2 ** (fails - 1)) * 60000);
     if (!e.offline) logger.warn("mistakes", `Older corrections could not be checked again: ${e.message}`);
