@@ -1158,3 +1158,4 @@ button.ex-go { width: 100%; justify-content: center; text-align: center; padding
 .rq-note > span { display: block; margin-bottom: 5px; }
 .rq-note textarea { width: 100%; margin: 0; resize: vertical; font-size: 16px; }
 .rq-privacy { margin: 0; font-size: 13px; line-height: 1.45; color: var(--text-muted); }
+.app-version { margin: 0; font-size: 13.5px; text-align: center; }

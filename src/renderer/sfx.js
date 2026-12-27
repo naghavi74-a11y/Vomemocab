@@ -30,13 +30,15 @@ window.Sfx = (() => {
 
   let ctx = null;
   let master = null;
-  const waves = {};
+  let waves = {};
   let noiseBuf = null;
   function ac() {
     if (!ctx) {
       const AC = window.AudioContext || window.webkitAudioContext;
       if (!AC) return null;
       ctx = new AC();
+      waves = {};
+      noiseBuf = null;
       master = ctx.createGain();
       master.gain.value = prefs.volume;
       // A soft low-pass takes the harsh edge off, like a TV speaker.
@@ -46,9 +48,51 @@ window.Sfx = (() => {
       master.connect(lp);
       lp.connect(ctx.destination);
     }
-    if (ctx.state === "suspended") ctx.resume().catch(() => {});
+    if (ctx.state !== "running") ctx.resume().catch(() => {}); // "suspended", or "interrupted" on the iPhone
     return ctx;
   }
+
+  // v44: a sound belongs to its moment. A phone lets no sound out before the
+  // first touch, and stops the output while the app is in the background. What
+  // is asked for meanwhile was kept and came out together, much too late (with
+  // the first letter typed). Now it plays if the output is ready within `late`
+  // seconds, and otherwise not at all.
+  function inTime(late, fn) {
+    if (!ac()) return false;
+    if (ctx.state === "running") {
+      fn();
+      return true;
+    }
+    const mine = ctx;
+    const asked = performance.now();
+    ctx
+      .resume()
+      .then(() => ctx === mine && ctx.state === "running" && performance.now() - asked < late * 1000 && fn())
+      .catch(() => {});
+    return true;
+  }
+
+  // The output is opened by the first touch or key, wherever it is, so that the
+  // sound of that very action is on time. After a pause in the background an
+  // iPhone sometimes says "running" although its clock stands still: then a new
+  // output is made.
+  let clock = null; // { t, at }: the output's time, and when it was read
+  function awake() {
+    if (!prefs.fx && !prefs.music) return;
+    const now = performance.now();
+    if (ctx && ctx.state === "running" && clock && clock.ctx === ctx && now - clock.at > 300 && ctx.currentTime === clock.t) {
+      const old = ctx;
+      ctx = null;
+      bus = null;
+      musicUntil = 0;
+      old.close().catch(() => {});
+    }
+    if (ac()) clock = { ctx, t: ctx.currentTime, at: now };
+  }
+  for (const ev of ["pointerdown", "touchend", "pointerup", "click", "keydown"]) window.addEventListener(ev, awake, { capture: true, passive: true });
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible" && ctx) awake();
+  });
 
   // Pulse waves with the classic duty cycles.
   function pulse(duty) {
@@ -325,20 +369,21 @@ window.Sfx = (() => {
 
   function pronPlaying() {
     const p = window.Pron;
-    return !!(p && (p._source || p._player));
+    return !!(p && (p._source || p._player || p._speaking));
   }
 
   const lastAt = {};
   function play(name, force) {
     if ((!prefs.fx && !force) || !SOUNDS[name]) return;
-    if (!ac()) return;
     // The same sound twice within a moment is one sound (e.g. a click that also re-renders).
     const now = performance.now();
     if (!force && lastAt[name] && now - lastAt[name] < (name === "item" ? 1500 : name === "think" ? 1200 : name.startsWith("type") ? 20 : 40)) return;
     lastAt[name] = now;
-    const t0 = ctx.currentTime + 0.01;
-    const scale = pronPlaying() ? 0.35 : 1;
-    SOUNDS[name].forEach((o) => tone(t0, o, scale));
+    inTime(0.3, () => {
+      const t0 = ctx.currentTime + 0.01;
+      const scale = pronPlaying() ? 0.35 : 1;
+      SOUNDS[name].forEach((o) => tone(t0, o, scale));
+    });
   }
 
   // One piece of music at a time: a new one fades the old one out.
@@ -356,17 +401,20 @@ window.Sfx = (() => {
   /** Play a piece; returns its length in seconds (0 when music is off). */
   function music(name, { delay = 0, force = false } = {}) {
     const piece = MUSIC[name];
-    if (!piece || (!prefs.music && !force) || !ac()) return 0;
+    if (!piece || (!prefs.music && !force)) return 0;
     if (pronPlaying() && !force) return 0; // never over a word
-    stopMusic();
-    bus = ctx.createGain();
-    bus.gain.value = 0.38; // music sits at the same loudness as the effects
-    bus.connect(master);
     const { notes, length } = compose(piece);
-    const t0 = ctx.currentTime + 0.02 + delay;
-    notes.forEach((o) => tone(t0, o, 1, bus));
-    musicUntil = performance.now() + (delay + length) * 1000;
-    return length;
+    musicUntil = performance.now() + 800; // (perhaps it starts in a moment)
+    const ok = inTime(0.8, () => {
+      stopMusic();
+      bus = ctx.createGain();
+      bus.gain.value = 0.38; // music sits at the same loudness as the effects
+      bus.connect(master);
+      const t0 = ctx.currentTime + 0.02 + delay;
+      notes.forEach((o) => tone(t0, o, 1, bus));
+      musicUntil = performance.now() + (delay + length) * 1000;
+    });
+    return ok ? length : 0;
   }
   const musicPlaying = () => performance.now() < musicUntil;
 
@@ -381,7 +429,7 @@ window.Sfx = (() => {
   let waitStep = 0;
   let waitStart = 0;
   function waitTick() {
-    if (!ctx || musicPlaying() || pronPlaying()) return;
+    if (!ctx || ctx.state !== "running" || musicPlaying() || pronPlaying()) return;
     const quiet = performance.now() - waitStart > 20000 ? 0.5 : 1;
     const t0 = ctx.currentTime + 0.01;
     const i = waitStep++ % WAIT_LEAD.length;

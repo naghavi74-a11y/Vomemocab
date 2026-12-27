@@ -1,19 +1,76 @@
-// Keeps the phone app working offline. The app's files are saved on install;
-// the IPA dictionary parts are saved the first time they are used. A new
-// version replaces the old files; the page then restarts or asks (web.js).
+// Keeps the phone app on the phone, so it opens without internet. Every version
+// has its own box of files. The box of a new version is filled completely, then
+// it replaces the old one (start.js asks for it when the app is opened).
+//
+// Files that did not change are taken from the old box, and what was fetched
+// before an interruption is kept, so an update is small and gets finished.
+// Every fetched file is compared with its fingerprint: versions never mix.
+// The IPA dictionary parts are saved the first time they are used.
 const VERSION = "__VERSION__";
 const CACHE = "vomemocab-" + VERSION;
-const FILES = __FILES__;
+const FILES = __FILES__; // file -> fingerprint
+const LIST = "files.json";
 
-self.addEventListener("install", (e) => {
-  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES.map((f) => new Request(f, { cache: "reload" })))).then(() => self.skipWaiting()));
+const others = async () => (await caches.keys()).filter((k) => k.startsWith("vomemocab-") && k !== CACHE && k !== "vomemocab-ipa");
+
+async function fingerprint(bytes) {
+  const d = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+  return Array.from(d.slice(0, 8), (x) => x.toString(16).padStart(2, "0")).join("");
+}
+async function tell(done, all) {
+  for (const c of await self.clients.matchAll({ type: "window", includeUncontrolled: true })) c.postMessage({ vm: "files", done, all });
+}
+
+async function getFile(file, print) {
+  for (let i = 0; ; i++) {
+    try {
+      const r = await fetch(new Request(`${file}?v=${print}`, { cache: "no-store" }));
+      if (!r.ok) throw new Error(`${file}: ${r.status}`);
+      const bytes = await r.arrayBuffer();
+      if ((await fingerprint(bytes)) !== print) throw new Error(`${file}: not this version`);
+      return new Response(bytes, { headers: { "content-type": r.headers.get("content-type") || "application/octet-stream" } });
+    } catch (e) {
+      if (i === 2) throw e;
+      await new Promise((r) => setTimeout(r, 600 * (i + 1)));
+    }
+  }
+}
+
+async function fill() {
+  const box = await caches.open(CACHE);
+  const old = [];
+  for (const k of await others()) {
+    const c = await caches.open(k);
+    const list = await c.match(LIST);
+    if (list) old.push({ c, list: await list.json() });
+  }
+  const names = Object.keys(FILES);
+  let done = 0;
+  const one = async (file) => {
+    if (!(await box.match(file))) {
+      let same = null;
+      for (const o of old) if (!same && o.list[file] === FILES[file]) same = await o.c.match(file);
+      await box.put(file, same || (await getFile(file, FILES[file])));
+    }
+    await tell(++done, names.length);
+  };
+  const queue = names.slice();
+  await Promise.all(
+    Array.from({ length: 6 }, async () => {
+      while (queue.length) await one(queue.shift());
+    })
+  );
+  await box.put(LIST, new Response(JSON.stringify(FILES), { headers: { "content-type": "application/json" } }));
+}
+
+self.addEventListener("install", (e) => e.waitUntil(fill().then(() => self.skipWaiting())));
+self.addEventListener("message", (e) => {
+  if (e.data && e.data.vm === "go") self.skipWaiting();
 });
-
 self.addEventListener("activate", (e) => {
   e.waitUntil(
-    caches
-      .keys()
-      .then((keys) => Promise.all(keys.filter((k) => k.startsWith("vomemocab-") && k !== CACHE && k !== "vomemocab-ipa").map((k) => caches.delete(k))))
+    others()
+      .then((keys) => Promise.all(keys.map((k) => caches.delete(k))))
       .then(() => self.clients.claim())
   );
 });
@@ -21,6 +78,7 @@ self.addEventListener("activate", (e) => {
 self.addEventListener("fetch", (e) => {
   const url = new URL(e.request.url);
   if (e.request.method !== "GET" || url.origin !== location.origin) return; // AI services: straight to the network
+  if (/\/(admin[^/]*|version\.json|sw\.js)$/.test(url.pathname)) return; // always from the server
   if (url.pathname.includes("/ipa/")) {
     e.respondWith(
       caches.open("vomemocab-ipa").then((c) =>
@@ -36,10 +94,11 @@ self.addEventListener("fetch", (e) => {
     );
     return;
   }
-  // Saved copies first, so every file comes from the same version. A newer
-  // version is fetched in the background; web.js then switches to it.
-  // Other pages (the owner's key page) always come from the network.
-  if (/\/admin[^/]*$/.test(url.pathname)) return;
   const req = e.request.mode === "navigate" ? "./" : e.request;
-  e.respondWith(caches.match(req, { ignoreSearch: true }).then((hit) => hit || fetch(e.request)));
+  e.respondWith(
+    caches
+      .open(CACHE)
+      .then((c) => c.match(req, { ignoreSearch: true }))
+      .then((hit) => hit || fetch(e.request))
+  );
 });

@@ -99,7 +99,8 @@ const App = {
 
     const cfg = await window.api.aiConfig();
     this.state.configured = cfg.configured;
-    if (!cfg.configured) this.state.tab = "settings";
+    if (this._openAt) this.state.tab = this._openAt; // the phone app after an update: the page that was open
+    else if (!cfg.configured) this.state.tab = "settings";
 
     this.state.job = await window.api.currentJob();
     this.updateJobUI(this.state.job);

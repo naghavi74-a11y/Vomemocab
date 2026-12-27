@@ -50,6 +50,7 @@ contextBridge.exposeInMainWorld("api", {
   todayOtherSituation: () => ipcRenderer.invoke("today:otherSituation"),
   todayAnswer: (payload) => ipcRenderer.invoke("today:answer", payload),
   todayDraft: (payload) => ipcRenderer.invoke("today:draft", payload),
+  appVersion: () => ipcRenderer.invoke("app:version"),
   langInfo: () => ipcRenderer.invoke("lang:info"),
   langDict: () => ipcRenderer.invoke("lang:dict"),
   // v27b: the app's own message boxes, asked for by the main process

@@ -537,7 +537,13 @@ ${
         <button class="danger" id="btn-delete-all">Delete all app memory…</button>
       </div>
     </div>
+    <p class="app-version muted" id="app-version"></p>
   `;
+  if (window.api.appVersion)
+    window.api.appVersion().then((v) => {
+      const p = container.querySelector("#app-version");
+      if (p) p.textContent = `Version ${v}`;
+    });
 
   // ---- stats
   window.api.overallStats().then((s) => {

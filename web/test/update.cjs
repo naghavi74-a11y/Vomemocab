@@ -1,82 +1,180 @@
 // Update check of the phone app (run before every publish, from taps.cjs):
-//   1. opening the app after a release shows the new version at that opening;
-//   2. if the app is already in use, it asks, and "Update" switches to it;
-//   3. words added just before the switch are still there.
+//   node test/update.cjs dist [webkit]
+//   1. opening the app after a release: the newest version comes first, then the app;
+//   2. coming back to the app from the background does the same;
+//   3. on a question page and while typing it asks, also there it can be seen,
+//      and nothing typed is lost;
+//   4. only what changed is fetched; a broken download is finished the next time;
+//   5. without internet, or with a server that does not answer, the app still opens;
+//   6. files of two versions never mix.
 const http = require("http");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
-const { chromium, devices } = require("playwright");
+const crypto = require("crypto");
+const playwright = require("playwright");
 const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".wasm": "application/wasm", ".png": "image/png", ".woff2": "font/woff2", ".webmanifest": "application/manifest+json", ".txt": "text/plain" };
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
-module.exports = async function checkUpdates(distDir, pass, fail) {
+module.exports = async function checkUpdates(distDir, pass, fail, engine = "chromium") {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vm-update-"));
   fs.cpSync(distDir, dir, { recursive: true });
-  const swFile = path.join(dir, "sw.js");
-  const page = path.join(dir, "index.html");
-  const sw0 = fs.readFileSync(swFile, "utf8");
-  const html0 = fs.readFileSync(page, "utf8");
-  const release = (n) => {
-    for (const f of [swFile, page]) fs.chmodSync(f, 0o644);
-    fs.writeFileSync(swFile, sw0.replace(/const VERSION = "[^"]*"/, `const VERSION = "test-${n}"`));
-    fs.writeFileSync(page, html0.replace("<head>", `<head><meta name="test-version" content="${n}">`));
+  const read = (f) => fs.readFileSync(path.join(dir, f), "utf8");
+  const first = { sw: read("sw.js"), html: read("index.html"), start: read("start.js") };
+  const write = (f, text) => {
+    fs.chmodSync(path.join(dir, f), 0o644);
+    fs.writeFileSync(path.join(dir, f), text);
   };
-  // Files may be kept 10 minutes by the browser, as on GitHub Pages.
+  const print = (text) => crypto.createHash("sha256").update(text).digest("hex").slice(0, 16);
+  const build = /const VERSION = "([^"]+)"/.exec(first.sw)[1];
+  const stamp = (n) => `2099-01-01T00:00:0${n}.000Z`;
+  // A release: another time, and a page that shows its number.
+  const release = (n) => {
+    const html = first.html.replace("<head>", `<head><meta name="test-version" content="${n}">`);
+    const start = first.start.replace(build, stamp(n));
+    write("index.html", html);
+    write("start.js", start);
+    write(
+      "sw.js",
+      first.sw
+        .replace(build, stamp(n))
+        .replace(/"\.\/":"\w+"/, `"./":"${print(html)}"`)
+        .replace(/"index\.html":"\w+"/, `"index.html":"${print(html)}"`)
+        .replace(/"start\.js":"\w+"/, `"start.js":"${print(start)}"`)
+    );
+    write("version.json", JSON.stringify({ build: stamp(n), version: `t${n}` }));
+  };
+  let mode = "ok"; // "broken": some files fail; "silent": version.json gets no answer; "mixed": an old file comes for a new one
+  let asked = [];
   const srv = http.createServer((req, res) => {
     let p = decodeURIComponent(new URL(req.url, "http://x").pathname);
     if (p.endsWith("/")) p += "index.html";
+    asked.push(p.slice(1));
     const f = path.join(dir, p);
     if (!f.startsWith(dir) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) return res.writeHead(404).end();
+    if (mode === "silent" && p === "/version.json") return; // no answer at all
+    if (mode === "broken" && p === "/start.js") return res.writeHead(503).end();
+    if (mode === "mixed" && p === "/start.js") return res.writeHead(200, { "content-type": "text/javascript" }).end(first.start);
+    // Files may be kept 10 minutes by the browser, as on GitHub Pages.
     res.writeHead(200, { "content-type": TYPES[path.extname(f)] || "application/octet-stream", "cache-control": "max-age=600" });
     fs.createReadStream(f).pipe(res);
   });
   await new Promise((r) => srv.listen(0, "127.0.0.1", r));
   const url = `http://127.0.0.1:${srv.address().port}/`;
-  const browser = await chromium.launch();
+  const browser = await playwright[engine].launch();
+  const say = (ok, good, badText) => (ok ? pass(`update: ${good}`) : fail(`update: NOT TRUE: ${badText || good}`));
   try {
     release(1);
-    const dev = { ...devices["iPhone 13"] };
+    const dev = { ...playwright.devices["iPhone 13"] };
     delete dev.defaultBrowserType;
     const ctx = await browser.newContext(dev);
+    // Someone new sees the tutorial first; here it is about what comes after.
+    // `seen` notes which version drew a page of the app, and when it was started.
+    await ctx.addInitScript(() => {
+      localStorage.setItem("vmTutorial", "1");
+      addEventListener("DOMContentLoaded", () =>
+        new MutationObserver(() => {
+          const v = document.querySelector('meta[name="test-version"]')?.content;
+          if (document.querySelector("#view-root > *")) {
+            const all = JSON.parse(localStorage.getItem("seen") || "[]");
+            if (all[all.length - 1] !== v) localStorage.setItem("seen", JSON.stringify([...all, v]));
+          }
+        }).observe(document.body, { childList: true, subtree: true })
+      );
+    });
+    const ready = (pg) => pg.waitForFunction(() => typeof App !== "undefined" && document.querySelector(".m-tabs [data-tab]") && document.querySelector("#view-root > *"), null, { timeout: 25000 });
     const open = async () => {
       const pg = await ctx.newPage();
       await pg.goto(url);
-      await pg.waitForFunction(() => typeof App !== "undefined" && App.state && document.querySelector(".m-tabs [data-tab]"), null, { timeout: 20000 });
       return pg;
     };
-    // Someone new sees the tutorial first; here it is about what comes after.
-    await ctx.addInitScript(() => localStorage.setItem("vmTutorial", "1"));
-    const has = (pg, n) =>
+    const has = (pg, n, ms = 25000) =>
       pg
-        .waitForFunction((v) => document.querySelector('meta[name="test-version"]')?.content === String(v) && typeof App !== "undefined" && App.state && document.querySelector(".m-tabs [data-tab]"), n, { timeout: 25000 })
+        .waitForFunction((v) => document.querySelector('meta[name="test-version"]')?.content === String(v) && typeof App !== "undefined" && document.querySelector(".m-tabs [data-tab]") && document.querySelector("#view-root > *"), n, { timeout: ms })
         .then(() => true, () => false);
+    const seen = (pg) => pg.evaluate(() => JSON.parse(localStorage.getItem("seen") || "[]").join(" "));
+    // The app goes to the background and comes back.
+    const back = (pg) =>
+      pg.evaluate(async () => {
+        for (const v of ["hidden", "visible"]) {
+          Object.defineProperty(document, "visibilityState", { configurable: true, get: () => v });
+          document.dispatchEvent(new Event("visibilitychange"));
+          await new Promise((r) => setTimeout(r, 50));
+        }
+      });
 
     let pg = await open();
+    await ready(pg);
     await pg.waitForFunction(() => !!navigator.serviceWorker.controller, null, { timeout: 25000 });
     await pg.close();
 
+    // 1. closed and opened again
     release(2);
+    asked = [];
     pg = await open();
-    if (await has(pg, 2)) pass("update: the first opening after a release shows the new version");
-    else fail("update: the first opening after a release still shows the old version");
+    say((await has(pg, 2)) && (await seen(pg)) === "1 2", "an opened app gets the newest version before anything else starts", `after opening: ${await seen(pg)}`);
+    const got = asked.filter((f) => !/^(sw\.js|version\.json|$)/.test(f)).sort();
+    say(got.every((f) => ["index.html", "start.js"].includes(f)), "only the changed files are fetched", `fetched: ${got.join(", ")}`);
 
-    await pg.waitForTimeout(500);
+    // 2. back from the background
     await pg.tap('.m-tabs [data-tab="inbox"]');
     release(3);
-    await pg.evaluate(() => navigator.serviceWorker.getRegistration().then((r) => r.update()));
-    const asked = await pg.waitForSelector(".m-update", { timeout: 25000 }).then(() => true, () => false);
-    if (asked) pass("update: an app in use asks first");
-    else fail("update: an app in use does not offer the new version");
-    if (asked) {
-      if (process.env.VM_SHOT) await pg.screenshot({ path: process.env.VM_SHOT });
-      await pg.evaluate(() => window.api.inboxAddText({ text: "perseverance", source: "pasted" }));
-      await pg.tap(".m-update [data-now]");
-      if (await has(pg, 3)) pass('update: "Update" switches to the new version');
-      else fail('update: "Update" did not switch to the new version');
-      await pg.tap('.m-tabs [data-tab="inbox"]');
-      const kept = await pg.waitForFunction(() => document.querySelector("#view-root")?.innerText.toLowerCase().includes("perseverance"), null, { timeout: 8000 }).then(() => true, () => false);
-      if (kept) pass("update: a word added just before is still there");
-      else fail("update: a word added just before was lost");
+    await back(pg);
+    say(await has(pg, 3), "an app that comes back to the front changes to the newest version");
+    say(await pg.evaluate(() => App.state.tab === "inbox"), "it opens at the same page");
+
+    // 3. in use: on a question page, with something typed
+    await pg.evaluate(() => {
+      const d = document.createElement("div");
+      d.className = "today-session";
+      d.innerHTML = '<div class="card" id="today-card"><div id="today-item"><input type="text" id="typed" /></div></div>';
+      document.getElementById("view-root").append(d);
+    });
+    await pg.fill("#typed", "persever");
+    release(4);
+    await back(pg);
+    const box = await pg.waitForSelector(".m-update", { timeout: 15000 }).then((b) => b.boundingBox(), () => null);
+    const onTop = box && (await pg.evaluate(({ x, y }) => !!document.elementFromPoint(x, y)?.closest(".m-update"), { x: box.x + 20, y: box.y + box.height / 2 }));
+    say(onTop, "in the middle of typing it asks, and the question page doesn't hide it");
+    if (process.env.VM_SHOT) await pg.screenshot({ path: process.env.VM_SHOT });
+    say((await pg.inputValue("#typed")) === "persever" && !(await has(pg, 4, 1500)), "nothing typed is lost");
+    await pg.evaluate(() => window.api.inboxAddText({ text: "perseverance", source: "pasted" }));
+    if (box) await pg.tap(".m-update [data-now]");
+    say(await has(pg, 4), '"Update" changes to the new version');
+    const kept = await pg.waitForFunction(() => document.querySelector("#view-root")?.innerText.toLowerCase().includes("perseverance"), null, { timeout: 8000 }).then(() => true, () => false);
+    say(kept, "a word added just before is still there");
+
+    // 4. a download that breaks, then a server that mixes versions
+    for (const [m, n, text] of [["broken", 5, "a broken download"], ["mixed", 6, "a file of another version"]]) {
+      await pg.close();
+      mode = m;
+      release(n);
+      pg = await open();
+      await pg.waitForSelector(".vm-start", { timeout: 8000 }).catch(() => {});
+      if (process.env.VM_SHOT && m === "broken") await pg.screenshot({ path: process.env.VM_SHOT.replace(".png", "-start.png") });
+      const old = await has(pg, m === "broken" ? 4 : 5, 60000);
+      say(old && !(await pg.locator(".vm-start").count()), `${text}: the version on the phone opens`);
+      await pg.close();
+      mode = "ok";
+      asked = [];
+      pg = await open();
+      say(await has(pg, n), `${text}: the next opening finishes the update`);
+    }
+
+    // 5. a server that doesn't answer; no internet
+    await pg.close();
+    mode = "silent";
+    let t = Date.now();
+    pg = await open();
+    say((await has(pg, 6)) && Date.now() - t < 9000, "a server without an answer holds the app up for a few seconds only", `it took ${Date.now() - t} ms`);
+    await pg.close();
+    mode = "ok";
+    if (engine === "chromium") {
+      await ctx.setOffline(true);
+      t = Date.now();
+      pg = await open();
+      say((await has(pg, 6)) && Date.now() - t < 5000, "it opens without internet", `it took ${Date.now() - t} ms`);
+      await ctx.setOffline(false);
     }
     await ctx.close();
   } finally {
@@ -85,3 +183,11 @@ module.exports = async function checkUpdates(distDir, pass, fail) {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 };
+
+if (require.main === module) {
+  let bad = 0;
+  module.exports(path.resolve(process.argv[2] || "dist"), (m) => console.log("PASS", m), (m) => (bad++, console.log("FAIL", m)), process.argv[3] || "chromium").then(
+    () => process.exit(bad ? 1 : 0),
+    (e) => (console.error("STOPPED", e.message.slice(0, 800)), process.exit(1))
+  );
+}

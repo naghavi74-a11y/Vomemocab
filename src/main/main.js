@@ -1023,6 +1023,7 @@ function registerIpcHandlers() {
   });
   ipcMain.handle("today:answer", (_evt, payload) => today.answer(payload || {}));
   // v26: the language being learned (one database each) and its voice.
+  ipcMain.handle("app:version", () => require("./version"));
   ipcMain.handle("lang:info", () => ({ ...require("./lang").info(), languages: require("./lang").list() }));
   // v27: the app language (menus, buttons, AI explanations), shared by every learning language.
   ipcMain.handle("lang:dict", () => i18n.dict());

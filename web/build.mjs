@@ -2,6 +2,7 @@
 //   node web/build.mjs [outDir]       (default: web/dist)
 // Needs: esbuild, sql.js, path-browserify, buffer, @anthropic-ai/sdk, openai
 import * as esbuild from "esbuild";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -104,7 +105,8 @@ const head = `
     <link rel="manifest" href="manifest.webmanifest" />
     <link rel="apple-touch-icon" href="icons/icon-180.png" />
     <link rel="icon" href="icons/icon-192.png" />
-    <link rel="stylesheet" href="web.css" />`;
+    <link rel="stylesheet" href="web.css" />
+    <script src="start.js"></script>`;
 html = html.replace(/<\/title>/i, (m) => `${m}${head}`);
 html = html.replace(/(<script\s+src="[^"]+"><\/script>)/i, `<script src="core.js"></script>\n    $1`);
 html = html.replace(/<\/body>/i, `    <script src="web.js"></script>\n  </body>`);
@@ -112,7 +114,7 @@ html = html.replace("<html", '<html class="is-web"');
 fs.writeFileSync(path.join(out, "index.html"), html);
 
 fs.copyFileSync(req.resolve("sql.js/dist/sql-wasm-browser.wasm"), path.join(out, "sql-wasm.wasm"));
-for (const f of ["web.css", "web.js", "manifest.webmanifest", "sw.js"]) {
+for (const f of ["start.js", "web.css", "web.js", "manifest.webmanifest", "sw.js"]) {
   if (fs.existsSync(path.join(here, "public", f))) fs.copyFileSync(path.join(here, "public", f), path.join(out, f));
 }
 if (fs.existsSync(path.join(here, "public", "icons"))) copyDir(path.join(here, "public", "icons"), path.join(out, "icons"));
@@ -160,6 +162,13 @@ for (const [file, dir] of Object.entries(IPA)) {
 }
 
 // ---- offline cache list for the service worker ----
+// The version is the time of the build. start.js compares it with version.json.
+const stamp = new Date().toISOString();
+{
+  const start = path.join(out, "start.js");
+  fs.writeFileSync(start, fs.readFileSync(start, "utf8").replace("__VERSION__", stamp));
+  fs.writeFileSync(path.join(out, "version.json"), JSON.stringify({ build: stamp, version: req(path.join(mainDir, "version.js")) }));
+}
 const files = [];
 (function walk(d, rel = "") {
   for (const e of fs.readdirSync(d, { withFileTypes: true })) {
@@ -167,12 +176,13 @@ const files = [];
     if (e.isDirectory()) {
       if (r === "ipa") continue; // fetched when needed, then kept
       walk(path.join(d, e.name), r);
-    } else if (r !== "sw.js" && !r.startsWith("admin")) files.push(r);
+    } else if (r !== "sw.js" && r !== "version.json" && !r.startsWith("admin")) files.push(r);
   }
 })(out);
-const stamp = new Date().toISOString();
 const sw = path.join(out, "sw.js");
+const print = (f) => crypto.createHash("sha256").update(fs.readFileSync(path.join(out, f))).digest("hex").slice(0, 16);
+const list = { "./": print("index.html"), ...Object.fromEntries(files.map((f) => [f, print(f)])) };
 if (fs.existsSync(sw)) {
-  fs.writeFileSync(sw, fs.readFileSync(sw, "utf8").replace("__FILES__", JSON.stringify(["./", ...files])).replace("__VERSION__", stamp));
+  fs.writeFileSync(sw, fs.readFileSync(sw, "utf8").replace("__FILES__", JSON.stringify(list)).replace("__VERSION__", stamp));
 }
 console.log(`Built ${files.length} files into ${out}`);

@@ -228,59 +228,101 @@
   let adding = null;
   addEventListener("DOMContentLoaded", () => (adding = addFromLink()));
 
-  // ---- offline and updates: the app's files are kept by a service worker ----
-  // A new version is fetched in the background. If the app has only just been
-  // opened and nothing was touched yet, it restarts in the new version at once;
-  // otherwise it asks, so nobody loses what they are writing.
-  function updates() {
-    let reg = null;
-    let checked = 0;
-    let ready = false;
-    let touched = false;
-    let controlled = !!navigator.serviceWorker.controller;
-    for (const ev of ["pointerdown", "keydown", "input"]) addEventListener(ev, () => (touched = true), { capture: true, once: true });
+  // ---- a new version while the app is open (start.js looks when it is opened) ----
+  // The app looks again whenever it comes back to the front, and every few
+  // minutes. Coming back, it changes to the new version at once. In the middle
+  // of use it asks, and changes by itself at the next page or the next return.
+  // Text that is not saved yet, an open window or a working AI is never cut off.
+  function updates(U) {
+    let found = false; // a new version that is not in use yet
+    let working = false;
+    let looked = Date.now();
+    let later = false; // "Later": not asked again before the app comes back to the front
 
-    async function restart() {
+    const seen = (e) => e.getClientRects().length > 0;
+    const busy = () =>
+      [...document.querySelectorAll("textarea, input:not([type]), input[type='text'], input[type='search'], input[type='email'], input[type='password'], #tq-boxes .lb-cell")].some((e) => seen(e) && !e.disabled && !e.readOnly && e.value.trim() && e.value !== e.defaultValue) ||
+      !!document.querySelector(".app-dialog-wrap, .ai-wait") ||
+      !!(window.Tutorial && window.Tutorial.isOpen()) ||
+      !!(typeof App !== "undefined" && App.state && (App.state.job || App.state.aiBusy));
+
+    async function change() {
+      if (working) return;
+      working = true;
+      const box = document.querySelector(".m-update");
+      if (box) box.remove();
+      U.cover();
+      const ok = await U.fetchNew(U.step).catch(() => false);
+      if (!ok) {
+        // (the internet is gone; what has come so far is kept for the next time)
+        U.uncover();
+        working = false;
+        return;
+      }
       try {
         await adding;
         if (window.__vmFlush) await window.__vmFlush();
+        sessionStorage.setItem("vmPage", App.state.tab);
       } catch (e) {
         /* the new version starts anyway */
       }
       location.reload();
     }
     function ask() {
-      if (document.querySelector(".m-update")) return;
+      if (working || document.querySelector(".m-update")) return;
       const box = document.createElement("div");
       box.className = "m-update";
       box.setAttribute("role", "status");
       box.innerHTML = `<span>${t("A new version is ready.")}</span><button class="primary" data-now>${t("Update")}</button><button class="secondary" data-later>${t("Later")}</button>`;
-      box.querySelector("[data-now]").addEventListener("click", restart);
-      box.querySelector("[data-later]").addEventListener("click", () => box.remove());
+      box.querySelector("[data-now]").addEventListener("click", change);
+      box.querySelector("[data-later]").addEventListener("click", () => {
+        later = true;
+        box.remove();
+      });
       document.body.appendChild(box);
     }
-    navigator.serviceWorker.addEventListener("controllerchange", () => {
-      if (!controlled) return void (controlled = true); // the very first install
-      if (ready && !touched) return;
-      ready = true;
-      if (touched) ask();
-      else restart();
-    });
-    addEventListener("load", () =>
-      navigator.serviceWorker
-        .register("sw.js")
-        .then((r) => {
-          reg = r;
-          checked = Date.now();
-        })
-        .catch(() => {})
-    );
-    // An app left open in the background looks for a new version when it comes back.
-    document.addEventListener("visibilitychange", () => {
-      if (document.visibilityState !== "visible" || !reg || Date.now() - checked < 60000) return;
-      checked = Date.now();
-      reg.update().catch(() => {});
-    });
+    async function look(back) {
+      if (working || document.visibilityState !== "visible") return;
+      looked = Date.now();
+      if (back) later = false;
+      found = found || !!(await U.newest()) || (await U.isHere().catch(() => false));
+      if (!found) return;
+      if (back && !busy()) change();
+      else if (!later) ask();
+    }
+    document.addEventListener("visibilitychange", () => look(true));
+    addEventListener("pageshow", (e) => e.persisted && look(true));
+    addEventListener("online", () => look(false));
+    setInterval(() => Date.now() - looked > 5 * 60000 && look(false), 30000);
+    // Another window of the app has brought the new version.
+    U.sw.addEventListener("controllerchange", () => look(false));
+
+    // At the next page it is a good moment.
+    const go = App.navigate;
+    App.navigate = function (id) {
+      if (found && !working && !busy()) {
+        App.state.tab = id;
+        return change();
+      }
+      return go.call(this, id);
+    };
   }
-  if ("serviceWorker" in navigator && window.isSecureContext) updates();
+  const U = window.__vmUpdate;
+  if (U && U.sw && typeof App !== "undefined") {
+    // After a change the app opens at the page where it was.
+    try {
+      const page = sessionStorage.getItem("vmPage");
+      sessionStorage.removeItem("vmPage");
+      if (["progress", "mistakes", "words", "inbox", "sheets", "exams", "settings"].includes(page)) App._openAt = page;
+    } catch (e) {
+      /* Today */
+    }
+    window.__vmStart.then(() => updates(U));
+  }
+  // start.js speaks the language of the app before the app is loaded.
+  window.__vmStart &&
+    window.__vmStart
+      .then(() => window.api.langInfo())
+      .then((l) => localStorage.setItem("vmUi", (l && l.ui) || "en"))
+      .catch(() => {});
 })();

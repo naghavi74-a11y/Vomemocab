@@ -1,6 +1,7 @@
 // The phone app (PWA): starts the app's "main process" inside the page.
 // core.js is loaded before the screens' scripts; window.api exists at once,
-// and every call to it waits until the data has been opened.
+// and every call to it waits until the data has been opened. Before that,
+// start.js looks for a newer version of the app.
 const electron = require("electron");
 const fs = require("fs");
 const sqlite = require("node:sqlite");
@@ -50,6 +51,7 @@ function bootError(e) {
         /* the app stays in English */
       }
     }
+    await window.__vmStart;
     require("../src/main/main.js");
     electron._start();
     await new Promise((r) => setTimeout(r, 0));

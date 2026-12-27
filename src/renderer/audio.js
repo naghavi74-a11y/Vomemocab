@@ -118,7 +118,7 @@ window.Pron = {
         if (!AC) return null;
         this._ctx = new AC();
       }
-      if (this._ctx.state === "suspended") this._ctx.resume().catch(() => {});
+      if (this._ctx.state !== "running") this._ctx.resume().catch(() => {});
       return this._ctx;
     } catch (e) {
       return null;
@@ -127,6 +127,7 @@ window.Pron = {
 
   // Open the sound output ahead of the first click.
   warmUp() {
+    if (window.api && window.api.isWeb) return; // the phone's own voices speak there
     this._context();
   },
 
@@ -152,6 +153,7 @@ window.Pron = {
     if (this._speaking) {
       this._speaking = false;
       try { window.speechSynthesis.cancel(); } catch (e) { /* ignore */ }
+      this._cut = performance.now();
     }
     const src = this._source;
     this._source = null;
@@ -407,6 +409,23 @@ window.Pron = {
     if (!synth || !spec || !spec.t) throw new Error("This device cannot speak.");
     const { voice, lang } = await this._voiceFor(spec.l);
     if (this._playId !== id) return;
+    // A question that speaks by itself when the app opens: the phone allows
+    // speech only after the first touch, so it is spoken at that touch.
+    if (this._firstTouch) {
+      const btn = this._playingBtn;
+      if (btn) btn.classList.remove("playing");
+      await this._firstTouch;
+      if (this._playId !== id) return;
+      if (btn) btn.classList.add("playing");
+    }
+    if (synth.speaking || synth.pending) {
+      synth.cancel();
+      this._cut = performance.now();
+    }
+    // What follows a cancel at once would be swallowed.
+    const rest = 60 - (performance.now() - (this._cut || -1000));
+    if (rest > 0) await new Promise((r) => setTimeout(r, rest));
+    if (this._playId !== id) return;
     const u = new SpeechSynthesisUtterance(spec.t);
     u.lang = lang;
     if (voice) u.voice = voice;
@@ -420,7 +439,6 @@ window.Pron = {
       u.onerror = (e) => (e.error === "interrupted" || e.error === "canceled" || this._playId !== id ? resolve() : reject(new Error(e.error || "The voice could not speak.")));
       if (onWord) u.onboundary = (e) => onWord(e);
       this._speaking = true;
-      synth.cancel();
       synth.speak(u);
     }).finally(() => {
       clearTimeout(wait);
@@ -564,18 +582,32 @@ window.Pron = {
 
 // v31: on the phone, speech is allowed once the page has been touched: say
 // nothing on the first tap so later words (spoken after a short wait) play.
+// v44: with the voice that is needed later, so the first word comes without delay.
 if (window.api && window.api.isWeb && window.speechSynthesis) {
+  let voice = null;
+  let touched;
+  window.Pron._firstTouch = new Promise((r) => (touched = r));
+  window.api
+    .pronSettings()
+    .then((s) => window.Pron._voiceFor(s && s.accent))
+    .then((v) => (voice = v.voice))
+    .catch(() => {});
   const unlock = () => {
-    removeEventListener("touchend", unlock, true);
-    removeEventListener("click", unlock, true);
+    for (const ev of ["touchend", "click", "keydown"]) removeEventListener(ev, unlock, true);
     try {
       const u = new SpeechSynthesisUtterance(" ");
       u.volume = 0;
+      u.rate = 2;
+      if (voice) {
+        u.voice = voice;
+        u.lang = voice.lang;
+      }
       window.speechSynthesis.speak(u);
     } catch (e) {
       /* ignore */
     }
+    window.Pron._firstTouch = null;
+    touched();
   };
-  addEventListener("touchend", unlock, true);
-  addEventListener("click", unlock, true);
+  for (const ev of ["touchend", "click", "keydown"]) addEventListener(ev, unlock, true);
 }
