@@ -3,6 +3,7 @@ name: Publish the phone app
 on:
   push:
     branches: [main]
+    paths-ignore: ["android/**", ".github/workflows/android.yml"]
   workflow_dispatch:
 permissions:
   contents: read
@@ -52,6 +53,9 @@ jobs:
         working-directory: web
       # Every question page fits the phone, with its buttons under the thumb.
       - run: node test/phone.cjs dist
+        working-directory: web
+      # What the pages do inside the Android app (folder android/).
+      - run: node test/android.cjs dist
         working-directory: web
       # Reports arrive, and the mascot follows the AI that works.
       - run: node test/reports.cjs dist

@@ -106,7 +106,8 @@ const head = `
     <link rel="apple-touch-icon" href="icons/icon-180.png" />
     <link rel="icon" href="icons/icon-192.png" />
     <link rel="stylesheet" href="web.css" />
-    <script src="start.js"></script>`;
+    <script src="start.js"></script>
+    <script src="android.js"></script>`;
 html = html.replace(/<\/title>/i, (m) => `${m}${head}`);
 html = html.replace(/(<script\s+src="[^"]+"><\/script>)/i, `<script src="core.js"></script>\n    $1`);
 html = html.replace(/<\/body>/i, `    <script src="web.js"></script>\n  </body>`);
@@ -114,7 +115,7 @@ html = html.replace("<html", '<html class="is-web"');
 fs.writeFileSync(path.join(out, "index.html"), html);
 
 fs.copyFileSync(req.resolve("sql.js/dist/sql-wasm-browser.wasm"), path.join(out, "sql-wasm.wasm"));
-for (const f of ["start.js", "web.css", "web.js", "manifest.webmanifest", "sw.js"]) {
+for (const f of ["start.js", "android.js", "web.css", "web.js", "manifest.webmanifest", "sw.js"]) {
   if (fs.existsSync(path.join(here, "public", f))) fs.copyFileSync(path.join(here, "public", f), path.join(out, f));
 }
 if (fs.existsSync(path.join(here, "public", "icons"))) copyDir(path.join(here, "public", "icons"), path.join(out, "icons"));

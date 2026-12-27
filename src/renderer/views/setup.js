@@ -399,6 +399,7 @@ ${
                ${window.Pron.ACCENTS.map(
                  (a) => `<button class="secondary pron-test" data-accent="${a.id}">${window.Pron.flag(a.id)} Test ${a.label}</button>`
                ).join("")}
+               ${window.__vmAndroid ? `<button class="secondary" id="btn-voices">The phone's voice settings</button>` : ""}
                <span id="pron-msg" class="text-muted"></span>
              </div>`
           : `<div class="banner error">The bundled voice files are missing from the app folder, so audio is unavailable.</div>`
@@ -409,11 +410,19 @@ ${
       WEB
         ? `<div class="card">
       <div class="card-title-row"><h2>Add words from other apps</h2></div>
-      <p class="muted" style="margin-bottom:12px;">
+      ${
+        window.__vmAndroid
+          ? `<p class="muted" style="margin-bottom:12px;">
+        Select a word or a sentence in any app and choose <strong>Vomemocab</strong> in the menu that opens, or tap <strong>Share</strong> and choose <strong>Vomemocab</strong>.
+      </p>`
+          : /Android/.test(navigator.userAgent)
+            ? `<p class="muted" style="margin-bottom:12px;">Copy a word or a sentence in any app, then tap <strong>Paste</strong> in the Inbox.</p>`
+            : `<p class="muted" style="margin-bottom:12px;">
         Copy a word or a sentence in any app, then tap <strong>Paste</strong> in the Inbox.
         Or select text, tap <strong>Share</strong> and choose <strong>Add to Vomemocab</strong> (a Shortcut):
         it copies the text, ready to paste.
-      </p>
+      </p>`
+      }
     </div>`
         : `<div class="card">
       <div class="card-title-row"><h2>Word capture from other apps</h2></div>
@@ -993,6 +1002,9 @@ ${
     setTimeout(() => (capMsg.innerHTML = ""), 3000);
   });
 
+  const voices = container.querySelector("#btn-voices");
+  if (voices) voices.addEventListener("click", () => window.__vmAndroid.voiceSettings());
+
   // ---- v31: backup file
   const backupMsg = container.querySelector("#backup-msg");
   const showBackup = (kind, text) => {
@@ -1007,6 +1019,11 @@ ${
       if (r.canceled) return showBackup("", "");
       if (!r.ok) return showBackup("error", `The backup could not be made: ${r.error}`);
       if (r.data != null) {
+        if (window.__vmAndroid) {
+          const s = await window.__vmAndroid.save(r.name, r.data);
+          if (s.canceled) return showBackup("", "");
+          return s.ok ? showBackup("success", "Backup saved.") : showBackup("error", `The backup could not be made: ${s.error}`);
+        }
         // The phone: hand the file to the share sheet (Save to Files, AirDrop…).
         const file = new File([r.data], r.name, { type: "application/json" });
         if (navigator.canShare && navigator.canShare({ files: [file] })) {

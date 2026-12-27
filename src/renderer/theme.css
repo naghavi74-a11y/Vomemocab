@@ -7,6 +7,8 @@
    ===================================================================== */
 
 /* ---- Fonts ---- */
+/* Phonetic symbols, for phones whose own fonts lack them (Android). */
+@font-face { font-family: "Vomemocab IPA"; font-style: normal; font-weight: 400; font-display: swap; src: url(fonts/noto-sans-ipa-400-normal.woff2) format("woff2"); }
 @font-face { font-family: "Lexend"; font-style: normal; font-weight: 300; font-display: swap; src: url(fonts/lexend-latin-300-normal.woff2) format("woff2"); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+2074, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
 @font-face { font-family: "Lexend"; font-style: normal; font-weight: 400; font-display: swap; src: url(fonts/lexend-latin-400-normal.woff2) format("woff2"); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+2074, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
 @font-face { font-family: "Lexend"; font-style: normal; font-weight: 500; font-display: swap; src: url(fonts/lexend-latin-500-normal.woff2) format("woff2"); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+2074, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
@@ -52,8 +54,8 @@
   /* depth: surface -> bedrock */
   --d-sky: #E3F1FA;
   --d0: #CFE8F5; --d1: #8CC6E6; --d2: #4A97C9; --d3: #24639B; --d4: #123B66;
-  --serif: "Literata", Georgia, "Cambria", serif;
-  --sans: "Lexend", "Segoe UI", system-ui, sans-serif;
+  --serif: "Literata", Georgia, "Cambria", "Vomemocab IPA", serif;
+  --sans: "Lexend", "Segoe UI", system-ui, "Vomemocab IPA", sans-serif;
   --radius: 12px;
   --radius-lg: 22px;
   --focus-ring: 0 0 0 3px rgba(36, 99, 155, 0.30);
@@ -147,7 +149,7 @@ th { color: var(--text-faint); font-weight: 500; }
 .letter-boxes .lb-fixed { color: var(--accent); }
 .letter-boxes input.lb-cell { border-bottom-color: var(--border-strong); font-family: var(--serif); }
 .letter-boxes input.lb-cell.filled { border-bottom-color: var(--ink); }
-.letter-boxes input.lb-cell:focus, .letter-boxes input.lb-cell:focus-visible { background: #FFF3D1; border-bottom-color: var(--sun-edge); }
+.letter-boxes input.lb-cell.now, .letter-boxes input.lb-cell:focus, .letter-boxes input.lb-cell:focus-visible { background: #FFF3D1; border-bottom-color: var(--sun-edge); }
 
 /* ---- Mascot float sits clear of the side menu ---- */
 .mascot-float { background: var(--surface); border-color: var(--border); box-shadow: 0 6px 20px rgba(23, 33, 58, 0.10); }

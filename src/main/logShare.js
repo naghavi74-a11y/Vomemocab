@@ -47,7 +47,7 @@ function platform() {
   if (process.platform === "win32") return "Windows";
   if (process.platform !== "web") return process.platform;
   const ua = navigator.userAgent;
-  const where = /iPhone/.test(ua) ? "iPhone" : /iPad/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1) ? "iPad" : /Android/.test(ua) ? "Android" : "Browser";
+  const where = /iPhone/.test(ua) ? "iPhone" : /iPad/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1) ? "iPad" : /VomemocabAndroid/.test(ua) ? "Android app" : /Android/.test(ua) ? "Android" : "Browser";
   return where;
 }
 

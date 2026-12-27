@@ -996,6 +996,8 @@ function bindLetterBoxes(root) {
   parts.forEach((p) => {
     if (p[0] && p[0].classList.contains("lb-fixed") && p[1] && p[1].classList.contains("lb-cell")) given.set(p[1], p[0].dataset.ch);
   });
+  // An Android keyboard starts again at every change of field and can lose fast letters.
+  if (/Android/i.test(navigator.userAgent)) return oneLetterField(box, cells, parts, given);
   const skipped = new Set();
   const wordEmpty = (cell) => {
     const p = parts.find((x) => x.includes(cell));
@@ -1114,6 +1116,137 @@ function bindLetterBoxes(root) {
     focus() {
       const empty = cells.find((c) => !c.value);
       go(empty ? idx(empty) : 0);
+    },
+  };
+}
+
+// The same letter boxes for Android keyboards: one real field holds all the
+// letters, the boxes only show them. "_" is a box left empty between letters.
+function oneLetterField(box, cells, parts, given) {
+  const max = cells.length;
+  const field = document.createElement("input");
+  field.className = "lb-field";
+  for (const a of ["autocomplete", "autocorrect", "autocapitalize"]) field.setAttribute(a, "off");
+  field.setAttribute("spellcheck", "false");
+  field.setAttribute("aria-label", box.getAttribute("aria-label"));
+  box.appendChild(field);
+  cells.forEach((c) => {
+    c.readOnly = true;
+    c.tabIndex = -1;
+    c.setAttribute("aria-hidden", "true");
+  });
+  const full = parts.map((p) => p.map((n) => (n.classList.contains("lb-fixed") ? n.dataset.ch : "_")).join("")).join("");
+  const wordOf = new Map();
+  parts.forEach((p) => p.forEach((n) => wordOf.set(n, p.filter((x) => x.classList.contains("lb-cell")).map((x) => cells.indexOf(x)))));
+  const skipped = new Set();
+  let text = "";
+  let again = false; // the given letter was typed and skipped just now
+
+  const show = () => {
+    cells.forEach((c, i) => {
+      const ch = text[i] && text[i] !== "_" ? text[i] : "";
+      if (c.value !== ch) c.value = ch;
+      c.classList.toggle("filled", !!ch);
+    });
+    const at = document.activeElement === field ? Math.min(field.selectionStart, max - 1) : -1;
+    cells.forEach((c, i) => c.classList.toggle("now", i === at));
+  };
+  // The field is only written to when it differs: that ends what the keyboard is composing.
+  const put = (value, at) => {
+    while (value.endsWith("_") && value.length > at) value = value.slice(0, -1);
+    text = value;
+    if (field.value !== value) field.value = value;
+    if (at < value.length) field.setSelectionRange(at, at + 1);
+    else if (field.selectionStart !== at || field.selectionEnd !== at) field.setSelectionRange(at, at);
+    show();
+  };
+  const go = (i) => {
+    const at = Math.max(0, Math.min(max - 1, i));
+    put(text.padEnd(at, "_"), at);
+  };
+
+  field.addEventListener("input", () => {
+    // What was typed, and what it took the place of.
+    const now = field.value;
+    const end = field.selectionStart;
+    let rest = now.slice(end);
+    if (!text.endsWith(rest)) rest = "";
+    const before = text.slice(0, text.length - rest.length);
+    const typedTo = now.slice(0, now.length - rest.length);
+    let from = 0;
+    while (from < before.length && from < typedTo.length && before[from] === typedTo[from]) from++;
+    let gone = before.slice(from);
+    let typed = typedTo.slice(from).replace(/[\s_]/g, "");
+    const g = given.get(cells[from]);
+    const word = wordOf.get(cells[from]) || [];
+    const first = g && typed[0] && typed[0].toLowerCase() === g.toLowerCase();
+    if (from === 0 && typed.length === full.length) typed = [...typed].filter((c, k) => full[k] === "_").join("");
+    else if (first && typed.length > 1 && (again || typed.length === word.length + 1)) typed = typed.slice(1);
+    else if (first && typed.length === 1 && !skipped.has(from) && !word.some((i) => i !== from && text[i] && text[i] !== "_")) {
+      skipped.add(from); // the given letter typed again: ignore it once
+      again = true;
+      put(text, from);
+      return;
+    }
+    again = false;
+    if (typed) skipped.add(from);
+    if (!typed && gone && rest && /^_+$/.test(gone) && from > 0) {
+      from--; // nothing here to delete: the letter before it goes
+      gone = "_" + gone;
+    }
+    // Letters keep their boxes: what is deleted leaves an empty one, what is typed covers the next.
+    const tail = rest ? "_".repeat(Math.max(0, gone.length - typed.length)) + rest.slice(Math.max(0, typed.length - gone.length)) : "";
+    let value = text.slice(0, from) + typed + tail;
+    if (value.length > max) value = value.slice(0, max - 1) + value.slice(-1); // typing on replaces the last letter
+    put(value, Math.min(from + typed.length, max));
+  });
+  field.addEventListener("keydown", (e) => {
+    const at = Math.min(field.selectionStart, max - 1);
+    const to = { ArrowLeft: at - 1, ArrowRight: at + 1, Home: 0, End: max - 1 }[e.key];
+    if (to === undefined) return;
+    e.preventDefault();
+    go(to);
+  });
+  for (const ev of ["focus", "blur"]) field.addEventListener(ev, show);
+  document.addEventListener("selectionchange", function follow() {
+    if (!field.isConnected) return document.removeEventListener("selectionchange", follow);
+    show();
+  });
+  const empty = () => (text.includes("_") ? text.indexOf("_") : text.length < max ? text.length : -1);
+  const focus = () => {
+    // (a field that has the cursor already doesn't bring the keyboard back)
+    if (document.activeElement === field && !document.documentElement.classList.contains("kb-up")) field.blur();
+    field.focus({ preventScroll: true });
+  };
+  box.addEventListener("mousedown", (e) => e.preventDefault());
+  box.addEventListener("click", (e) => {
+    if (field.disabled) return;
+    const i = cells.indexOf(e.target);
+    focus();
+    go(i >= 0 ? i : empty() >= 0 ? empty() : max - 1);
+  });
+
+  return {
+    get cellsString() {
+      return cells.map((c) => (c.value || " ").slice(0, 1)).join("");
+    },
+    restore(str) {
+      if (typeof str !== "string" || str.length !== max) return;
+      [...str].forEach((ch, i) => ch !== " " && skipped.add(i));
+      const value = str.replace(/ /g, "_").replace(/_+$/, "");
+      put(value, value.length);
+    },
+    get value() {
+      return parts
+        .map((p) => p.map((n) => (n.classList.contains("lb-fixed") ? n.dataset.ch : n.value || "")).join(""))
+        .join(" ");
+    },
+    get filled() {
+      return /[^_]/.test(text);
+    },
+    focus() {
+      focus();
+      go(Math.max(0, empty()));
     },
   };
 }

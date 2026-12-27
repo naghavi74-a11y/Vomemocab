@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name" translatable="false">Vomemocab</string>
+    <string name="added">Added to your Inbox</string>
+    <string name="offline">The first start needs the internet. Check your connection.</string>
+    <string name="again">Try again</string>
+    <string name="old">Vomemocab needs a newer version of “Android System WebView”, a part of your phone.</string>
+    <string name="update">Update it</string>
+    <string name="no_app">No app on this phone can open this.</string>
+</resources>

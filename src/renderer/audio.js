@@ -433,10 +433,12 @@ window.Pron = {
     let wait = null;
     return new Promise((resolve, reject) => {
       // A voice that never starts (none installed for this language) must not hang the button.
-      wait = setTimeout(() => (this._playId !== id ? resolve() : reject(new Error("This device has no voice for this language."))), 4000);
+      // (The Android app says so itself; its voices may need a moment after the start.)
+      const none = "This device has no voice for this language.";
+      wait = setTimeout(() => (this._playId !== id ? resolve() : reject(new Error(none))), synth.free ? 12000 : 4000);
       u.onstart = () => clearTimeout(wait);
       u.onend = () => resolve();
-      u.onerror = (e) => (e.error === "interrupted" || e.error === "canceled" || this._playId !== id ? resolve() : reject(new Error(e.error || "The voice could not speak.")));
+      u.onerror = (e) => (e.error === "interrupted" || e.error === "canceled" || this._playId !== id ? resolve() : reject(new Error(/unavailable/.test(e.error) ? none : e.error || "The voice could not speak.")));
       if (onWord) u.onboundary = (e) => onWord(e);
       this._speaking = true;
       synth.speak(u);
@@ -583,7 +585,7 @@ window.Pron = {
 // v31: on the phone, speech is allowed once the page has been touched: say
 // nothing on the first tap so later words (spoken after a short wait) play.
 // v44: with the voice that is needed later, so the first word comes without delay.
-if (window.api && window.api.isWeb && window.speechSynthesis) {
+if (window.api && window.api.isWeb && window.speechSynthesis && !window.speechSynthesis.free) {
   let voice = null;
   let touched;
   window.Pron._firstTouch = new Promise((r) => (touched = r));

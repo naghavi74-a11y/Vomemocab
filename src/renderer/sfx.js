@@ -531,8 +531,20 @@ window.Sfx = (() => {
       }
       if (e.key === "Escape") return play("back");
       if (!inText) return;
+      unnamedKey = e.key === "Unidentified" || e.keyCode === 229;
       if (e.key === "Backspace" || e.key === "Delete") return typed(true);
       if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) typed();
+    },
+    true
+  );
+  // The keyboards of Android phones don't name their keys: what was typed says it.
+  let unnamedKey = false;
+  document.addEventListener(
+    "beforeinput",
+    (e) => {
+      if (!unnamedKey || !e.target.matches || !e.target.matches(TYPING)) return;
+      unnamedKey = false;
+      typed(/^delete/.test(e.inputType || ""));
     },
     true
   );

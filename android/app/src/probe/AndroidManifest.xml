@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Only in the app for the tests: a keyboard that types what the test says, the way phone keyboards do. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <service android:name=".TestKeyboard" android:process=":keyboard" android:exported="true" android:permission="android.permission.BIND_INPUT_METHOD" android:label="Test keyboard">
+            <intent-filter><action android:name="android.view.InputMethod" /></intent-filter>
+            <meta-data android:name="android.view.im" android:resource="@xml/test_keyboard" />
+        </service>
+    </application>
+</manifest>

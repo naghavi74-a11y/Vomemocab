@@ -525,3 +525,8 @@ html.is-web :is(.mp-top, .mp-nav, .mp-grid, .mp-sum) { display: none; }
   html.is-web .done-go { gap: 10px; }
   html.is-web .done-go > span { order: 3; flex: 1 0 100%; }
 }
+
+/* A very small Android phone with the keyboard open: the question itself gets the room. */
+@media (max-width: 760px) and (max-height: 380px) {
+  html.is-web.kb-up #today-item .tq-band, html.is-web.kb-up #today-card .rq-row { display: none; }
+}

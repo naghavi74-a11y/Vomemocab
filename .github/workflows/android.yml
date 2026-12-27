@@ -1,0 +1,89 @@
+# Builds the Android app and tries it on real Android phones (emulators).
+# The result, unsigned, goes to refs/builds/android; it is signed on the
+# owner's computer, because the key must never be here.
+name: Android app
+on:
+  push:
+    branches: [main]
+    paths: ["android/**", ".github/workflows/android.yml"]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: android
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 21 }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: "8.13" }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci && node build.mjs dist
+        working-directory: web
+      - run: gradle --no-daemon assembleProbe assembleRelease lintRelease
+        working-directory: android
+      - run: mkdir -p out && cp android/app/build/outputs/apk/probe/*.apk out/probe.apk && cp android/app/build/outputs/apk/release/*.apk out/unsigned.apk && cp android/app/build/reports/lint-results-release.txt out/ || true
+      - run: cp "$(ls -d $ANDROID_HOME/build-tools/* | sort -V | tail -1)/lib/apksigner.jar" out/
+      - uses: actions/upload-artifact@v4
+        with: { name: app, path: out }
+      - uses: actions/upload-artifact@v4
+        with: { name: dist, path: web/dist }
+  phone:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { api: 36, target: google_apis, old: "" }
+          - { api: 34, target: google_apis, old: "" }
+          - { api: 29, target: google_apis, old: "old" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci
+        working-directory: web
+      - uses: actions/download-artifact@v4
+        with: { name: app, path: out }
+      - uses: actions/download-artifact@v4
+        with: { name: dist, path: web/dist }
+      - run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api }}
+          target: ${{ matrix.target }}
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: >-
+            node android/test/app.cjs web/dist out/probe.apk pics ${{ matrix.old }} 2>&1 | tee pics.txt;
+            ${{ matrix.old && 'true' || 'node android/test/release.cjs out pics 2>&1 | tee -a pics.txt' }};
+            mkdir -p pics; mv pics.txt pics/result.txt
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: "pics-${{ matrix.api }}", path: pics }
+      - run: "! grep -E '^(FAIL|STOPPED)' pics/result.txt"
+  keep:
+    needs: [build, phone]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { path: all, pattern: "{app,pics-*}" }
+      - run: |
+          rm -f all/app/probe.apk
+          git config user.name Vomemocab && git config user.email actions@users.noreply.github.com
+          git checkout -q --orphan built && git rm -rfq --cached . && git add -f all && git commit -qm "Android build $GITHUB_SHA"
+          git push -f origin HEAD:refs/builds/android

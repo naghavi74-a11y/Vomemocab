@@ -563,7 +563,7 @@ tr:last-child td { border-bottom: none; }
 .pron-btn.failed { border-color: var(--red); color: var(--red); }
 
 .ipa {
-  font-family: ui-monospace, "Cascadia Code", "Consolas", monospace;
+  font-family: ui-monospace, "Cascadia Code", "Consolas", "Vomemocab IPA", monospace;
   font-size: 12.5px;
   color: var(--text-muted);
 }
@@ -1126,7 +1126,7 @@ mark.use-mark { background: var(--accent-soft); color: var(--text); border-botto
 @media (prefers-reduced-motion: reduce) { .value-note .value-dot { animation: none; } }
 
 /* v12d: cued recall — type into the blank, one letter per line */
-.letter-boxes { display: inline-flex; align-items: flex-end; gap: 0; flex-wrap: wrap; row-gap: 8px; font-style: normal; vertical-align: baseline; margin: 2px 4px; }
+.letter-boxes { position: relative; display: inline-flex; align-items: flex-end; gap: 0; flex-wrap: wrap; row-gap: 8px; font-style: normal; vertical-align: baseline; margin: 2px 4px; }
 .today-cue .letter-boxes { margin: 6px 0 4px; }
 .lb-word { display: inline-flex; align-items: flex-end; gap: 6px; }
 .lb-space { display: inline-block; width: 22px; }
@@ -1140,8 +1140,10 @@ mark.use-mark { background: var(--accent-soft); color: var(--text); border-botto
 }
 .letter-boxes .lb-fixed { display: inline-block; color: var(--accent); border-bottom-color: transparent; }
 .letter-boxes input.lb-cell.filled { border-bottom-color: var(--text-faint); }
+.letter-boxes input.lb-cell.now,
 .letter-boxes input.lb-cell:focus,
 .letter-boxes input.lb-cell:focus-visible { outline: none; box-shadow: none; border-bottom: 2px solid var(--accent); background: var(--accent-soft); }
 .letter-boxes input.lb-cell:disabled { opacity: 1; color: var(--text); background: transparent; }
+.letter-boxes input.lb-field { position: absolute; inset: 0; width: 100%; height: 100%; min-height: 0; margin: 0; padding: 0; border: 0; opacity: 0; pointer-events: none; }
 .today-cloze .letter-boxes .lb-fixed,
 .today-cloze .letter-boxes input.lb-cell { font-size: 22px; }

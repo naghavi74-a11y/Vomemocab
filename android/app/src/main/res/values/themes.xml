@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <color name="ink">#17213A</color>
+    <color name="paper">#FFFFFF</color>
+    <color name="mist">#F2F6F9</color>
+    <color name="sun">#FFC23D</color>
+    <color name="night">#123B66</color>
+
+    <style name="Theme.Vomemocab" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/mist</item>
+        <item name="android:colorAccent">@color/night</item>
+        <item name="android:forceDarkAllowed" tools:targetApi="29">false</item>
+    </style>
+
+    <style name="Theme.Vomemocab.Start" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/mist</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/start_icon</item>
+        <item name="postSplashScreenTheme">@style/Theme.Vomemocab</item>
+        <item name="android:forceDarkAllowed" tools:targetApi="29">false</item>
+    </style>
+</resources>
