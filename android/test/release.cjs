@@ -40,6 +40,14 @@ const say = (ok, text) => (ok || bad++, console.log(ok ? "PASS" : "FAIL", text))
     /* it was not there */
   }
   run("adb", "install", apk);
+  sh("settings put global hide_error_dialogs 1");
+  for (let i = 0; i < 6; i++) {
+    // (a message of another app of the slow test phone)
+    const m = /text="(?:Close app|Wait)"[^>]*?bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/.exec(screen());
+    if (!m) break;
+    sh(`input tap ${(+m[1] + +m[3]) >> 1} ${(+m[2] + +m[4]) >> 1}`);
+    await wait(2500);
+  }
   sh("logcat -c");
   sh(`am start -W -n ${PKG}/.MainActivity`);
   say(await until(/Welcome to Vomemocab|Willkommen/), "the app opens the live pages");
@@ -52,8 +60,10 @@ const say = (ok, text) => (ok || bad++, console.log(ok ? "PASS" : "FAIL", text))
   say(await until(/Welcome to Vomemocab|Willkommen|Today|Heute/), "it opens without internet too");
   pic("release-2.png");
   sh("cmd connectivity airplane-mode disable");
-  const log = sh("logcat -d -b crash,main | grep -E 'FATAL EXCEPTION|ANR in app.vomemocab' || true");
+  // (other apps on the test phone crash now and then; only ours counts)
+  const log = sh("logcat -d -b crash,main,system | grep -E -A12 'Process: app.vomemocab|ANR in app.vomemocab|>>> app.vomemocab' || true");
   say(!log, "no crash");
+  if (log) console.log(log.slice(0, 5000));
   console.log(bad ? `${bad} problems` : "The app for people works.");
   process.exit(bad ? 1 : 0);
 })().catch((e) => {

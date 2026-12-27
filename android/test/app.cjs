@@ -60,6 +60,13 @@ const srv = http.createServer((q, r) => {
   console.log("Android", sh("getprop ro.build.version.release"), "API", sh("getprop ro.build.version.sdk"), "|", sh("dumpsys webviewupdate | grep -i 'current webview package'"));
   adb("reverse", "tcp:8098", "tcp:8098");
   adb("install", "-r", apk);
+  // A slow test phone: its own apps may hang while it starts. Their messages go first.
+  sh("settings put global hide_error_dialogs 1");
+  for (let i = 0; i < 12; i++) {
+    if (/isn(&apos;|'|’)t responding/.test(screen())) await tapText(/^(Close app|Wait)$/, 1);
+    else if (i > 3) break;
+    await wait(2500);
+  }
   sh("logcat -c");
   sh("settings put secure show_ime_with_hard_keyboard 1");
   const start = () => sh(`am start -W -n ${PKG}/.MainActivity`);
@@ -159,7 +166,9 @@ const srv = http.createServer((q, r) => {
   await back();
   say((await tab()) === "today" && front(), "back leads to Today");
   await back();
-  say(!front(), "on Today, back leaves the app");
+  const left = Date.now();
+  while (front() && Date.now() - left < 8000) await wait(300);
+  say(!front(), "on Today, back leaves the app", sh("dumpsys activity activities | grep -i ResumedActivity"));
   start();
   await wait(1200);
   say((await tab()) === "today" && front(), "it comes back as it was");
@@ -220,8 +229,9 @@ const srv = http.createServer((q, r) => {
     if (i % 3 !== 1) await p.evaluate(() => document.querySelector("#field").focus());
     if (i % 3 === 2) await wait(200);
     if (i % 3) await tapOn("#field");
-    await wait(1200);
-    const low = await p.evaluate(() => visualViewport.height);
+    let low = place.h;
+    for (let k = 0; k < 20 && low > place.h - 200; k++) (await wait(300), (low = await p.evaluate(() => visualViewport.height)));
+    await wait(900);
     for (const [how, c] of [["commit", "a"], ["commit", "b"], ["delete"], ["compose", "x"], ["compose", "xy"]]) await key(how, c);
     const v = await p.evaluate(() => document.querySelector("#field").value);
     if (v !== "axy" || low > place.h - 200) wrong.push([i, v, low]);
@@ -481,7 +491,7 @@ const srv = http.createServer((q, r) => {
   sh("wm size reset");
   sh("wm density reset");
 
-  const log = sh("logcat -d -b crash,main | grep -E 'FATAL EXCEPTION|ANR in app.vomemocab|Force finishing activity app.vomemocab' || true");
+  const log = sh("logcat -d -b crash,main | grep -E 'Process: app.vomemocab|ANR in app.vomemocab|Force finishing activity app.vomemocab' || true");
   say(!log, "Android notes no crash", log);
   srv.close();
   console.log(bad ? `${bad} problems` : "The Android app works.");
