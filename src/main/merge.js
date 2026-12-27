@@ -44,6 +44,11 @@ const TABLES = [
 
 // ------------------------------------------------------------ notes about deleted rows
 
+const columns = (d, t) => d.prepare(`PRAGMA table_info(${t})`).all();
+const keyColumns = (T) => [...T.key.matchAll(/\bR\.(\w+)/g)].map((m) => m[1]);
+/** The key in SQL. A file of an older version may not have every column yet. */
+const keySql = (T, names) => T.key.replace(/\bR\.(\w+)/g, (_, c) => (names.includes(c) ? c : "NULL"));
+
 const tableNames = (d) => new Set(d.prepare(`SELECT name FROM sqlite_master WHERE type = 'table'`).all().map((r) => r.name));
 
 /** Called whenever the tables are opened or made. Safe to call again. */
@@ -53,6 +58,12 @@ function track(d) {
   const triggers = new Set(d.prepare(`SELECT name FROM sqlite_master WHERE type = 'trigger'`).all().map((r) => r.name));
   for (const T of TABLES) {
     if (!T.key || !have.has(T.t)) continue;
+    const names = columns(d, T.t).map((c) => c.name);
+    if (!keyColumns(T).every((c) => names.includes(c))) {
+      // Its module adds the column, then calls this again.
+      for (const x of ["gone", "back", "other"]) if (triggers.has(`${x}_${T.t}`)) d.exec(`DROP TRIGGER ${x}_${T.t}`);
+      continue;
+    }
     const key = (row) => T.key.replace(/\bR\./g, `${row}.`);
     const note = `INSERT OR REPLACE INTO deleted_rows (tbl, key, at) VALUES ('${T.t}', ${key("OLD")}, ${NOW});`;
     const make = (name, sql) => !triggers.has(name) && d.exec(`CREATE TRIGGER IF NOT EXISTS ${name} ${sql}`);
@@ -80,8 +91,8 @@ function read(d) {
     out.rows[T.t] = rows;
     out.keyOf[T.t] = keyOf;
     if (!have.has(T.t)) continue;
-    out.cols[T.t] = d.prepare(`PRAGMA table_info(${T.t})`).all().map((c) => c.name);
-    const list = d.prepare(T.key ? `SELECT *, (${T.key.replace(/\bR\./g, "")}) AS _key FROM ${T.t} ORDER BY id` : `SELECT * FROM ${T.t} ORDER BY id`).all();
+    out.cols[T.t] = columns(d, T.t).map((c) => c.name);
+    const list = d.prepare(T.key ? `SELECT *, (${keySql(T, out.cols[T.t])}) AS _key FROM ${T.t} ORDER BY id` : `SELECT * FROM ${T.t} ORDER BY id`).all();
     const seen = new Map();
     for (const raw of list) {
       const r = {};
@@ -192,6 +203,20 @@ const OWN = new Set(["reports_waiting", "memory_model_v1", "recompute_words", "t
 
 // ------------------------------------------------------------ the merge
 
+/** A language that was not opened since an update lacks the columns that are new. */
+function sameColumns(d, theirsDb) {
+  const [here, there] = [tableNames(d), tableNames(theirsDb)];
+  for (const { t } of TABLES) {
+    if (!here.has(t) || !there.has(t)) continue;
+    const names = columns(d, t).map((c) => c.name);
+    for (const c of columns(theirsDb, t)) {
+      if (names.includes(c.name) || c.pk) continue;
+      const value = c.dflt_value != null ? ` DEFAULT ${c.dflt_value}` : "";
+      d.exec(`ALTER TABLE ${t} ADD COLUMN ${c.name} ${c.type}${c.notnull && value ? " NOT NULL" : ""}${value}`);
+    }
+  }
+}
+
 /**
  * Brings `theirs` into `d` (the open database). `base`: the copy both had, or null.
  * since: when this device was last in step with the account (used without a base).
@@ -202,6 +227,7 @@ const OWN = new Set(["reports_waiting", "memory_model_v1", "recompute_words", "t
  *   replaced  settings that were replaced (a practice that went on elsewhere).
  */
 function merge(d, theirsDb, baseDb, { since = "" } = {}) {
+  sameColumns(d, theirsDb);
   track(d);
   // Chats about an exam or a session that is gone can't be opened anywhere.
   d.exec(`DELETE FROM chats WHERE (context_type = 'exam' AND context_id NOT IN (SELECT id FROM exams)) OR (context_type = 'sheet' AND context_id NOT IN (SELECT id FROM sessions))`);
@@ -298,7 +324,7 @@ function merge(d, theirsDb, baseDb, { since = "" } = {}) {
       if (!T.have.has(X.t)) continue;
       if (!M.have.has(X.t)) {
         d.exec(theirsDb.prepare(`SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?`).get(X.t).sql.replace(/^CREATE TABLE (IF NOT EXISTS )?/i, "CREATE TABLE IF NOT EXISTS "));
-        M.cols[X.t] = d.prepare(`PRAGMA table_info(${X.t})`).all().map((c) => c.name);
+        M.cols[X.t] = columns(d, X.t).map((c) => c.name);
       }
       const cols = M.cols[X.t].filter((c) => c !== "id" && T.cols[X.t].includes(c));
       const insert = d.prepare(`INSERT INTO ${X.t} (${cols.join(", ")}) VALUES (${cols.map(() => "?").join(", ")})`);

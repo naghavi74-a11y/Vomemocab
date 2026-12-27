@@ -203,13 +203,21 @@ async function takeIn(seen) {
   } finally {
     applying = false;
   }
-  saveBase(copy.files, copy.past || []);
-  account.update({ lastRev: meta.rev, lastHash: meta.hash || null, dirty: r.ahead || !copy.whole });
+  // What could not be brought together keeps its old common copy and is tried
+  // again; nothing is uploaded before that.
+  const common = { ...copy.files };
+  for (const name of r.failed) {
+    if (base && base.files[name]) common[name] = base.files[name];
+    else delete common[name];
+  }
+  saveBase(common, copy.past || [], copy.hash);
+  if (!r.failed.length) account.update({ lastRev: meta.rev, lastHash: meta.hash || null, dirty: r.ahead || !copy.whole });
   if (r.ahead || !copy.whole) rounds++;
   if (r.changed) {
     logger.ok("sync", `Your data from another device came in (version ${meta.rev}).`);
     if (onData) onData({ replaced: r.replaced });
   }
+  if (r.failed.length) throw r.error;
   return meta;
 }
 
@@ -256,10 +264,12 @@ function takeLeft() {
   const left = backup.inspect(fs.readFileSync(f, "utf8"));
   applying = true;
   try {
-    if (left.ok && backup.mergeIn(left.backup, null, {}).changed) {
+    const r = left.ok ? backup.mergeIn(left.backup, null, {}) : { failed: [] };
+    if (r.changed) {
       account.update({ dirty: true });
       if (onData) onData({ replaced: [] });
     }
+    if (r.failed.length) throw r.error; // (kept for the next time)
   } finally {
     applying = false;
   }

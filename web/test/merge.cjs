@@ -245,6 +245,37 @@ const setting = (k, v) => (v === undefined ? JSON.parse(db.getSetting(k) || "nul
   assert.equal(db.getAllWords().length, before - 1);
   say("it also works with a device that still has an older version");
 
+  // ---- a language that was not opened since an update: columns are missing, on one side or on both ----
+  const strip = (f) => {
+    const x = new DatabaseSync(f);
+    for (const t of x.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger'").all()) x.exec(`DROP TRIGGER ${t.name}`);
+    x.exec("DROP TABLE IF EXISTS deleted_rows");
+    x.exec("ALTER TABLE found_mistakes DROP COLUMN start");
+    x.exec("ALTER TABLE words DROP COLUMN sense_json");
+    return x;
+  };
+  const { merge, track } = require(path.join(SRC, "merge.js"));
+  const [f1, f2, f3] = ["s1.db", "s2.db", "s3.db"].map((n) => path.join(tmp, n));
+  const now = snap("B", "b5");
+  for (const f of [f1, f2, f3]) fs.copyFileSync(now, f);
+  const mistakesIn = (x) => x.prepare("SELECT COUNT(*) AS n FROM found_mistakes").get().n;
+  for (const [a, b, name] of [[f1, f3, "here"], [f3, f2, "there"], [f1, f2, "here and there"]]) {
+    fs.copyFileSync(now, a);
+    fs.copyFileSync(now, b);
+    const x = a === f1 ? strip(a) : new DatabaseSync(a);
+    const y = b === f2 ? strip(b) : new DatabaseSync(b);
+    y.prepare("INSERT INTO found_mistakes (kind, category, topic_key, wrong_part, fix_part, rule, sentence, corrected, source, created_at) VALUES ('grammar', 'x', 'k', 'qqa', 'qqb', '', '', '', 't', '2026-01-01T00:00:00.000Z')").run();
+    const had = mistakesIn(x);
+    // (an earlier try left notes that need the missing column)
+    if (a === f1) x.exec("CREATE TRIGGER back_found_mistakes AFTER INSERT ON found_mistakes BEGIN DELETE FROM settings WHERE key = NEW.start; END");
+    for (let i = 0; i < 2; i++) merge(x, y, null, {});
+    assert.equal(mistakesIn(x), had + 1, `columns missing ${name}`);
+    track(x);
+    x.close();
+    y.close();
+  }
+  say("files that lack the newest columns can be brought together too");
+
   // ---- a phone without any data ----
   use("C");
   r = sync("C", snap("A", "a4"), null);

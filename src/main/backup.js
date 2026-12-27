@@ -160,11 +160,12 @@ function clear() {
 /**
  * v43: brings another device's copy into the data that is in use here, language
  * by language (merge.js). base: the files both had last, or null.
+ * failed: the files that could not be brought together (they are as before).
  */
 function mergeIn(theirs, base, { since } = {}) {
   const { merge } = require("./merge");
   const memory = require("./memory");
-  const out = { changed: false, ahead: false, replaced: [] };
+  const out = { changed: false, ahead: false, replaced: [], failed: [], error: null };
   const tmp = [];
   const openCopy = (b64) => {
     if (!b64) return null;
@@ -205,6 +206,9 @@ function mergeIn(theirs, base, { since } = {}) {
           // Worked out when this language is opened (memory.catchUp).
           d.prepare(`INSERT INTO settings (key, value) VALUES ('recompute_words', '1') ON CONFLICT(key) DO UPDATE SET value = '1'`).run();
         }
+      } catch (e) {
+        out.failed.push(name);
+        out.error = out.error || e;
       } finally {
         t.close();
         if (b) b.close();
