@@ -144,6 +144,16 @@ async function run(br, phone, ui) {
       await p.locator('[data-conf="sure"], #btn-check').first().click();
     }
     await p.waitForSelector("#btn-next");
+    // The options are mixed at random; the longest ones must fit too.
+    if (radios && kind !== "choose_word" && kind !== "spot")
+      await p.evaluate((long) => {
+        for (const l of document.querySelectorAll("#today-item .option-label:is(.is-right, .is-wrong)")) {
+          const w = document.createTreeWalker(l, NodeFilter.SHOW_TEXT);
+          let t = null;
+          while (w.nextNode()) if (w.currentNode.data.trim().length > 3) t = w.currentNode;
+          if (t && t.data.length < long.length) t.data = ` ${long}`;
+        }
+      }, "to make pain or a problem less severe, without removing its cause completely");
     if (show) await look(`${kind}${again} answered`);
     await p.locator("#btn-next").click();
     await p.waitForTimeout(350);
