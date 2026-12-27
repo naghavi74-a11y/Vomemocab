@@ -31,6 +31,9 @@ jobs:
       # Corrections never contradict each other, whatever the AI answers.
       - run: node test/writing.cjs
         working-directory: web
+      # AI answers that are cut off, not quite JSON, or do not come.
+      - run: node test/answers.cjs
+        working-directory: web
       # Weeks of simulated practice, on words and answers of an older version.
       - run: node test/practice.cjs
         working-directory: web

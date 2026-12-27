@@ -134,7 +134,9 @@ window.Views.sheets = {
     };
     const onSheetError = (e) => {
       if (selectedSessionId === e.detail.sessionId) {
-        detail.innerHTML = `<div class="banner error">Sheet generation failed: ${ctx.esc(e.detail.error)}${typeof hasPage === "function" && hasPage("log") ? `<div class="text-muted" style="margin-top:6px;">Full details are in the Activity log.</div>` : ""}</div>`;
+        detail.innerHTML = `<div class="banner error">Sheet generation failed: ${ctx.esc(e.detail.error)}${typeof hasPage === "function" && hasPage("log") ? `<div class="text-muted" style="margin-top:6px;">Full details are in the Activity log.</div>` : ""}</div>
+          <div class="btn-row" style="margin-top:12px;"><button class="primary" id="btn-regen">Try again</button></div>`;
+        detail.querySelector("#btn-regen").addEventListener("click", () => regenerate({ id: e.detail.sessionId }));
       }
       loadSessions();
     };

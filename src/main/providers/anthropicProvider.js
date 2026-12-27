@@ -58,12 +58,14 @@ async function chatJson({ apiKey, baseURL, headers, model, system, user, schema,
   if (response.stop_reason === "refusal") {
     throw new Error("The model declined this request for safety reasons.");
   }
+  const cut = response.stop_reason === "max_tokens"; // the answer ended at its length limit
   const textBlock = response.content.find((b) => b.type === "text");
-  if (!textBlock) throw new Error("The model returned no text content.");
+  if (!textBlock && !cut) throw new Error("The model returned no text content.");
+  const text = textBlock ? textBlock.text : "";
   const real = response.model || model;
   if (onAnswer) onAnswer(real);
-  logger.ok("ai", `${real} responded in ${((Date.now() - t0) / 1000).toFixed(1)}s (${textBlock.text.length} chars).`);
-  return textBlock.text;
+  logger.ok("ai", `${real} responded in ${((Date.now() - t0) / 1000).toFixed(1)}s (${text.length} chars).`);
+  return { text, cut };
 }
 
 // Plain-text conversation. Anthropic takes system separately from messages;

@@ -1749,6 +1749,7 @@
 "Every page and option, without a daily limit.": "Alle Seiten und Optionen, ohne Tageslimit.",
 "While you are logged in, the app's activity log is sent to us, so we can find out why something failed.": "Solange du angemeldet bist, wird das Protokoll der App an uns gesendet, damit wir herausfinden können, warum etwas nicht funktioniert hat.",
 "The AI's answer could not be read. Please try again.": "Die Antwort der KI konnte nicht gelesen werden. Bitte versuche es noch einmal.",
+"The AI's answer was too long and was cut off. Please try again.": "Die Antwort der KI war zu lang und wurde abgeschnitten. Bitte versuche es noch einmal.",
 "No AI model is connected — open Settings.": "Keine KI verbunden – öffne die Einstellungen.",
 "Connect an AI in Settings first.": "Verbinde zuerst in den Einstellungen eine KI.",
 "Connect an AI in Settings to get a written analysis.": "Verbinde in den Einstellungen eine KI, um eine schriftliche Analyse zu bekommen.",
@@ -2381,6 +2382,10 @@
 "{x} still due, {x}": "{x} noch fällig, {x}",
 "{x} still due": "{x} noch fällig",
 "Your older corrections are being checked again. {n} sentences are left.": "Deine älteren Korrekturen werden noch einmal geprüft. Es fehlen noch {n} Sätze.",
-"You did not use “{x}”.": "Du hast „{x}“ nicht verwendet."
+"You did not use “{x}”.": "Du hast „{x}“ nicht verwendet.",
+"The AI's answer could not be read. Please try again, or choose a stronger model in Settings. ({x})": "Die Antwort der KI konnte nicht gelesen werden. Versuche es noch einmal oder wähle in den Einstellungen ein stärkeres Modell. ({x})",
+"The AI's answer was too long and was cut off. Please try again, or choose a stronger model in Settings. ({x})": "Die Antwort der KI war zu lang und wurde abgeschnitten. Versuche es noch einmal oder wähle in den Einstellungen ein stärkeres Modell. ({x})",
+"{x} left out {x} words. Please try again.": "{x} hat {x} Wörter ausgelassen. Bitte versuche es noch einmal.",
+"{x} left out \"{x}\". Please try again.": "{x} hat „{x}“ ausgelassen. Bitte versuche es noch einmal."
 }
 }

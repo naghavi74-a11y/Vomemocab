@@ -103,6 +103,7 @@ async function chatJson({ apiKey, baseURL, headers, model, system, user, schema,
 
   let lastErr;
   let useLegacyMaxTokens = false;
+  let reconnected = false;
 
   for (const attempt of attempts) {
     const params = {
@@ -124,6 +125,7 @@ async function chatJson({ apiKey, baseURL, headers, model, system, user, schema,
         res.choices && res.choices[0] && res.choices[0].message && res.choices[0].message.content;
       if (!text) {
         const finish = res.choices && res.choices[0] && res.choices[0].finish_reason;
+        if (finish === "length") return { text: "", cut: true }; // it only came to thinking
         throw new Error(
           `The model returned an empty response (finish_reason: ${finish || "unknown"}).`
         );
@@ -134,7 +136,8 @@ async function chatJson({ apiKey, baseURL, headers, model, system, user, schema,
         "ai",
         `${real} responded in ${((Date.now() - t0) / 1000).toFixed(1)}s (${attempt.label}, ${text.length} chars).`
       );
-      return text;
+      // cut: the answer ended at its length limit, not where the model was done.
+      return { text, cut: res.choices[0].finish_reason === "length" };
     } catch (err) {
       lastErr = err;
 
@@ -151,7 +154,17 @@ async function chatJson({ apiKey, baseURL, headers, model, system, user, schema,
         attempt.format &&
         status === 400 &&
         /response_format|json_schema|schema|not supported|unsupported|invalid/i.test(msg);
-      const timedOut = attempt.format && isTimeout(err);
+      const slow = Date.now() - t0 > attempt.timeout / 2;
+      // Giving up early is a problem of the connection, not of the model.
+      if (isTimeout(err) && !slow && !status && !reconnected) {
+        reconnected = true;
+        logger.warn("ai", `No connection after ${((Date.now() - t0) / 1000).toFixed(1)}s — trying again.`);
+        await new Promise((res) => setTimeout(res, 1500));
+        attempts.splice(attempts.indexOf(attempt) + 1, 0, { ...attempt });
+        continue;
+      }
+      const timedOut = attempt.format && isTimeout(err) && slow;
+      if (isTimeout(err) && !slow && !status) lastErr = err = Object.assign(new Error("Connection error."), { name: "APIConnectionError" });
 
       if (formatRejected || timedOut) {
         logger.warn(

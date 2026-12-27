@@ -14,6 +14,7 @@ const db = require("./db");
 const logger = require("./logger");
 const prompts = require("./prompts");
 const examConfig = require("./examConfig");
+const { readAnswer } = require("./jsonAnswer");
 
 let config = { providerId: null, modelId: null, baseUrl: null };
 
@@ -279,8 +280,7 @@ async function callJsonInner({ system, user, schema, maxTokens, feature }, onMod
   system = lang.adaptSystem(system);
   schema = lang.adaptSchema(schema);
   const r = await resolveFor(config.providerId, null, feature);
-  const { provider, driver, apiKey, baseURL, headers } = r;
-  const model = r.model;
+  const { provider, model } = r;
   onModel(model);
 
   // Belt-and-braces: describe the required shape in the prompt too, so even
@@ -290,18 +290,52 @@ async function callJsonInner({ system, user, schema, maxTokens, feature }, onMod
     "\n\nReturn ONLY a single JSON object matching this JSON Schema. No prose, no markdown fences:\n" +
     JSON.stringify(schema);
 
-  // Busy/overloaded servers (HTTP 500, 502, 503, 504, 529) often answer a
-  // few seconds later, so such failures are retried twice before giving up.
-  let text;
+  // v46: an answer that cannot be read is asked for once more, with more room
+  // when it was cut off at its length limit.
+  let room = roomFor(model, maxTokens || 8000);
+  let why = "";
+  for (let round = 1; round <= 2; round++) {
+    const { text, cut } = await request(r, { system: systemWithJson, user, schema, maxTokens: room, feature }, onModel);
+    try {
+      const { data, mended } = readAnswer(text, schema);
+      if (mended) logger.info("ai", "The answer was not quite valid JSON. The app could read it all the same.");
+      return data;
+    } catch (err) {
+      why = cut ? "The AI's answer was too long and was cut off." : "The AI's answer could not be read.";
+      const again = round === 1;
+      logger[again ? "warn" : "error"](
+        "ai",
+        (cut
+          ? `The answer was cut off at its length limit (${room} tokens, the model's own thinking included).`
+          : `${model} answered, but the answer was not valid JSON — cannot use it.`) + (again ? " Asking once more…" : ""),
+        `${err.message}\nThe beginning and the end of what the model actually returned:\n${String(text).slice(0, 700)}\n[…]\n${String(text).slice(-700)}`
+      );
+      if (cut) room = Math.min(MOST_ROOM, room * 2);
+    }
+  }
+  if (r.isAccount) throw new Error(`${why} Please try again.`);
+  throw new Error(`${why} Please try again, or choose a stronger model in Settings. (${provider.label}, ${model})`);
+}
+
+// Newer models think before they answer, and their thinking counts as part of
+// the answer's length. They get room for it; only what is used is paid for.
+const MOST_ROOM = 16000; // (the server allows no more)
+const THINKS = /claude-(?:[a-z]+-)?(?:[5-9]|\d\d)|claude-(?:opus|sonnet)-4-[6-9]|gpt-[5-9]|(?:^|\/)o\d|gemini-(?:2\.5|[3-9])|deepseek-(?:r|v[4-9])|grok-[4-9]|qwen-?[3-9]|glm-[5-9]|reason|think/i;
+const roomFor = (model, tokens) => (THINKS.test(model || "") ? Math.max(tokens, Math.min(MOST_ROOM, tokens + 6000)) : tokens);
+
+// One request. Busy/overloaded servers (HTTP 500, 502, 503, 504, 529) often answer
+// a few seconds later, so such failures are retried twice before giving up.
+async function request(r, { system, user, schema, maxTokens, feature }, onModel) {
+  const { provider, driver, apiKey, baseURL, headers, model } = r;
   const waits = [3000, 8000];
   for (let attempt = 0; ; attempt++) {
     try {
-      text = await driver.chatJson({
+      return await driver.chatJson({
         apiKey,
         baseURL,
         headers,
         model,
-        system: systemWithJson,
+        system,
         user,
         schema,
         maxTokens,
@@ -312,7 +346,6 @@ async function callJsonInner({ system, user, schema, maxTokens, feature }, onMod
           onModel(real);
         },
       });
-      break;
     } catch (err) {
       const status = Number(err && (err.status || err.httpStatus));
       if ([500, 502, 503, 504, 529].includes(status) && attempt < waits.length) {
@@ -324,36 +357,6 @@ async function callJsonInner({ system, user, schema, maxTokens, feature }, onMod
       // Without an HTTP status there was no answer at all: no connection.
       throw Object.assign(new Error(friendlyError(r, err)), { offline: !status });
     }
-  }
-
-  try {
-    return parseJson(text);
-  } catch (err) {
-    logger.error(
-      "ai",
-      `${model} answered, but the answer was not valid JSON — cannot use it.`,
-      "First 1500 characters of what the model actually returned:\n" + String(text).slice(0, 1500)
-    );
-    if (r.isAccount) throw new Error("The AI's answer could not be read. Please try again.");
-    throw new Error(
-      `${provider.label} (${model}) returned a response that wasn't valid JSON. ` +
-        `Smaller models often struggle with structured output — try a stronger model in Settings.`
-    );
-  }
-}
-
-// Models sometimes wrap JSON in prose or markdown fences; recover the object.
-function parseJson(text) {
-  const trimmed = String(text).trim();
-  try {
-    return JSON.parse(trimmed);
-  } catch (e) {
-    const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
-    if (fenced) return JSON.parse(fenced[1].trim());
-    const first = trimmed.indexOf("{");
-    const last = trimmed.lastIndexOf("}");
-    if (first !== -1 && last > first) return JSON.parse(trimmed.slice(first, last + 1));
-    throw e;
   }
 }
 
@@ -482,7 +485,49 @@ const SHEET_SCHEMA = {
   additionalProperties: false,
 };
 
+// v46: a few words per request. A long answer takes minutes, and one fault in it
+// would cost all the words. What has arrived is kept until the whole sheet is there,
+// so after a failure only the missing words are asked for.
+const WORDS_AT_ONCE = 4;
+const arrived = new Map(); // word and its sentence -> entry
+const lower = (w) => String(w || "").toLowerCase().trim();
+
 async function generateStudySheet(words, learnerContext, contexts) {
+  const id = (w) => JSON.stringify([require("./lang").active(), w, (contexts || {})[w] || ""]);
+  const missing = () => words.filter((w) => !arrived.has(id(w)));
+  const model = getConfig().modelId;
+  for (let round = 1; round <= 2 && missing().length; round++) {
+    const left = missing();
+    const parts = Math.ceil(left.length / WORDS_AT_ONCE);
+    const groups = Array.from({ length: parts }, (_, k) => left.filter((_w, i) => i % parts === k));
+    let failed = null;
+    const next = async () => {
+      for (let g = groups.shift(); g; g = groups.shift()) {
+        try {
+          const entries = (await sheetFor(g, words, learnerContext, contexts)).filter((e) => e && e.word);
+          const rest = entries.filter((e) => !g.some((w) => lower(w) === lower(e.word)));
+          for (const w of g) {
+            // (a model may write "suburb" for "suburbs": then the order decides)
+            const e = entries.find((x) => lower(x.word) === lower(w)) || (entries.length === g.length && rest.length === 1 ? rest[0] : null);
+            if (e) arrived.set(id(w), { ...e, word: w });
+          }
+          if (parts > 1) logger.info("sheet", `${words.length - missing().length} of ${words.length} words are ready.`);
+        } catch (e) {
+          failed = failed || e;
+        }
+      }
+    };
+    await Promise.all([next(), next()]);
+    if (failed && (round === 2 || failed.offline || missing().length === words.length)) throw failed;
+  }
+  const none = missing();
+  if (none.length) throw new Error(`${model} left out ${none.length === 1 ? `"${none[0]}"` : `${none.length} words`}. Please try again.`);
+  const entries = words.map((w) => arrived.get(id(w)));
+  words.forEach((w) => arrived.delete(id(w)));
+  return entries;
+}
+
+async function sheetFor(words, all, learnerContext, contexts) {
   // The sentence where the student met each word (when known): the sheet must
   // teach THAT sense first and use the student's sentence as its first example.
   const met = (contexts || {});
@@ -495,6 +540,7 @@ async function generateStudySheet(words, learnerContext, contexts) {
     user:
       (learnerContext ? learnerContext + "\n\n" : "") +
       `Create a study sheet for these words: ${words.join(", ")}` +
+      (all.length > words.length ? `\n(Words of the same session that are explained separately: ${all.filter((w) => !words.includes(w)).join(", ")}.)` : "") +
       (metLines.length
         ? `\n\nTHE STUDENT MET THESE WORDS IN THESE SENTENCES. For each one, the FIRST main meaning must be the sense used in the ` +
           `student's sentence, and its example must be the student's sentence exactly as given (other meanings and examples may follow):\n` +
@@ -673,7 +719,7 @@ async function chatInner({ contextText, learnerContext, history, userMessage }, 
 
   try {
     if (provider.kind === "anthropic") {
-      return await driver.chatText({ apiKey, baseURL, headers, model, system, messages: convo });
+      return await driver.chatText({ apiKey, baseURL, headers, model, system, messages: convo, maxTokens: roomFor(model, 1500) });
     }
     // OpenAI-compatible: system goes in as the first message.
     return await driver.chatText({
@@ -682,6 +728,7 @@ async function chatInner({ contextText, learnerContext, history, userMessage }, 
       headers,
       model,
       messages: [{ role: "system", content: system }, ...convo],
+      maxTokens: roomFor(model, 1500),
     });
   } catch (err) {
     if (r.isAccount && err && err.status === 409) account.forgetAiConfig();
