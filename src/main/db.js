@@ -8,11 +8,22 @@ let db;
 // change. Only writes made after watchWrites() count (not the app's own
 // start-up checks).
 let onWrite = null;
+let quiet = false;
 function watchWrites(cb) {
   onWrite = cb;
 }
+/** Values that every device works out for itself (scores that fall with time). */
+function quietly(fn) {
+  const was = quiet;
+  quiet = true;
+  try {
+    return fn();
+  } finally {
+    quiet = was;
+  }
+}
 function noteWrite(sql) {
-  if (onWrite && !/^\s*(SELECT|PRAGMA|BEGIN|COMMIT|END|ROLLBACK|SAVEPOINT|RELEASE|VACUUM)\b/i.test(sql)) {
+  if (onWrite && !quiet && !/^\s*(SELECT|PRAGMA|BEGIN|COMMIT|END|ROLLBACK|SAVEPOINT|RELEASE|VACUUM|CREATE)\b/i.test(sql)) {
     try {
       onWrite();
     } catch (e) {
@@ -298,6 +309,7 @@ function init() {
     }
   }
 
+  require("./merge").track(db);
   return db;
 }
 
@@ -1102,6 +1114,7 @@ function close() {
 module.exports = {
   init,
   watchWrites,
+  quietly,
   vacuumInto,
   close,
   createSession,

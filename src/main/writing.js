@@ -258,6 +258,7 @@ function h() {
         created_at TEXT NOT NULL
       );
     `);
+    require("./merge").track(d);
     ready = d;
   }
   return d;

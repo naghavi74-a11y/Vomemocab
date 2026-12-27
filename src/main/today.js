@@ -733,6 +733,9 @@ function saveSession(s) {
   db.setSetting(KEY_OF[s.kind], JSON.stringify(s));
 }
 
+/** The saved practice was changed from outside (v43: by another device). */
+const reload = () => (sessions = { daily: null, extra: null, loaded: false });
+
 const idsOf = (it) => (it.type === "write_text" ? it.words.map((w) => w.id) : it.wordId != null ? [it.wordId] : []);
 
 function publicItem(it) {
@@ -2009,6 +2012,7 @@ function dropWords(wordIds) {
 module.exports = {
   IDK,
   dropWords,
+  reload,
   report,
   getSettings,
   setSettings,

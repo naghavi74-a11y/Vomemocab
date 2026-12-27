@@ -142,4 +142,86 @@ function restore(text) {
   return { ok: true };
 }
 
-module.exports = { collect, make, fileName, inspect, restore };
+/** All learning data off this device (another account starts here). */
+function clear() {
+  db.close();
+  for (const code of Object.keys(lang.PROFILES)) {
+    const f = lang.dbFile(code);
+    for (const x of [f, f + "-wal", f + "-shm"]) {
+      try {
+        fs.unlinkSync(x);
+      } catch (e) {
+        /* not there */
+      }
+    }
+  }
+}
+
+/**
+ * v43: brings another device's copy into the data that is in use here, language
+ * by language (merge.js). base: the files both had last, or null.
+ */
+function mergeIn(theirs, base, { since } = {}) {
+  const { merge } = require("./merge");
+  const memory = require("./memory");
+  const out = { changed: false, ahead: false, replaced: [] };
+  const tmp = [];
+  const openCopy = (b64) => {
+    if (!b64) return null;
+    const f = path.join(dataDir(), `merge-${Date.now()}-${tmp.length}.tmp.db`);
+    fs.writeFileSync(f, Buffer.from(b64, "base64"));
+    tmp.push(f);
+    return new DatabaseSync(f);
+  };
+  // This device's other languages are opened only for the merge.
+  if (lang.alsoLearning((theirs.languages || {}).learning)) out.changed = true;
+  if (lang.learning().some((c) => !((theirs.languages || {}).learning || []).includes(c))) out.ahead = true;
+  try {
+    for (const code of Object.keys(lang.PROFILES)) {
+      const file = lang.dbFile(code);
+      const name = path.basename(file);
+      const here = fs.existsSync(file);
+      if (!theirs.files[name]) {
+        if (here) out.ahead = true;
+        continue;
+      }
+      if (!here) {
+        fs.writeFileSync(file, Buffer.from(theirs.files[name], "base64"));
+        out.changed = true;
+        continue;
+      }
+      const inUse = code === lang.active();
+      const d = inUse ? db.handle() : new DatabaseSync(file);
+      const t = openCopy(theirs.files[name]);
+      const b = openCopy(base && base[name]);
+      try {
+        const r = merge(d, t, b, { since });
+        out.changed = out.changed || r.changed;
+        out.ahead = out.ahead || r.ahead;
+        if (inUse) {
+          out.replaced = r.replaced;
+          r.words.forEach((id) => memory.recomputeWord(id));
+        } else if (r.words.length) {
+          // Worked out when this language is opened (memory.catchUp).
+          d.prepare(`INSERT INTO settings (key, value) VALUES ('recompute_words', '1') ON CONFLICT(key) DO UPDATE SET value = '1'`).run();
+        }
+      } finally {
+        t.close();
+        if (b) b.close();
+        if (!inUse) d.close();
+      }
+    }
+  } finally {
+    for (const f of tmp)
+      for (const x of [f, f + "-wal", f + "-shm"]) {
+        try {
+          fs.unlinkSync(x);
+        } catch (e) {
+          /* not made */
+        }
+      }
+  }
+  return out;
+}
+
+module.exports = { collect, make, fileName, inspect, restore, clear, mergeIn };

@@ -108,6 +108,7 @@ function h() {
     // v39: which checked text the entry is from, and where in it.
     if (!cols.includes("text_id")) d.exec("ALTER TABLE found_mistakes ADD COLUMN text_id INTEGER");
     if (!cols.includes("start")) d.exec("ALTER TABLE found_mistakes ADD COLUMN start INTEGER");
+    require("./merge").track(d);
     ready = d;
   }
   return d;

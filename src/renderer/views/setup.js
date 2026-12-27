@@ -58,13 +58,13 @@ window.Views.setup = {
   },
 };
 
-// v32: when the learning data last reached the account.
+// v32: when this device was last in step with the account.
 function syncLine(ctx, a) {
-  if (a.syncing) return `<span class="spinner"></span> Saving to your account…`;
+  if (a.syncing) return `<span class="spinner"></span> Syncing…`;
   if (a.syncError) return ctx.esc(a.syncError);
-  if (!a.lastSync) return "Not saved to your account yet.";
+  if (!a.lastSync) return "Not synced yet.";
   const mins = Math.round((Date.now() - new Date(a.lastSync).getTime()) / 60000);
-  return mins < 1 ? "Saved to your account just now." : mins < 60 ? `Saved to your account ${mins} min ago.` : `Saved to your account ${ctx.formatDate(a.lastSync)}.`;
+  return mins < 1 ? "Synced just now." : mins < 60 ? `Synced ${mins} min ago.` : `Synced ${ctx.formatDate(a.lastSync)}.`;
 }
 
 // v34: Free or Pro, and how much of today's AI is used.
@@ -96,7 +96,7 @@ function accountCardHtml(ctx, state) {
       <p class="muted" id="acc-sync" style="margin-top:4px;">${syncLine(ctx, a)}</p>
       <div id="acc-plan">${planHtml(ctx, a)}</div>
       <div class="btn-row" style="margin-top:12px;">
-        <button class="secondary" id="btn-acc-sync">Save now</button>
+        <button class="secondary" id="btn-acc-sync">Sync now</button>
         <button class="secondary" id="btn-acc-out">Log out</button>
       </div>
     </div>`;

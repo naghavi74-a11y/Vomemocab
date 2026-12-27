@@ -782,7 +782,7 @@ function progressHtml(sess) {
   const label = extra ? "Extra round" : `Part ${sess.part + 1} of ${sess.parts.length}: ${PART[part.key].title}`;
   return `
     <div class="today-bar">
-      <button class="link-btn today-leave" id="btn-leave" data-sfx="pause"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M15 5 L8 12 L15 19" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>End for now</button>
+      <button class="link-btn today-leave" id="btn-leave" data-sfx="pause"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M15 5 L8 12 L15 19" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg><span>End for now</span></button>
       <div class="today-mid">
         <span class="today-part">${label}</span>
         <div class="seg-bar${pl.phase === "fix" ? " fixing" : ""}" role="progressbar" aria-valuemin="0" aria-valuemax="${total}" aria-valuenow="${pl.done}" aria-label="${count}">${Array.from(
@@ -1227,7 +1227,7 @@ function renderSession(view, sess) {
   container.innerHTML = `
     <div class="today-session">
       ${progressHtml(sess)}
-      <div class="card today-card tq-${SKILL_OF_TYPE[it.type] || "meaning"}" id="today-card">
+      <div class="card today-card tq-${SKILL_OF_TYPE[it.type] || "meaning"} t-${it.type}" id="today-card">
         <div id="today-item">${itemHtml(it, ctx)}</div>
         <div id="today-fb"></div>
         <div id="today-err"></div>
@@ -1352,6 +1352,7 @@ function renderSession(view, sess) {
 
   const showFeedback = (fb) => {
     showingFeedback = true;
+    container.querySelector("#today-card").classList.add("is-answered");
     // Lock the answer, but keep the Play button: you can listen again after
     // seeing the answer.
     itemEl.querySelectorAll("input, textarea, button").forEach((el) => {
@@ -1408,7 +1409,8 @@ function renderSession(view, sess) {
     const fb = (r.result) || (r.session && r.session.item && r.session.item.feedback);
     if (fb) {
       showFeedback(fb);
-      if (window.Motion) window.Motion.expand(fbEl, true); // the answer opens below the question
+      // The answer opens below the question (on the phone it has its own place, web.css).
+      if (window.Motion && !(window.api.isWeb && matchMedia("(max-width: 760px)").matches)) window.Motion.expand(fbEl, true);
       answerSound(view, it, fb);
     }
   };

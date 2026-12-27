@@ -36,7 +36,15 @@ jobs:
       # Questions stay with the meaning studied; reported ones don't count.
       - run: node test/meaning.cjs
         working-directory: web
+      # Two devices of one account: nothing is lost, nobody is asked.
+      - run: node test/merge.cjs
+        working-directory: web
+      - run: node test/sync.cjs dist
+        working-directory: web
       - run: node test/taps.cjs dist
+        working-directory: web
+      # Every question page fits the phone, with its buttons under the thumb.
+      - run: node test/phone.cjs dist
         working-directory: web
       # Reports arrive, and the mascot follows the AI that works.
       - run: node test/reports.cjs dist

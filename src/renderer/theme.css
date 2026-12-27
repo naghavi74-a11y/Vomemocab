@@ -862,6 +862,7 @@ button.ex-go { width: 100%; justify-content: center; text-align: center; padding
 .fx-q-top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .fx-progress { font-family: var(--pixel, var(--sans)); color: var(--text-faint); font-size: 13px; }
 .fx-quit { margin-left: auto; font-size: 12.5px !important; }
+.fx-x { display: none; }
 .fx-bar { height: 8px; background: #E3E9F0; margin: 10px 0 18px; }
 .fx-bar i { display: block; height: 100%; background: var(--d3); }
 .fx-kind { font-family: var(--pixel, var(--sans)); font-size: 14px; color: var(--ink); }

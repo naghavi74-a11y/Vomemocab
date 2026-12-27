@@ -1,15 +1,15 @@
 // v32: keeps the user's learning data in their Vomemocab account, so every
 // device they log in on has the same words, sessions, exams and progress.
+// v43: by itself, without questions and without a restart.
 //
-// The whole learning data (the same thing as a backup file) is uploaded a few
-// seconds after each change, as one private file in the user's own folder on
-// the server, with a small "meta" file that counts versions (rev).
+// The whole learning data (the same thing as a backup file) is one private file
+// in the user's own folder on the server, with a small "meta" file that counts
+// versions (rev). A device is in step when it has seen that version (rev and
+// hash). Whenever it is not, the account's copy is merged into the data here
+// (merge.js); what the account does not have yet is uploaded.
 //
-// At start, and from time to time:
-//   - the account has a newer version and nothing here is unsaved → load it
-//     (the app restarts with it);
-//   - both changed → the user chooses which copy to keep;
-//   - only this device changed → upload.
+// When: at the start, when the app comes to the front or gets a connection,
+// once a minute while it is on the screen, and a few seconds after a change.
 
 const fs = require("fs");
 const path = require("path");
@@ -20,15 +20,17 @@ const backup = require("./backup");
 const db = require("./db");
 const logger = require("./logger");
 
-let ask = null; // ({title, message, detail, buttons}) => Promise<index>
 let restart = null;
 let onStatus = null;
+let onData = null; // ({ replaced }) => … after something new came in
+let visible = () => true;
 let pushTimer = null;
 let checkTimer = null;
 let busy = false;
-let askedFor = 0; // a newer account version already offered (not again until a newer one)
-let postponed = false; // "Decide later": no more questions or uploads until the next start or "Save now"
-let asking = false;
+let applying = false; // our own writes while the account's copy is taken in
+let writes = 0;
+let rounds = 0; // uploads that no change of the user's caused
+let running = Promise.resolve();
 
 // ---- hashing (to skip uploads that change nothing) ----
 function hashOf(files) {
@@ -101,35 +103,198 @@ const localWordCount = () => {
 };
 const localHasWords = () => localWordCount() > 0;
 
+// ---- the copy that this device and the account had last (merge.js needs it) ----
+// { user, files, hash, past, prev }. "past": the versions it was made from, newest
+// first. "prev": the copy before it, for the case that another device saved in the
+// same moment, on top of that older one.
+const PAST = 40;
+const BASE = () => path.join(app.getPath("userData"), "sync-base.json");
+function readBase() {
+  try {
+    const b = JSON.parse(fs.readFileSync(BASE(), "utf8"));
+    if (!b || b.user !== account.userId() || !b.files) return null;
+    if (!b.hash) b.hash = hashOf(b.files);
+    return b;
+  } catch (e) {
+    return null;
+  }
+}
+function saveBase(files, past, name) {
+  try {
+    const old = readBase();
+    const hash = name || hashOf(files);
+    const prev = !old ? null : old.hash === hash ? old.prev : { files: old.files, hash: old.hash, past: old.past };
+    fs.writeFileSync(BASE(), JSON.stringify({ user: account.userId(), files, hash, past: past || [], prev: prev || null }));
+  } catch (e) {
+    logger.warn("sync", `The common copy could not be kept: ${e.message}`);
+  }
+}
+/** The copy that both have in common with this one of the account, or null. */
+function commonCopy(hash, past) {
+  const b = readBase();
+  if (!b || !past) return b; // (saved by an older version of the app)
+  return [b, b.prev].find((x) => x && (x.hash === hash || past.includes(x.hash))) || null;
+}
+const inStep = (meta) => {
+  const s = account.state();
+  return meta.rev === (s.lastRev || 0) && meta.hash === s.lastHash;
+};
+
 // ---- upload ----
-async function push({ force } = {}) {
-  if (!account.isSignedIn() || busy) return { ok: false };
+/** Returns true when the account now has exactly this device's data. */
+async function send(meta) {
+  const at = writes;
+  const { created, ...snap } = backup.collect();
+  const h = hashOf(snap.files);
+  const kept = { dirty: false, lastHash: h };
+  if (meta && h === meta.hash) {
+    account.update({ ...kept, lastRev: meta.rev });
+    return true;
+  }
+  const s = account.state();
+  const rev = (meta ? meta.rev : 0) + 1;
+  const base = readBase();
+  const past = base ? [base.hash, ...(base.past || [])].slice(0, PAST) : [];
+  await storage("POST", "backup.json", JSON.stringify({ ...snap, created, past }));
+  // Another device saved in the meantime: its part comes in first.
+  const now = await getMeta();
+  if ((now && now.hash) !== (meta && meta.hash)) return false;
+  await storage("POST", "meta.json", JSON.stringify({ rev, hash: h, words: localWordCount(), device: s.deviceId, updatedAt: new Date().toISOString() }));
+  const after = await getMeta();
+  if (after && after.hash !== h) return false;
+  account.update({ ...kept, lastRev: rev, dirty: writes !== at });
+  saveBase(snap.files, past);
+  logger.ok("sync", `Saved to your account (version ${rev}).`);
+  return true;
+}
+
+// ---- download ----
+/**
+ * The account's copy. "whole": it belongs to its meta file. If not, two devices
+ * saved in the same moment: the copy itself is good, but the account needs a new
+ * one with the data of both.
+ */
+async function fetchCopy(meta) {
+  for (let i = 0; ; i++) {
+    const text = await storage("GET", "backup.json");
+    if (!text) throw new Error("The account's copy is missing.");
+    const theirs = backup.inspect(text);
+    if (!theirs.ok) throw new Error(theirs.error || "The account's copy could not be loaded.");
+    const files = theirs.backup.files;
+    const copy = { text, backup: theirs.backup, files, hash: hashOf(files), past: Array.isArray(theirs.backup.past) ? theirs.backup.past : null, meta };
+    copy.whole = !meta.hash || copy.hash === meta.hash;
+    if (copy.whole || i === 1) return copy;
+    // Perhaps the other device is just between its two files.
+    await new Promise((r) => setTimeout(r, 1200));
+    meta = (await getMeta()) || meta;
+  }
+}
+/** Bring what another device saved into the data here. */
+async function takeIn(seen) {
+  const copy = await fetchCopy(seen);
+  const meta = copy.meta;
+  const st = account.state();
+  keepCopy(st.dirty);
+  const base = commonCopy(copy.hash, copy.past);
+  let r;
+  applying = true;
+  try {
+    r = backup.mergeIn(copy.backup, base && base.files, { since: base || !copy.past ? st.lastSync || "" : "" });
+  } finally {
+    applying = false;
+  }
+  saveBase(copy.files, copy.past || []);
+  account.update({ lastRev: meta.rev, lastHash: meta.hash || null, dirty: r.ahead || !copy.whole });
+  if (r.ahead || !copy.whole) rounds++;
+  if (r.changed) {
+    logger.ok("sync", `Your data from another device came in (version ${meta.rev}).`);
+    if (onData) onData({ replaced: r.replaced });
+  }
+  return meta;
+}
+
+// On the PC, the last state before a merge stays as a normal backup file.
+function keepCopy(changed) {
+  if (process.platform === "web" || !changed || !localHasWords()) return;
+  try {
+    fs.writeFileSync(path.join(app.getPath("userData"), "before-sync-backup.json"), backup.make());
+  } catch (e) {
+    logger.warn("sync", `The copy before syncing could not be kept: ${e.message}`);
+  }
+}
+
+/** A device without data (or with another account's) gets the account's copy as it is. */
+async function replaceAll(seen) {
+  const copy = await fetchCopy(seen);
+  const meta = copy.meta;
+  const r = backup.restore(copy.text);
+  if (!r.ok) throw new Error(r.error || "The account's copy could not be loaded.");
+  saveBase(copy.files, copy.past || []);
+  account.update({ lastRev: meta.rev, lastHash: meta.hash || null, dirty: !copy.whole, lastSync: new Date().toISOString(), syncError: null, otherAccountData: false, otherUser: null });
+  logger.ok("sync", `Loaded your account's learning data (version ${meta.rev}); restarting.`);
+  startAgain();
+}
+function startAgain() {
+  if (restart) setTimeout(restart, 300);
+}
+
+// Another account was used on this device before. Each account sees only its own
+// words. What the other one had not saved yet waits here for its next login.
+const LEFT = (user) => path.join(app.getPath("userData"), `unsaved-${String(user).replace(/[^\w-]/g, "")}.json`);
+async function changeAccount(meta) {
+  const st = account.state();
+  if (st.otherUser && st.otherDirty && localHasWords()) fs.writeFileSync(LEFT(st.otherUser), backup.make());
+  if (meta) return replaceAll(meta);
+  backup.clear();
+  account.update({ lastRev: 0, lastHash: null, dirty: false, otherAccountData: false, otherUser: null });
+  logger.info("sync", "A new account starts without words; restarting.");
+  startAgain();
+}
+function takeLeft() {
+  const f = LEFT(account.userId());
+  if (!fs.existsSync(f)) return;
+  const left = backup.inspect(fs.readFileSync(f, "utf8"));
+  applying = true;
+  try {
+    if (left.ok && backup.mergeIn(left.backup, null, {}).changed) {
+      account.update({ dirty: true });
+      if (onData) onData({ replaced: [] });
+    }
+  } finally {
+    applying = false;
+  }
+  fs.unlinkSync(f);
+}
+
+// ---- one round: take in what is new, then upload what is new here ----
+async function round() {
+  if (!account.isSignedIn()) return { ok: false };
   busy = true;
   status();
   try {
-    const snap = backup.collect();
-    const h = hashOf(snap.files);
-    const s = account.state();
-    if (!force && !s.dirty && h === s.lastHash) {
-      account.update({ lastSync: new Date().toISOString(), syncError: null });
-      return { ok: true, unchanged: true };
+    let meta = await getMeta();
+    if (account.state().otherAccountData) {
+      await changeAccount(meta);
+      return { ok: true };
     }
-    const meta = await getMeta();
-    // Another device saved in between, or this device was emptied while the
-    // account still has words: never overwrite the account without asking.
-    if (!force && meta && (meta.rev !== (s.lastRev || 0) || (meta.words > 0 && !localHasWords()))) {
-      busy = false;
-      return resolveBoth(meta);
+    if (meta && !account.state().lastRev && !localHasWords()) {
+      await replaceAll(meta);
+      return { ok: true };
     }
-    const rev = (meta ? meta.rev : 0) + 1;
-    await storage("POST", "backup.json", JSON.stringify(snap));
-    await storage("POST", "meta.json", JSON.stringify({ rev, hash: h, words: localWordCount(), device: s.deviceId, updatedAt: new Date().toISOString() }));
-    account.update({ lastRev: rev, lastHash: h, dirty: false, lastSync: new Date().toISOString(), syncError: null, otherAccountData: false });
-    logger.ok("sync", `Saved to your account (version ${rev}).`);
-    return { ok: true, rev };
+    for (let i = 0; i < 4; i++) {
+      if (meta && !inStep(meta)) meta = await takeIn(meta);
+      takeLeft();
+      const st = account.state();
+      if (meta && !st.dirty && !fs.existsSync(BASE())) saveBase(backup.collect().files, [], meta.hash);
+      if (meta && (!st.dirty || rounds > 4)) break;
+      if (await send(meta)) break;
+      meta = await getMeta();
+    }
+    account.update({ lastSync: account.state().dirty ? account.state().lastSync || null : new Date().toISOString(), syncError: null });
+    return { ok: true };
   } catch (e) {
     account.update({ syncError: e.offline ? "Offline — changes are saved here and will go to your account later." : e.message });
-    if (!e.offline) logger.warn("sync", `Saving to your account failed: ${e.message}`);
+    if (!e.offline) logger.warn("sync", `Syncing with your account failed: ${e.message}`);
     return { ok: false, error: e.message };
   } finally {
     busy = false;
@@ -137,159 +302,66 @@ async function push({ force } = {}) {
   }
 }
 
-// ---- download ----
-async function applyRemote(meta) {
-  const text = await storage("GET", "backup.json");
-  if (!text) throw new Error("The account's copy is missing.");
-  const r = backup.restore(text);
-  if (!r.ok) throw new Error(r.error || "The account's copy could not be loaded.");
-  account.update({ lastRev: meta.rev, lastHash: meta.hash || null, dirty: false, lastSync: new Date().toISOString(), syncError: null, otherAccountData: false, justLoaded: true });
-  logger.ok("sync", `Loaded your account's learning data (version ${meta.rev}); restarting.`);
-  if (restart) setTimeout(restart, 300);
-  return { ok: true, restarting: true };
-}
-
-// Both this device and the account changed: the user decides. Closing the
-// question changes nothing.
-async function resolveBoth(meta) {
-  if (!ask || asking || postponed) return { ok: false, conflict: true };
-  asking = true;
-  let i;
-  try {
-    const when = meta.updatedAt ? new Date(meta.updatedAt).toLocaleString() : "";
-    i = await ask({
-      type: "question",
-      title: "Which copy should be kept?",
-      message: "Your account has learning data from another device, and this device has changes that aren't in your account.",
-      detail: `The account's copy is from ${when}. The copy you don't keep is replaced.`,
-      buttons: ["Use the account's copy", "Keep this device's copy", "Decide later"],
-      defaultId: 2,
-      cancelId: 2,
+/** One round after the other, never two at once. */
+let waitingRound = null;
+function sync() {
+  if (!waitingRound) {
+    waitingRound = running.then(() => {
+      waitingRound = null;
+      return round();
     });
-  } finally {
-    asking = false;
+    running = waitingRound.catch(() => {});
   }
-  if (i === 1) return push({ force: true });
-  if (i === 0) {
-    // On the PC, the replaced copy is kept as a normal backup file.
-    if (process.platform !== "web" && localHasWords()) {
-      try {
-        const f = path.join(app.getPath("userData"), "before-sync-backup.json");
-        fs.writeFileSync(f, backup.make());
-        logger.info("sync", `This device's copy was kept as a backup file: ${f}`);
-      } catch (e) {
-        logger.warn("sync", `The replaced copy could not be kept as a backup: ${e.message}`);
-      }
-    }
-    return applyRemote(meta);
-  }
-  postponed = true;
-  account.update({ syncError: "Not saved to your account yet: press Save now to choose which copy to keep." });
-  return { ok: false, conflict: true };
+  return waitingRound;
 }
-
-// This device still has the words of the account that was logged in before.
-async function resolveOtherAccount() {
-  if (!ask || asking) return { ok: false };
-  asking = true;
-  let i;
-  try {
-    i = await ask({
-      type: "question",
-      title: "Whose words are these?",
-      message: "This device has learning data that was used with another account.",
-      detail: "Add it to this account only if it is yours.",
-      buttons: ["Add it to this account", "Log out"],
-      defaultId: 1,
-      cancelId: 1,
-    });
-  } finally {
-    asking = false;
-  }
-  if (i === 0) return push({ force: true });
-  await account.signOut();
-  return { ok: false };
-}
-
-/** Compare this device with the account and do what is needed. */
-async function check({ atStart, manual } = {}) {
-  if (!account.isSignedIn()) return status();
-  if (manual) {
-    postponed = false;
-    askedFor = 0;
-  }
-  try {
-    const s = account.state();
-    if (s.justLoaded) {
-      // Just restarted with the account's copy: this is the synced state now.
-      account.update({ justLoaded: false, dirty: false, lastHash: hashOf(backup.collect().files) });
-    }
-    const meta = await getMeta();
-    const st = account.state();
-    if (!meta) {
-      // A new account: this device's data becomes the account's.
-      if (st.otherAccountData && localHasWords()) await resolveOtherAccount();
-      else await push({ force: true });
-    } else if (meta.rev > (st.lastRev || 0)) {
-      if (!st.lastRev && !localHasWords()) await applyRemote(meta);
-      else if (!st.dirty && !st.otherAccountData && st.lastRev) {
-        if (atStart) await applyRemote(meta);
-        else if (askedFor < meta.rev && ask) {
-          askedFor = meta.rev;
-          const i = await ask({
-            type: "info",
-            title: "New learning data",
-            message: "Your words were changed on another device.",
-            detail: "Load them now? The app restarts.",
-            buttons: ["Load now", "Later"],
-            defaultId: 0,
-            cancelId: 1,
-          });
-          if (i === 0) await applyRemote(meta);
-        }
-      } else await resolveBoth(meta);
-    } else if (st.dirty || manual) await push();
-    else account.update({ lastSync: new Date().toISOString(), syncError: null });
-  } catch (e) {
-    account.update({ syncError: e.offline ? "Offline — changes are saved here and will go to your account later." : e.message });
-  }
+async function check({ manual } = {}) {
+  if (manual) rounds = 0;
+  await sync();
   return status();
 }
 
 function markDirty() {
-  const s = account.state();
-  if (!account.isSignedIn()) return;
-  if (!s.dirty) account.update({ dirty: true });
+  if (applying || !account.isSignedIn()) return;
+  writes++;
+  rounds = 0;
+  if (!account.state().dirty) account.update({ dirty: true });
   clearTimeout(pushTimer);
-  if (postponed) return;
-  pushTimer = setTimeout(() => push(), 4000);
+  pushTimer = setTimeout(sync, 4000);
 }
 
 /** Called once the database is open. */
 function start(opts) {
-  ask = opts.ask;
   restart = opts.restart;
   onStatus = opts.onStatus;
+  onData = opts.onData;
+  if (opts.visible) visible = opts.visible;
   db.watchWrites(markDirty);
   if (!account.available()) return;
-  check({ atStart: true });
-  // The phone app: save to the account when it goes to the background, look
-  // for changes from other devices when it comes back.
+  sync();
+  let last = Date.now();
+  const front = () => {
+    if (!visible() || Date.now() - last < 5000) return;
+    last = Date.now();
+    sync();
+  };
   if (typeof document !== "undefined") {
-    document.addEventListener("visibilitychange", () => {
-      if (document.visibilityState === "hidden") flush(3000);
-      else check();
-    });
+    document.addEventListener("visibilitychange", () => (document.visibilityState === "hidden" ? flush(3000) : front()));
+    addEventListener("pageshow", front);
+    addEventListener("online", () => sync());
   }
+  app.on("browser-window-focus", front);
   clearInterval(checkTimer);
-  checkTimer = setInterval(() => check(), 2 * 60 * 1000);
+  checkTimer = setInterval(() => {
+    // (hidden and nothing to upload: it is brought up to date when it is opened)
+    if (visible() || (account.isSignedIn() && account.state().dirty)) sync();
+  }, 60 * 1000);
 }
 
 /** Before the app closes: upload what is not uploaded yet (best effort). */
 async function flush(timeoutMs = 4000) {
   if (!account.isSignedIn() || !account.state().dirty) return;
   clearTimeout(pushTimer);
-  await Promise.race([push(), new Promise((r) => setTimeout(r, timeoutMs))]);
+  await Promise.race([sync(), new Promise((r) => setTimeout(r, timeoutMs))]);
 }
 
-module.exports = { start, check, push, flush, markDirty, hashOf };
+module.exports = { start, check, flush, markDirty, hashOf };

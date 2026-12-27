@@ -213,7 +213,18 @@ function answer(sys, user) {
     got.length = 0;
     await p.evaluate(() => App.navigate("exams"));
     await p.waitForSelector(".question-card [data-report]");
-    for (let i = 0; i < 4; i++) await p.locator(`input[name="q${i}"]`).nth(i < 2 ? 0 : 3).check(); // two right, two wrong
+    // On the phone each question has its own page.
+    const paged = await p.locator(".mp-next").isVisible();
+    const toPage = async (n) => {
+      if (!paged) return;
+      while (await p.locator(".mp-back").isEnabled()) await p.locator(".mp-back").click();
+      for (let i = 0; i < n; i++) await p.locator(".mp-next").click();
+    };
+    for (let i = 0; i < 4; i++) {
+      await toPage(i);
+      await p.locator(`input[name="q${i}"]`).nth(i < 2 ? 0 : 3).check(); // two right, two wrong
+    }
+    await toPage(2);
     const report = async (at) => {
       await p.locator(at).click();
       await p.waitForSelector(".rq-reasons");
@@ -225,6 +236,7 @@ function answer(sys, user) {
     say((await p.locator(".rq-done").count()) === 1 && (await p.locator('input[name="q3"]:checked').count()) === 1, "a question of an open exam is marked as reported, the answers stay");
     await shot("4exam");
     await fits("the exam");
+    await toPage(4);
     await p.click("#btn-finish");
     await p.waitForSelector(".correction-card");
     await p.waitForTimeout(900);

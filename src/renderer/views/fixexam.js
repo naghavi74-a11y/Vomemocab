@@ -145,13 +145,13 @@ window.FixExam = (() => {
     const kind = { correct: "Fix the sentence", choice: "Choose" }[it.type];
     const fb = it.feedback;
     body.innerHTML = `
-      <div class="card fx-q">
+      <div class="card fx-q${fb ? " is-answered" : ""}" data-fit>
         <div class="fx-q-top">
           <span class="fx-progress">Question ${s.pos + 1} of ${s.total}</span>
           <span class="nm-cat">${esc(it.topic)}</span>
           ${it.retry ? `<span class="nm-state due">Again</span>` : ""}
           ${it.ownSentence ? `<span class="nm-state next">Your own sentence</span>` : ""}
-          <button class="link-btn fx-quit" id="fx-quit">Stop this exam</button>
+          <button class="link-btn fx-quit" id="fx-quit"><svg class="fx-x" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 6 L18 18 M18 6 L6 18" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg><span>Stop this exam</span></button>
         </div>
         <div class="fx-bar"><i style="width:${Math.round((s.pos / s.total) * 100)}%"></i></div>
         <div class="fx-kind">${kind}</div>
@@ -192,7 +192,7 @@ window.FixExam = (() => {
         window.Motion.enter(body.querySelector(".fx-q"), 1);
         if (window.Sfx) window.Sfx.play("next");
       }
-      else if (fb && view.fxLast === it.id && !view.fxHadFb) window.Motion.expand(body.querySelector("#fx-fb"));
+      else if (fb && view.fxLast === it.id && !view.fxHadFb) if (!(window.api.isWeb && matchMedia("(max-width: 760px)").matches)) window.Motion.expand(body.querySelector("#fx-fb"));
     }
     view.fxLast = it.id;
     view.fxHadFb = !!fb;

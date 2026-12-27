@@ -335,6 +335,9 @@ let lastRefresh = 0;
  * word from the cached skills (cheap; no replay). Throttled to once a minute.
  */
 function refreshStatuses(force = false) {
+  return db.quietly(() => refreshAll(force));
+}
+function refreshAll(force) {
   const now = Date.now();
   if (!force && now - lastRefresh < 60000) return;
   lastRefresh = now;
@@ -413,7 +416,15 @@ function migrate({ force = false, logger = null } = {}) {
   return { words: words.length, events, estimated };
 }
 
+/** Words that changed on another device while another language was open here. */
+function catchUp() {
+  if (!db.getSetting("recompute_words")) return;
+  for (const w of db.getAllWords()) recomputeWord(w.id);
+  db.handle().prepare(`DELETE FROM settings WHERE key = 'recompute_words'`).run();
+}
+
 module.exports = {
+  catchUp,
   SKILLS,
   SKILL_LABEL,
   STRONG,

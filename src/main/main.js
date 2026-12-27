@@ -771,7 +771,7 @@ function registerIpcHandlers() {
       } else account.aiConfig(true).catch(() => {});
       broadcast("account:status", account.status());
       logShare.send();
-      cloudSync.check({ atStart: false }).catch(() => {});
+      cloudSync.check().catch(() => {});
       return r;
     } catch (e) {
       return { ok: false, error: e.message };
@@ -1602,6 +1602,7 @@ if (!gotLock) {
     logger.setBroadcast(broadcast);
     try {
       memory.migrate({ logger });
+      memory.catchUp();
       memory.refreshStatuses(true);
     } catch (e) {
       logger.error("memory", `Building the memory model failed: ${e.message}`);
@@ -1619,7 +1620,13 @@ if (!gotLock) {
     // v32: keep the learning data in the user's account (once the window can show questions).
     const startSync = () =>
       require("./cloudSync").start({
-        ask: (o) => appDialog(mainWindow, o).then((r) => r.response),
+        visible: () => process.platform === "web" ? document.visibilityState !== "hidden" : !!mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() && !mainWindow.isMinimized(),
+        // Data of another device came in: what is on the screen follows.
+        onData: ({ replaced }) => {
+          today.reload();
+          memory.refreshStatuses(true);
+          broadcast("data:changed", { practice: replaced.some((k) => k === "today_session_v2" || k === "today_extra_v1"), fix: replaced.includes("fix_exam_session_v1") });
+        },
         restart: () => {
           app.relaunch();
           app.exit(0);

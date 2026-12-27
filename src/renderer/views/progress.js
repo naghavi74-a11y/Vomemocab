@@ -193,6 +193,20 @@ async function renderProgress(view) {
       if (!container.querySelector(".check-item")) renderProgress(view);
     })
   );
+  // On the phone: one word on each page (web.js).
+  const words = Array.from(container.querySelectorAll("#check-area .check-item"));
+  if (words.length && window.PhonePages) {
+    const area = container.querySelector("#check-area");
+    window.PhonePages(area, {
+      pages: words,
+      last: area.querySelector(".today-actions"),
+      name: () => "Retention check",
+      done: (i) => !!words[i].querySelector("input").value.trim(),
+      start: view.checkPage,
+      onShow: (i) => (view.checkPage = i),
+      leave: () => ctx.app.navigate("today"),
+    });
+  }
   const submit = container.querySelector("#check-submit");
   if (submit)
     submit.addEventListener("click", async () => {

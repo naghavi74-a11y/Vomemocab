@@ -562,6 +562,25 @@ function renderExamForm(view, exam, gradeError, prefill) {
   view.flushDraft = flushDraft;
   wireReports(view, exam, { taking: true });
 
+  // On the phone: one question on each page (web.js).
+  if (window.PhonePages) {
+    const cards = Array.from(body.querySelectorAll(".question-card"));
+    const names = cards.map((c) => (c.closest(".exam-section") ? c.closest(".exam-section").querySelector("h3").textContent.replace(/^.*?[–-]\s*/, "") : ""));
+    const pager = window.PhonePages(card, {
+      pages: cards,
+      last: body.querySelector(".ex-form-foot"),
+      name: (i) => names[i] || "",
+      done: (i) => cards[i].classList.contains("answered"),
+      start: (view.examPage || {})[exam.id],
+      onShow: (i) => (view.examPage = { [exam.id]: i }),
+      leave: () => {
+        flushDraft();
+        renderHistory(view);
+      },
+    });
+    view.toPage = (el) => pager.show(cards.indexOf(el));
+  }
+
   const doSubmit = async (auto) => {
     view.stopTimer();
     clearTimeout(view.draftTimer);

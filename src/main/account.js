@@ -100,7 +100,7 @@ async function verifyCode(email, code) {
   }
   const before = load().userId;
   keep(j);
-  if (before && before !== state.userId) update({ lastRev: 0, lastHash: null, dirty: true, otherAccountData: true });
+  if (before && before !== state.userId) update({ lastRev: 0, lastHash: null, lastSync: null, dirty: false, otherAccountData: true, otherUser: before, otherDirty: !!state.dirty });
   logger.ok("account", `Logged in as ${state.email}.`);
   return { ok: true, email: state.email };
 }

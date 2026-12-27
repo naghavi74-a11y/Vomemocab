@@ -168,6 +168,7 @@ contextBridge.exposeInMainWorld("api", {
   inboxFillValue: () => ipcRenderer.invoke("inbox:fillValue"),
   onInboxValueStatus: on("inbox:valueStatus"),
   onInboxChanged: on("inbox:changed"),
+  onDataChanged: on("data:changed"),
 
   // pronunciation (offline audio + IPA)
   pronAudio: (payload) => ipcRenderer.invoke("pron:audio", payload),

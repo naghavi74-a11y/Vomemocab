@@ -100,6 +100,17 @@ function setActive(code) {
   save();
 }
 
+/** Languages that are learned on another device too (v43). This device stays on its own. */
+function alsoLearning(codes) {
+  const c = load();
+  const more = (codes || []).filter((x) => PROFILES[x] && !c.learning.includes(x));
+  if (!more.length) return false;
+  c.learning.push(...more);
+  save();
+  return true;
+}
+const learning = () => [...load().learning];
+
 // ---- the app (interface) language: menus, buttons, AI explanations ----
 // Shared by every learning language. v27: English and German.
 const UI_LANGS = {
@@ -293,4 +304,4 @@ function info() {
   };
 }
 
-module.exports = { PROFILES, UI_LANGS, uiLanguage, setUiLanguage, stripPreamble, active, profile, dbFile, list, setActive, isGlobal, getGlobal, setGlobal, adaptText, adaptSystem, adaptSchema, info };
+module.exports = { PROFILES, UI_LANGS, uiLanguage, setUiLanguage, stripPreamble, active, profile, dbFile, list, setActive, alsoLearning, learning, isGlobal, getGlobal, setGlobal, adaptText, adaptSystem, adaptSchema, info };

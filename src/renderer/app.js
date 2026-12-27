@@ -187,6 +187,7 @@ const App = {
     };
     const view = viewMap[this.state.tab];
     if (!view) return;
+    this._touched = false;
 
     const ctx = { app: this, esc, formatDate, statePillLabel };
     const dir = this._enterDir;
@@ -365,6 +366,24 @@ const App = {
             this.state.openTexts = true;
             this.navigate("today");
           });
+      });
+    // v43: what another device saved came in. A page that is being used is not
+    // drawn again under the reader's hands; it is up to date the next time.
+    for (const ev of ["pointerdown", "keydown", "input"]) document.getElementById("view-root").addEventListener(ev, () => (this._touched = true), true);
+    if (window.api.onDataChanged)
+      window.api.onDataChanged(async (p) => {
+        this.state.inboxCount = await window.api.inboxCount();
+        this.renderTabs();
+        const root = document.getElementById("view-root");
+        const tab = this.state.tab;
+        const home = tab === "today" && root.querySelector(".tp-card");
+        const practice = tab === "today" && root.querySelector("#today-card") && p && p.practice; // it went on elsewhere
+        const free = !this._touched && !["today", "settings", "aisetup", "log"].includes(tab);
+        if ((home || practice || free) && !document.querySelector(".app-dialog") && !(window.Tutorial && window.Tutorial.isOpen())) {
+          const y = document.scrollingElement.scrollTop;
+          await this.renderView();
+          document.scrollingElement.scrollTop = y;
+        }
       });
     window.api.onInboxChanged(async () => {
       const before = this.state.inboxCount;
