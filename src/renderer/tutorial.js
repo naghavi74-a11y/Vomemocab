@@ -47,11 +47,14 @@ window.Tutorial = (() => {
       lead: "New words land here first. When you read something and meet a new word, send it to the Inbox.",
       points: [
         e.web
-          ? ["Paste", "Copy a word or a sentence in any app, then tap Paste here."]
+          ? window.__vmAndroid
+            ? ["From any app", "Hold a word and choose Vomemocab in the menu that opens (it may be behind ⋮). The app stays closed. More ways are in Settings."]
+            : ["Paste", "Copy a word or a sentence in any app, then tap Paste here."]
           : [{ keys: e.keys }, e.capture ? "Select a word in any app, like a web page or a PDF, and press these keys." : "Select a word in any app and press these keys. First turn word capture on in Settings."],
         ["A whole sentence", e.web ? "Paste a sentence and tap the word in it. You then learn the meaning you met." : "Send a sentence and click the word in it. You then learn the meaning you met."],
         ["High value", "This tag marks the most useful words, so you can learn them first."],
-        ["Create learning session", "Tick some words and press this. They move to Words and get a study sheet."],
+        ["New session", "Tick some words. They gather in this box, where you can take them out again. Press Create session, and they move to Words and get a study sheet."],
+        ["The pencil", e.web ? "The wrong word? Tap another word in its sentence, or type it." : "The wrong word? Click another word in its sentence, or type it."],
       ],
     }),
 
@@ -59,9 +62,10 @@ window.Tutorial = (() => {
       lead: "This is your word library. Words are kept in sessions: small groups that you learn together.",
       points: [
         ["Add new words", "Write one word per line. After | add the sentence where you met it, and you learn that meaning."],
-        ["Sessions", "Choose one to see its words. If you delete it, its words go back to the Inbox."],
+        ["Sessions", e.web ? "Tap a session: its words open under it. If you delete it, its words go back to the Inbox." : "Click a session to see its words. If you delete it, its words go back to the Inbox."],
+        ["Search", "Finds a word in all sessions."],
         ["The brain", "It shows how long you will remember a word: grey is new, gold is mastered."],
-        [e.web ? "Tap a word" : "Click a word", "See its five skills, listen to it, or move it back to the Inbox."],
+        [e.web ? "Tap a word" : "Click a word", "See its five skills, listen to it, change it, or move it back to the Inbox."],
       ],
     }),
 
@@ -80,11 +84,11 @@ window.Tutorial = (() => {
       lead: "The most important page. Practise here every day: each word comes back just before you forget it.",
       points: [
         ["Four short parts", "Choose, type, listen, use. Any two keep your streak, all four make a full day."],
-        ["A mistake", "The question comes back at the end of the part, with another sentence and more help, until you get it right."],
+        ["A mistake", "The word comes back at the end of the part, and the new question asks for exactly what went wrong, until you get it right."],
         ["I'm guessing", "Press this when you are not sure. The word then comes back sooner."],
         ["Something is wrong", "Press this under a question that is wrong. It no longer counts, and it is sent to be fixed."],
         ["Keep going", "After a full day: more words, new ones first, and harder questions."],
-        e.tasks && ["This week", "A reading, a writing and a speaking task made with your words."],
+        e.tasks && ["This week", "A reading and a writing task made with your words."],
       ],
     }),
 
@@ -127,7 +131,7 @@ window.Tutorial = (() => {
         ["Account", "Log in with your email and a code. Every device then shows the same words and progress by itself, and AI is included."],
         ["Language", "Choose the language you learn, and the language of the menus."],
         ["AI model", e.ownKey ? "Use the AI of your account, or your own API key. The green light shows that it works." : "The AI comes with your account. The green light shows that it works."],
-        e.web ? ["Sounds", "Choose the sound effects, the music and the volume."] : ["Word capture", "Choose the keys that send a word to the Inbox. Voices and sounds are here too."],
+        e.web ? ["Sounds", "Choose the sound effects, the music and the volume."] : ["Word capture", "Choose the keys that send a word to the Inbox. The daily reminder, voices and sounds are here too."],
         ["Backup", "Save all your learning in one file, or bring it back."],
       ],
     }),
@@ -585,6 +589,7 @@ window.Tutorial = (() => {
       return;
     }
     // questions of the app come first
+    if (window.FirstStart) await window.FirstStart.ended();
     while (document.querySelector(".app-dialog-wrap")) await new Promise((r) => setTimeout(r, 300));
     if (!box) open("tour");
   }

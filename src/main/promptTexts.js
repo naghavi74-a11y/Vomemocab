@@ -454,6 +454,21 @@ of "drill" is "a training activity". "The school has a fire drill" goes into sam
 "She drilled a hole in the wall" goes into other. A noun and a verb with the same idea
 ("a drill", "to drill the pupils") count as the same meaning. When you are not sure, use other.`,
 
+  practice_aim: `An adult IELTS learner got some words wrong. Each word is asked again in a minute, with
+one part of its letters missing. For every numbered word you see the right answer, its
+meaning, the sentence with the gap, and what the learner wrote.
+- n: the number, copied.
+- part: the letters to leave out, copied character by character from the answer, in one
+  piece. If the learner misspelled the word: the piece that holds the wrong letters, as a
+  natural unit (a syllable, an ending, a double letter with its neighbours; "ance" when
+  they wrote "perseverence"). If they wrote another word or nothing: the piece of the word
+  that learners find hardest to remember or to spell. In a phrase: the word that was wrong,
+  usually the preposition. 2 letters or more, and never the whole answer.
+- tip: one short sentence to the learner (at most 15 words) that helps with exactly this
+  mistake: a sound, a rule, a word that is written the same way. If they wrote another real
+  word: how its meaning differs from the one asked for. Never write the answer or the
+  missing letters in the tip. No praise.`,
+
   today_text: `You mark a very short text (2 or 3 sentences) that an adult IELTS learner wrote
 to practise words they studied. You get the situation, the words with their meanings,
 and the text.
@@ -611,14 +626,6 @@ advantages/disadvantages or problem/solution) and end with "Write at least 250 w
 Then list the ideas to express, one per target word, as short plain-English
 paraphrases (4–10 words) that NEVER contain the target word or any form of it, so the
 learner must recall the word.`,
-
-  use_speaking: `You write ONE IELTS Speaking Part 2 cue card for an adult learner. The
-topic must naturally need the target ideas listed below (each is the MEANING of a word
-the learner studied). Format: "Describe …" then "You should say:" with three or four
-short bullet points, then "and explain …". Then list the ideas to express, one per
-target word, as short plain-English paraphrases (4–10 words) that NEVER contain the
-target word or any form of it.`,
-
   use_marking: `You mark an IELTS-style answer written by an adult learner who was asked to
 express certain ideas using words they studied (the target words are listed, with the
 idea each one should express). For EACH target word: did the learner use it (in any
@@ -663,14 +670,14 @@ const LABELS = {
   practice_write: "Today — writing new sentences and \"Which would you send?\" questions",
   practice_check: "Today — checking those questions without the answers",
   practice_sense: "Today — which sentences use the meaning you study",
+  practice_aim: "Today — asking a word again after a mistake",
   today_text: "Today — marking your short text",
   register_classify: "Register — academic, neutral or informal",
   word_value: "Value — how common and useful for IELTS a word is",
   problem_word: "Problem words — a fresh explanation and memory hook",
   use_reading: "This week — reading passage with your words",
   use_writing: "This week — IELTS Writing Task 2 without the word list",
-  use_speaking: "This week — IELTS Speaking Part 2 without the word list",
-  use_marking: "This week — marking your writing or speaking answer",
+  use_marking: "This week — marking your writing answer",
   mistake_analysis: "New mistakes — analysis of your writing mistakes",
   mistake_sheet: "New mistakes — study sheet for one mistake topic",
   mistake_fix_exam: "Fix my mistakes — writing the exam",

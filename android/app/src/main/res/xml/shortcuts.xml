@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Hold the app's icon: the copied text goes to the Inbox. -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="paste"
+        android:enabled="true"
+        android:icon="@drawable/shortcut"
+        android:shortcutShortLabel="@string/paste"
+        android:shortcutLongLabel="@string/paste_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="app.vomemocab"
+            android:targetClass="app.vomemocab.PasteActivity" />
+    </shortcut>
+</shortcuts>

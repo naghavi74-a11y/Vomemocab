@@ -1027,6 +1027,16 @@ function registerIpcHandlers() {
   ipcMain.handle("lang:info", () => ({ ...require("./lang").info(), languages: require("./lang").list() }));
   // v27: the app language (menus, buttons, AI explanations), shared by every learning language.
   ipcMain.handle("lang:dict", () => i18n.dict());
+  const restart = () =>
+    setTimeout(() => {
+      try {
+        pronunciation.shutdown(); // stop the voice engine before the restart
+      } catch (e) {
+        /* ignore */
+      }
+      app.relaunch();
+      app.exit(0);
+    }, 400);
   ipcMain.handle("lang:setUi", (_evt, code) => {
     const L = require("./lang");
     if (code === L.uiLanguage()) return { ok: true, same: true };
@@ -1036,15 +1046,7 @@ function registerIpcHandlers() {
       return { ok: false, error: e.message };
     }
     logger.info("app", `Switching the app language to ${L.UI_LANGS[code].name}; restarting.`);
-    setTimeout(() => {
-      try {
-        pronunciation.shutdown();
-      } catch (e) {
-        /* ignore */
-      }
-      app.relaunch();
-      app.exit(0);
-    }, 400);
+    restart();
     return { ok: true };
   });
   ipcMain.handle("lang:set", (_evt, code) => {
@@ -1056,16 +1058,31 @@ function registerIpcHandlers() {
       return { ok: false, error: e.message };
     }
     logger.info("app", `Switching the learning language to ${L.profile(code).name}; restarting.`);
-    setTimeout(() => {
-      try {
-        pronunciation.shutdown(); // stop the voice engine before the restart
-      } catch (e) {
-        /* ignore */
-      }
-      app.relaunch();
-      app.exit(0);
-    }, 400);
+    restart();
     return { ok: true };
+  });
+  // v47: the two questions for a new user (firststart.js): the language to
+  // practise and the language of the menus. Asked once, and never of somebody
+  // who has words, an account on this device, or knows the app already.
+  ipcMain.handle("start:ask", (_evt, known) => {
+    const L = require("./lang");
+    if (L.getGlobal("start_asked")) return false;
+    const isNew = !known && !db.getAllWords().length && !db.getPendingCount() && !require("./account").isSignedIn() && L.learning().length < 2;
+    if (!isNew) L.setGlobal("start_asked", true);
+    return isNew;
+  });
+  ipcMain.handle("start:choose", (_evt, { learn, ui } = {}) => {
+    const L = require("./lang");
+    const change = (learn && learn !== L.active()) || (ui && ui !== L.uiLanguage());
+    if (learn && learn !== L.active()) {
+      L.setActive(learn);
+      L.setLearning([learn]); // (the other language was never begun)
+    }
+    if (ui && ui !== L.uiLanguage()) L.setUiLanguage(ui);
+    L.setGlobal("start_asked", true);
+    logger.info("app", `First start: learning ${L.profile(learn || L.active()).name}, menus in ${L.UI_LANGS[L.uiLanguage()].name}.`);
+    if (change) restart();
+    return { restart: !!change };
   });
   // ---- v31: backup file (moves the learning data between the PC and the phone) ----
   let pendingBackup = null;
@@ -1401,24 +1418,19 @@ function registerIpcHandlers() {
     if (r.ok && payload.word) pronunciation.warm([r.row.word]).catch(() => {}); // a word picked from a sentence
     return r;
   });
-  ipcMain.handle("inbox:addSentence", (_evt, { sentence, source }) => {
-    const r = db.addPendingSentence(sentence, "pasted");
-    if (r === "added" && source) {
-      const row = db.getPendingWords().find((p) => p.needs_pick && p.context === String(sentence).replace(/\s+/g, " ").trim());
-      if (row) db.updatePending(row.id, { sourceNote: source });
-    }
-    broadcast("inbox:changed");
-    return { result: r };
-  });
   // v31: text from the phone's Paste button or a Shortcut link (?add=...).
   // A word or short phrase becomes an Inbox word; a sentence waits for a pick.
-  ipcMain.handle("inbox:addText", (_evt, { text, source }) => {
+  ipcMain.handle("inbox:addText", (_evt, { text, source, note }) => {
     const captureText = require("./captureText");
     const word = captureText.cleanCandidate(String(text || ""));
     const sentence = word ? null : captureText.sentenceCandidate(String(text || ""));
     if (!word && !sentence) return { result: "invalid" };
     const r = word ? db.addPendingWord(word, source || "pasted") : db.addPendingSentence(sentence, source || "pasted");
     if (r === "added") {
+      if (note && sentence) {
+        const row = db.getPendingWords().find((p) => p.needs_pick && p.context === sentence);
+        if (row) db.updatePending(row.id, { sourceNote: note });
+      }
       logger.ok("capture", word ? `Added "${word}" to the inbox.` : `Added a sentence to the inbox: "${sentence.slice(0, 60)}…"`);
       if (word) {
         pronunciation.warm([word]).catch(() => {});
@@ -1444,6 +1456,10 @@ function registerIpcHandlers() {
         : `Collected — ${new Date().toLocaleDateString()}`;
     const session = db.createSession(name);
     const { added, skipped } = db.addWords(session.id, words);
+    if (!added.length) {
+      db.deleteSessions([session.id]); // nothing new in it: no empty session
+      return { error: skipped.length === 1 ? `"${skipped[0]}" is already in your library.` : "These words are already in your library." };
+    }
     // Keep the value tag the word already had in the inbox.
     for (const w of added) {
       const r = rows.find((x) => x.word_lower === w.word_lower);

@@ -110,6 +110,10 @@ function alsoLearning(codes) {
   return true;
 }
 const learning = () => [...load().learning];
+function setLearning(codes) {
+  load().learning = codes.filter((x) => PROFILES[x]);
+  save();
+}
 
 // ---- the app (interface) language: menus, buttons, AI explanations ----
 // Shared by every learning language. v27: English and German.
@@ -304,4 +308,4 @@ function info() {
   };
 }
 
-module.exports = { PROFILES, UI_LANGS, uiLanguage, setUiLanguage, stripPreamble, active, profile, dbFile, list, setActive, alsoLearning, learning, isGlobal, getGlobal, setGlobal, adaptText, adaptSystem, adaptSchema, info };
+module.exports = { PROFILES, UI_LANGS, uiLanguage, setUiLanguage, stripPreamble, active, profile, dbFile, list, setActive, alsoLearning, learning, setLearning, isGlobal, getGlobal, setGlobal, adaptText, adaptSystem, adaptSchema, info };

@@ -92,6 +92,7 @@ function answer(sys, user) {
       }
       return reply(rt, {}, u.pathname.startsWith("/storage/") && q.method() === "GET" ? 404 : 200);
     });
+    await ctx.addInitScript(() => localStorage.setItem("vmTutorial", "1")); // (somebody who knows the app)
     const p = await ctx.newPage();
     const errs = [];
     p.on("pageerror", (e) => errs.push(String(e)));
@@ -99,7 +100,6 @@ function answer(sys, user) {
     const ready = async () => {
       await p.waitForFunction(() => typeof App !== "undefined" && document.querySelector("#tabs .tab-btn"));
       await p.waitForTimeout(700);
-      await p.evaluate(() => Tutorial.isOpen() && Tutorial.close());
     };
     const shot = (n) => (pics ? p.screenshot({ path: path.join(pics, `v42-${size}-${n}.png`) }) : null);
     const fits = async (n) => say(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${n} fits the screen`);

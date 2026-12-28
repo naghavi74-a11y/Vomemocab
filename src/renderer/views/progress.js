@@ -72,7 +72,7 @@ async function renderProgress(view) {
   const ADVICE = {
     meaning: "Read the core card of each new word carefully, and say it aloud once.",
     recall: "Typing words from memory on Today is what builds it; try not to look at the hints.",
-    use: "This week's Writing and Speaking tasks, and writing your own sentences on study sheets, build it.",
+    use: "This week's writing task, and writing your own sentences on study sheets, build it.",
     spelling: "Type each word fully; the dictation items on Today help most.",
     listening: "The listening items on Today will close the gap; setting the voice to \"Both\" in Settings adds British practice too.",
   };

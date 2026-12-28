@@ -37,6 +37,9 @@ jobs:
       # Weeks of simulated practice, on words and answers of an older version.
       - run: node test/practice.cjs
         working-directory: web
+      # A repeated question asks for exactly the part that went wrong.
+      - run: node test/aim.cjs
+        working-directory: web
       # Questions stay with the meaning studied; reported ones don't count.
       - run: node test/meaning.cjs
         working-directory: web
@@ -46,6 +49,9 @@ jobs:
       - run: node test/sync.cjs dist
         working-directory: web
       - run: node test/taps.cjs dist
+        working-directory: web
+      # The first start, the box in the Inbox, and the Words page.
+      - run: node test/library.cjs dist
         working-directory: web
       # Updates and sounds, also in Safari's engine.
       - run: node test/update.cjs dist webkit

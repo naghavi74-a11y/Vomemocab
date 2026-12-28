@@ -1,3 +1,5 @@
+Changed for Vomemocab (2026): the digits 2 and 5 were redrawn, and a tick and a cross were added.
+
 Copyright 2021 The Pixelify Sans Project Authors (https://github.com/eifetx/Pixelify-Sans)
 
 This Font Software is licensed under the SIL Open Font License, Version 1.1.

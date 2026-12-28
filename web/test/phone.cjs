@@ -65,6 +65,7 @@ async function run(br, phone, ui) {
   const P = PHONES[phone];
   const ctx = await br.newContext({ viewport: P.size, deviceScaleFactor: out ? 2 : 1, isMobile: true, hasTouch: true, serviceWorkers: "block", userAgent: P.android ? "Mozilla/5.0 (Linux; Android 15; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36" : "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1" });
   await ctx.route("https://*.supabase.co/**", (rt) => rt.abort());
+  await ctx.addInitScript(() => localStorage.setItem("vmTutorial", "1")); // (somebody who knows the app)
   const p = await ctx.newPage();
   const cdp = await ctx.newCDPSession(p);
   await cdp.send("Emulation.setSafeAreaInsetsOverride", { insets: { top: P.top, topMax: P.top, bottom: P.bottom, bottomMax: P.bottom, left: 0, right: 0 } }).catch(noop);
@@ -73,7 +74,6 @@ async function run(br, phone, ui) {
   const ready = async () => {
     await p.waitForFunction(() => typeof App !== "undefined" && document.querySelector("#tabs .tab-btn"));
     await p.waitForTimeout(450);
-    await p.evaluate(() => Tutorial.isOpen() && Tutorial.close());
   };
   const open = async (what) => {
     await p.evaluate((x) => window.api.backupOpen({ text: x }), seeds[what]);
@@ -118,6 +118,18 @@ async function run(br, phone, ui) {
   await open("day");
   await p.evaluate(() => App.navigate("today"));
   await p.waitForTimeout(400);
+  // Every repeated question with a gap has a tip here, a long one (it comes from the AI).
+  await p.evaluate(() => {
+    for (const k of Object.keys(window.api).filter((x) => /^today/.test(x) && typeof window.api[x] === "function")) {
+      const real = window.api[k];
+      window.api[k] = async (...a) => {
+        const r = await real(...a);
+        const it = r && r.session && r.session.item;
+        if (it && it.retry && it.cue && !it.answered) it.tip = "Say it slowly: the letter that you left out is the one that you can hardly hear in the middle.";
+        return r;
+      };
+    }
+  });
   if (!(await p.locator("#today-card").count())) await p.locator(".tp-start").first().click();
   const seen = {};
   for (let i = 0; i < 30; i++) {

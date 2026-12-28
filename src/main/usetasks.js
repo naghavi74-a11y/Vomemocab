@@ -2,11 +2,12 @@
 // real IELTS contexts, spaced a week apart.
 //  - Reading: a short IELTS-style passage built around 6–10 of your due or
 //    learning words, with 6 comprehension questions (marked by the app).
-//  - Writing (Task 2) and Speaking (Part 2): the task gives the IDEAS to
+//  - Writing (Task 2): the task gives the IDEAS to
 //    express, never the words, so you must recall them. The AI marks each
 //    target word (used correctly / with errors / missing).
 // Results feed the memory model: reading questions about a word = meaning;
-// writing/speaking = recall (and use, when the word was used).
+// writing = recall (and use, when the word was used).
+// Speaking is "coming soon" (v47): it is listed, but there is no task.
 
 const db = require("./db");
 const memory = require("./memory");
@@ -21,7 +22,7 @@ const WEEK_MS = 7 * 86400000;
 const KINDS = {
   reading: { label: "Reading passage", minutes: 15, words: 8, min: 4 },
   writing: { label: "Writing Task 2", minutes: 40, words: 5, min: 3 },
-  speaking: { label: "Speaking Part 2", minutes: 10, words: 4, min: 3 },
+  speaking: { label: "Speaking", soon: true }, // v47: not ready yet
 };
 
 function today() {
@@ -73,13 +74,14 @@ function publicTask(kind, t) {
       createdAt: t.createdAt,
     };
   }
-  return { prompt: t.prompt, ideas: t.targets.map((x) => x.idea), createdAt: t.createdAt, minWords: kind === "writing" ? 250 : 120 };
+  return { prompt: t.prompt, ideas: t.targets.map((x) => x.idea), createdAt: t.createdAt, minWords: 250 };
 }
 
 function status() {
   const st = load();
   const now = Date.now();
   return Object.entries(KINDS).map(([kind, k]) => {
+    if (k.soon) return { kind, label: k.label, soon: true, due: false, inProgress: false, doneAt: null, task: null, result: null };
     const s = st[kind] || {};
     const due = !s.doneAt || now - new Date(s.doneAt).getTime() >= WEEK_MS;
     return {
@@ -238,7 +240,7 @@ async function generateTask(kind) {
   let targets = pickTargets(k.words, { needRecall: true });
   if (targets.length < k.min) return { error: `You need at least ${k.min} words you can already recall for this task. Practise on Today for a few more days.` };
   const user = `Target ideas (the learner must express each one with the word given — do NOT show the word):\n${targetList(targets)}`;
-  const system = prompts.getPrompt(kind === "writing" ? "use_writing" : "use_speaking");
+  const system = prompts.getPrompt("use_writing");
   const leaks = (data) => {
     const bad = [];
     const prompt = String((data && data.prompt) || "");
@@ -267,7 +269,7 @@ async function generateTask(kind) {
 
 /** Make (or remake) this week's task of one kind. */
 async function generate(kind) {
-  if (!KINDS[kind]) return { error: "Unknown task." };
+  if (!KINDS[kind] || KINDS[kind].soon) return { error: "This task is not available yet." };
   if (!ai.isConfigured()) return { error: "Connect an AI model in Settings to make this task." };
   const task = kind === "reading" ? await generateReading() : await generateTask(kind);
   if (task.error) return task;
@@ -446,7 +448,7 @@ function about(kind, n) {
 
 async function submit(kind, payload) {
   if (kind === "reading") return submitReading(payload && payload.answers);
-  if (KINDS[kind]) return submitTask(kind, payload && payload.text);
+  if (KINDS[kind] && !KINDS[kind].soon) return submitTask(kind, payload && payload.text);
   return { error: "Unknown task." };
 }
 

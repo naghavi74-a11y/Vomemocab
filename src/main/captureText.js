@@ -1,10 +1,16 @@
 // What a captured or pasted text becomes in the Inbox (shared by the PC's
 // capture hotkey and the phone's Paste button / Shortcut).
 
+// "She agreed at last." is a sentence, however short.
+const isShortSentence = (s) => s.split(" ").length >= 3 && /[.!?][”"'’»“]?$/.test(s) && !/\.\.\.$|\b(sb|sth|etc|jmd|jdn|jdm|etw)\.$/i.test(s);
+
 // A word or a short phrase (up to 5 words).
 function cleanCandidate(text) {
   if (!text) return null;
   let s = text.replace(/\s+/g, " ").trim();
+  if (isShortSentence(s)) return null;
+  s = s.replace(/^[\s"“”„«»‚‘]+|[\s"“”„«»,;:!?]+$/g, "").replace(/^\(([^()]*)\)$/, "$1");
+  if (/^[^.]*\.$/.test(s) && !/\b(sb|sth|etc|jmd|jdn|jdm|etw)\.$/i.test(s)) s = s.slice(0, -1);
   if (!s) return null;
   if (s.length > 60) return null;
   if (!/[A-Za-zÀ-ɏ]/.test(s)) return null; // must contain a letter
@@ -24,7 +30,7 @@ function sentenceCandidate(text) {
   if (!/[A-Za-zÀ-ɏ]/.test(s)) return null;
   if (/https?:\/\//i.test(s)) return null;
   const tokens = s.split(" ");
-  if (tokens.length <= 5 || tokens.length > 70) return null;
+  if ((tokens.length <= 5 && !isShortSentence(s)) || tokens.length > 70) return null;
   return s;
 }
 

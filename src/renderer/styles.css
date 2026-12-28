@@ -158,7 +158,7 @@ label {
   font-weight: 500;
 }
 
-input[type="text"], input[type="password"], textarea, select {
+input[type="text"], input[type="search"], input[type="password"], textarea, select {
   width: 100%;
   background: var(--surface-2);
   border: 1px solid var(--border-strong);
@@ -480,8 +480,6 @@ tr:last-child td { border-bottom: none; }
   align-items: center;
   justify-content: center;
 }
-.inbox-row { padding: 9px 12px; border: 1px solid var(--border); border-radius: 8px; }
-.inbox-row:hover { background: var(--surface-2); }
 
 /* ---- Exam config screen ---- */
 .cfg-grid {
@@ -978,20 +976,6 @@ input[type="number"]:focus-visible { outline: none; border-color: var(--accent);
 
 /* ---- Phase 3: Inbox sentences ---- */
 .field-hint { font-size: 12.5px; color: var(--text-muted); margin-top: 6px; }
-.inbox-list { display: flex; flex-direction: column; gap: 6px; }
-.inbox-row { display: flex; align-items: flex-start; gap: 12px; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius); }
-.inbox-row .row-check { width: auto; margin: 4px 0 0; }
-.inbox-main { flex: 1; min-width: 0; }
-.inbox-word-line { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-.inbox-word { font-family: var(--serif); font-size: 17px; font-weight: 600; }
-.inbox-sentence { font-family: var(--serif); font-size: 15.5px; line-height: 1.6; color: var(--text); margin-top: 6px; }
-.inbox-date { font-size: 12px; white-space: nowrap; }
-.inbox-hint { font-size: 12.5px; color: var(--amber); font-weight: 600; }
-.inbox-pick .tok { background: none; border: none; padding: 1px 2px; margin: 0; font: inherit; color: inherit; border-radius: 4px; cursor: pointer; }
-.inbox-pick .tok:hover { background: var(--surface-2); }
-.inbox-pick .tok.on { background: var(--accent-soft); color: var(--text); box-shadow: inset 0 -2px 0 var(--accent); }
-.inbox-pick-actions { margin-top: 8px; align-items: center; }
-.inbox-editor { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
 .link-btn.inline { float: none; margin: 6px 0 0; display: inline-block; font-size: 12.5px; color: var(--accent); }
 
 /* ---- Phase 3: two-stage, active study sheet ---- */

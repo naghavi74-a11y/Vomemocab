@@ -205,7 +205,6 @@ function renderHome(view, s) {
     s.lastExamDays == null || s.lastExamDays >= 7
       ? `<div class="today-exam"><span>${s.lastExamDays == null ? "You haven't taken an exam yet." : `Your last exam was ${s.lastExamDays} days ago.`} A weekly exam checks all levels together.</span> <button class="secondary small" id="btn-exam">Open Exam center</button></div>`
       : "";
-  const hours = Array.from({ length: 24 }, (_, h) => `<option value="${h}" ${h === st.reminderHour ? "selected" : ""}>${String(h).padStart(2, "0")}:00</option>`).join("");
   const date = new Date().toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" });
   const streakSub =
     p.daysThisWeek >= 7
@@ -242,26 +241,6 @@ function renderHome(view, s) {
       ${depthCardHtml(s, ctx)}
     </div>
     ${exam}
-    <details class="card today-how">
-      <summary><h2>How it works</h2></summary>
-      <p>The day has four short parts with a fixed number of questions. Each word that is due is asked once, in the part that helps it most, and the app adds as many new words as fit. When no new words are left, older ones fill the free places.</p>
-      <p>A missed question comes back at the end of its part until you get it right, each time with another sentence and more help. These extra questions are not part of the fixed number, and only your first answer counts for the schedule. Tap <strong>I'm guessing</strong> whenever you aren't sure: it keeps your schedule honest.</p>
-      <p>Any two parts keep your streak, and all four make a full day. After that you can keep going: the words still due, new words, then harder questions. Each time you remember a word after a longer gap, its brain grows and more of its connections light up, until it shines gold: mastered.</p>
-    </details>
-    ${
-      window.api.isWeb
-        ? ""
-        : `<div class="card">
-      <div class="card-title-row"><h2>Daily reminder</h2><span class="text-muted" id="set-status"></span></div>
-      <div class="today-settings">
-        <label class="checkbox-row ts-check">
-          <input type="checkbox" id="set-rem" ${st.reminderEnabled ? "checked" : ""} style="width:auto;margin:0;" />
-          <span>Remind me at</span>
-          <select id="set-hour">${hours}</select>
-        </label>
-      </div>
-    </div>`
-    }
   `;
 
   const go = container.querySelector("#btn-start");
@@ -342,18 +321,6 @@ function renderHome(view, s) {
   if (sh) sh.addEventListener("click", () => ctx.app.navigate("sheets"));
   const ex = container.querySelector("#btn-exam");
   if (ex) ex.addEventListener("click", () => ctx.app.navigate("exams"));
-  const status = container.querySelector("#set-status");
-  if (status) {
-    const save = async () => {
-      await window.api.todaySetSettings({
-        reminderEnabled: container.querySelector("#set-rem").checked,
-        reminderHour: Number(container.querySelector("#set-hour").value),
-      });
-      status.textContent = "Saved";
-      setTimeout(() => (status.textContent = ""), 1500);
-    };
-    ["#set-rem", "#set-hour"].forEach((id) => container.querySelector(id).addEventListener("change", save));
-  }
 }
 
 /** What the next extra round brings. */
@@ -686,7 +653,7 @@ function textResultHtml(r, ctx) {
 }
 
 function checkIcon() {
-  return `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M5 12 L10 17 L19 7" stroke="#13865C" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+  return window.Art.tick(14, "#13865C");
 }
 function upIcon() {
   return `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 20 V6 M6 12 L12 6 L18 12" stroke="#2F8CE0" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
@@ -942,9 +909,10 @@ function itemHtml(it, ctx) {
 // The sentence with the gap: letters to fill in where some are given, else a field below.
 function gapHtml(it, ctx) {
   const cloze = it.cloze && it.cloze.includes("_____") ? it.cloze : "";
+  const tip = it.tip ? `<p class="tq-tip" data-i18n-skip>${ctx.esc(it.tip)}</p>` : "";
   if (it.cue)
     // Type straight into the blank, one letter per line.
-    return cloze ? `<p class="today-cloze">${ctx.esc(cloze).replace("_____", letterBoxesHtml(it.cue))}</p>` : `<div class="today-cue">${letterBoxesHtml(it.cue)}</div>`;
+    return cloze ? `<p class="today-cloze">${ctx.esc(cloze).replace("_____", letterBoxesHtml(it.cue))}</p>${tip}` : `<div class="today-cue">${letterBoxesHtml(it.cue)}</div>${tip}`;
   return `${cloze ? `<p class="today-cloze">${ctx.esc(cloze).replace("_____", '<span class="gap">_____</span>')}</p>` : ""}
     <input type="text" id="tq-input" class="today-input" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Type the word" placeholder="Type the word" />`;
 }
@@ -1651,9 +1619,6 @@ const USE_ABOUT = {
   get writing() {
     return `A ${window.LANG.examTasks.writing} task. You get the ideas to express, not the words — recall them.`;
   },
-  get speaking() {
-    return `A ${window.LANG.examTasks.speaking} task. Type what you would say, using the words you studied.`;
-  },
 };
 
 function weekCardHtml(s, ctx) {
@@ -1661,6 +1626,12 @@ function weekCardHtml(s, ctx) {
   if (!list.length) return "";
   const rows = list
     .map((t) => {
+      if (t.soon)
+        return `
+        <div class="week-row soon">
+          <div class="week-main"><div class="week-title">${ctx.esc(t.label)}</div></div>
+          <div class="week-side"><span class="week-state soon">Coming soon</span></div>
+        </div>`;
       const done = t.doneAt ? new Date(t.doneAt) : null;
       const doneTxt = done ? `Done ${done.toLocaleDateString(undefined, { month: "short", day: "numeric" })}` : "";
       let state;
@@ -1685,21 +1656,6 @@ function weekCardHtml(s, ctx) {
         </div>`;
     })
     .join("");
-  const ch = s.check;
-  const checkRow = ch
-    ? `
-        <div class="week-row">
-          <div class="week-main"><div class="week-title">Monthly retention check <span class="text-muted">· about 5 min</span></div>
-            <div class="text-muted week-about">Up to 10 words you know well, typed from memory with no hints. It measures what you really keep.</div></div>
-          <div class="week-side">${
-            ch.due && ch.canRun
-              ? `<span class="week-state due">Due this month</span><button class="primary small" id="btn-check">Open</button>`
-              : ch.last
-              ? `<span class="week-state done">Last: ${ch.last.rate}%</span><button class="secondary small" id="btn-check">Open</button>`
-              : `<span class="text-muted">Not ready yet</span>`
-          }</div>
-        </div>`
-    : "";
   return `
     <div class="card week-card">
       <div class="card-title-row"><h2>This week</h2><span class="text-muted">Your words in ${window.LANG.exam} tasks</span></div>
@@ -1843,7 +1799,7 @@ function renderWritingTask(view, t, shell) {
     <div class="use-prompt">${paragraphs(task.prompt, ctx)}</div>
     <h3 class="use-sub">Ideas to express — use the words you studied</h3>
     <ol class="use-ideas">${task.ideas.map((i) => `<li>${ctx.esc(i)}</li>`).join("")}</ol>
-    <textarea id="use-text" rows="${t.kind === "writing" ? 14 : 8}" placeholder="${t.kind === "writing" ? "Write your essay here…" : "Type what you would say, as if you were speaking for 1–2 minutes…"}">${ctx.esc(draft)}</textarea>
+    <textarea id="use-text" rows="14" placeholder="Write your essay here…">${ctx.esc(draft)}</textarea>
     <div class="use-count text-muted" id="use-count"></div>
     <div class="today-actions"><button class="primary" id="use-submit">Mark my answer</button></div>
     ${window.Report.link()}`);

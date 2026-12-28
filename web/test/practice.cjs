@@ -61,11 +61,16 @@ const T = today._internal;
 let aiOn = true;
 let aiFails = false;
 let calls = 0;
+const aims = []; // what the AI was asked about repeated questions
 ai.isConfigured = () => aiOn;
 ai.callJson = async ({ schema, user }) => {
   if (aiFails) throw Object.assign(new Error(aiFails), { offline: aiFails === "offline" });
   calls++;
   const p = schema.properties;
+  if (p.items && p.items.items.properties.tip) {
+    aims.push(user);
+    return { items: user.split("\n\n").map((x) => ({ n: parseInt(x, 10), part: "?", tip: "Think of the sound in the middle." })) };
+  }
   if (p.items) {
     const words = [...user.matchAll(/^WORD: (.+?) \(/gm)].map((m) => m[1]);
     return {
@@ -241,6 +246,54 @@ async function weeks(days) {
   assert.equal(new Set(sentences).size, sentences.length);
   assert.equal(db.getWordEventsChrono(first.wordId).filter((e) => e.created_at >= new Date(now - 3600000).toISOString() && e.question_type.startsWith("today:recall")).length, 1);
   ok("a missed question returns until it is right, with more help; only the first answer counts");
+
+  // v47: the repeated question aims at the mistake
+  nextDay();
+  today.start();
+  const chosen = daily().items.filter((x) => x.part === 0 && x.options && !x.retry);
+  const took = {};
+  await toTheEndOfThePart((it) => {
+    if (it.retry || !chosen.slice(0, 4).some((x) => x.id === it.id)) return null;
+    return (took[it.wordId] = { type: it.type, option: it.options.find((o) => o !== it.correctOption) }).option;
+  });
+  const byWord = new Map(db.getAllWords().map((w) => [String(w.word), w]));
+  const meaningOf = (w) => T.infoFor(w, {}).meaning;
+  const wordOf = (m) => db.getAllWords().find((w) => meaningOf(w) === m);
+  let contrasts = 0;
+  for (const it of daily().items.filter((x) => x.part === 0 && x.retry && took[x.wordId])) {
+    const t = took[it.wordId];
+    if (!["choose_meaning", "choose_word"].includes(t.type)) continue;
+    const mixedUp = t.type === "choose_meaning" ? wordOf(t.option).word : meaningOf(byWord.get(t.option));
+    assert(it.options.includes(mixedUp), `${t.type}: the option taken for the right one is asked again`);
+    contrasts++;
+  }
+  assert(contrasts, "no wrong choice was tested");
+  today.start();
+  aims.length = 0;
+  let typo = null;
+  let tries = 0;
+  const seen = [];
+  const mistype = (it) => {
+    if (typo ? it.wordId === typo.wordId : !it.retry && it.answer && it.type !== "write_text") {
+      seen.push(it);
+      if (!typo) {
+        typo = it;
+        return it.answer.slice(0, 3) + "z" + it.answer.slice(4); // the fourth letter is wrong
+      }
+      if (tries++ === 0) return "__idk__";
+    }
+    return null;
+  };
+  await toTheEndOfThePart(mistype);
+  const [, again, third] = seen;
+  assert(again.cue && again.cue.kind === "part", "the wrong part is known");
+  const at3 = again.cue.shape[0];
+  assert(at3[3] === "_" && at3[0] === again.answer[0] && !at3.endsWith("_"), `the fourth letter is asked, not the end: ${at3}`);
+  assert(third.type === "copy" || third.cue.shape[0].split("_").length <= at3.split("_").length, "more help the second time");
+  assert.equal(aims.length, 1, "one request to the AI for all repeated questions of a part");
+  assert(aims[0].includes(`The learner wrote: ${typo.answer.slice(0, 3)}z`));
+  assert.equal(today._internal.publicItem({ ...again, answered: false }).tip, "Think of the sound in the middle.");
+  ok("a repeated question asks for what went wrong: the letters, or the word it was mixed up with");
 
   // can't listen now
   today.start();

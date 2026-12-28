@@ -226,5 +226,10 @@ window.Art = (() => {
     return `<span class="skill-pill" style="background:${s.soft}"><span class="skill-dot" style="background:${s.solid}"></span>${text || s.label}</span>`;
   }
 
-  return { SK, DEPTHS, spot, seaBand, seaFloor, chip };
+  /** A tick, drawn in pixels like the letters of the app. */
+  function tick(size = 14, color = "currentColor") {
+    return `<svg class="px-tick" width="${size}" height="${Math.round((size * 6) / 7)}" viewBox="0 0 7 6" shape-rendering="crispEdges" aria-hidden="true"><path fill="${color}" d="M6 0h1v2h-1v1h-1v1h-1v1h-1v1h-1v-1h-1v-1h-1v-2h1v1h1v1h1v-1h1v-1h1v-1h1z"/></svg>`;
+  }
+
+  return { SK, DEPTHS, spot, seaBand, seaFloor, chip, tick };
 })();

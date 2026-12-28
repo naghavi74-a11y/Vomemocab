@@ -1,7 +1,12 @@
 window.Views = window.Views || {};
 
-// v16 Words: a library. Sessions on the left, the word list on the right with
-// search, memory-strength filters and sorting. A row opens to show each skill.
+// v47 Words: a library. In a wide window the sessions stand beside the words. On
+// a phone or in a narrow window a session opens in its place, with its words right
+// under its name, and a second tab shows all words. Searching looks in all sessions.
+const WORDS_WIDE = window.matchMedia("(min-width: 861px)");
+const SEARCH_ICON = `<svg width="18" height="18" viewBox="0 0 16 16" aria-hidden="true" shape-rendering="crispEdges" fill="currentColor"><path d="M5 1h5v1H5zM3 2h2v1H3zM10 2h2v1h-2zM2 3h1v2H2zM12 3h1v2h-1zM1 5h1v5H1zM13 5h1v5h-1zM2 10h1v2H2zM12 10h1v2h-1zM3 12h2v1H3zM10 12h2v1h-2zM5 13h5v1H5zM12 12h2v2h-2zM14 14h2v2h-2z"/></svg>`;
+const DOWN_ICON = `<svg class="wd-down" width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M7 10 L12 15 L17 10" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+const wordsPlace = { sel: "all", tab: "sessions" }; // where the reader was, for the next visit
 window.Views.words = {
   async mount(root, ctx) {
     const container = document.createElement("div");
@@ -43,20 +48,19 @@ window.Views.words = {
         <section class="card wd-main" aria-labelledby="wd-title">
           <div class="wd-main-head">
             <div><h2 id="wd-title">All words</h2><p class="wd-meta" id="wd-meta"></p></div>
-            <div id="wd-actions"></div>
+            <div id="wd-actions" class="wd-actions"></div>
           </div>
           <div class="wd-tools">
-            <label class="wd-tool wd-search" for="wd-q"><span>Search</span><input type="text" id="wd-q" placeholder="e.g. alleviate" autocomplete="off" spellcheck="false" /></label>
-            <label class="wd-tool" for="wd-sort"><span>Sort by</span>
-              <select id="wd-sort">
-                <option value="recent">Recently added</option>
-                <option value="az">A to Z</option>
-                <option value="weak">Weakest first</option>
-                <option value="strong">Strongest first</option>
-                <option value="next">Next review first</option>
-              </select>
-            </label>
+            <label class="wd-search" for="wd-q">${SEARCH_ICON}<input type="search" id="wd-q" placeholder="Search your words" aria-label="Search your words" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" /></label>
+            <select id="wd-sort" aria-label="Sort by">
+              <option value="recent">Recently added</option>
+              <option value="az">A to Z</option>
+              <option value="weak">Weakest first</option>
+              <option value="strong">Strongest first</option>
+              <option value="next">Next review first</option>
+            </select>
           </div>
+          <div class="wd-tabs ex-seg" id="wd-tabs" role="tablist"></div>
           <div class="wd-filters" id="wd-filters" role="group" aria-label="Filter by memory strength"></div>
           <div id="wd-list"></div>
           <details class="wd-help">
@@ -75,7 +79,8 @@ window.Views.words = {
     const listEl = $("#wd-list");
     const L = window.Brain.LEVELS;
 
-    const state = { sessions: [], words: [], sel: "all", q: "", level: "all", sort: "recent", open: new Set(), retention: null };
+    const wide = () => WORDS_WIDE.matches;
+    const state = { sessions: [], words: [], sel: wordsPlace.sel, tab: wordsPlace.tab, q: "", level: "all", sort: "recent", open: new Set(), retention: null };
 
     try {
       state.retention = await window.api.checkStatus();
@@ -100,13 +105,23 @@ window.Views.words = {
     });
 
     // ---------------------------------------------------------------- data
+    const keepPlace = () => Object.assign(wordsPlace, { sel: state.sel, tab: state.tab });
+    const wordsOf = (id) => state.words.filter((w) => w.session_id === id);
+
     async function loadAll() {
       const [sessions, words] = await Promise.all([window.api.listSessions(), window.api.allWords()]);
       state.sessions = sessions || [];
       state.words = words || [];
       if (state.sel !== "all" && !state.sessions.some((s) => s.id === state.sel)) state.sel = "all";
+      if (state.sel === "all" && state.sessions.length === 1 && !wide()) state.sel = state.sessions[0].id;
       renderSummary();
-      renderSessions();
+      render();
+    }
+
+    function render() {
+      keepPlace();
+      container.classList.toggle("wd-narrow", !wide());
+      if (wide()) renderSessions();
       renderMain();
     }
 
@@ -120,53 +135,117 @@ window.Views.words = {
     }
 
     // ------------------------------------------------------------ sessions
-    const trash = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M5 7 H19 M10 7 V5 H14 V7 M7 7 L8 19 H16 L17 7 M10.5 11 V16 M13.5 11 V16" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+    const dueIn = (id) => (id === "all" ? state.words : wordsOf(id)).filter(isDue).length;
+    const dueBadge = (n) => (n ? `<span class="wd-due">${n} due</span>` : "");
+    const sheetDot = (x) => (x.has_sheet ? `<i class="wd-dot ready"></i>Sheet ready` : `<i class="wd-dot pending"></i>No sheet yet`);
+
+    function choose(id) {
+      state.sel = id;
+      state.level = "all";
+      state.open.clear();
+      render();
+    }
+
+    async function deleteSession(id) {
+      const s = state.sessions.find((x) => x.id === id);
+      if (!s) return;
+      // v30: the session's words go back to the Inbox.
+      if (!(await window.AppDialog.confirm(`Delete the session "${s.name}"? ${s.word_count === 1 ? "Its word goes" : `Its ${s.word_count} words go`} back to the Inbox. The study sheet, answer history and chats are removed. Past exam records are kept.`, { title: "Delete this session?", ok: "Delete", danger: true }))) return;
+      const r = await window.api.deleteSessions([s.id]);
+      if (state.sel === s.id) state.sel = "all";
+      const back = r && r.returned ? (r.returned === 1 ? " 1 word is back in the Inbox." : ` ${r.returned} words are back in the Inbox.`) : "";
+      addError.innerHTML = `<div class="banner success">Deleted the session "${ctx.esc(s.name)}".${back}</div>`;
+      await loadAll();
+    }
+
+    function openSheet(id) {
+      ctx.app.state.openSheet = id;
+      ctx.app.navigate("sheets");
+    }
 
     function renderSessions() {
-      const item = (id, name, meta, del) => `
+      const item = (id, name, meta) => `
         <div class="wd-ses${state.sel === id ? " sel" : ""}">
           <button class="wd-ses-open" data-ses="${id}" aria-pressed="${state.sel === id}">
-            <span class="wd-ses-name">${name}</span>
+            <span class="wd-ses-line"><span class="wd-ses-name">${name}</span>${dueBadge(dueIn(id))}</span>
             <span class="wd-ses-meta">${meta}</span>
           </button>
-          ${del ? `<button class="wd-ses-del" data-del="${id}" title="Delete this session" aria-label="Delete session ${name}">${trash}</button>` : ""}
         </div>`;
-      let html = item("all", "All words", `${plural(state.words.length, "word")}`, false);
-      if (!state.sessions.length) {
-        html += `<p class="wd-ses-empty">No sessions yet. Add your first words to create one.</p>`;
-      }
-      for (const s of state.sessions) {
-        const sheet = s.has_sheet ? `<i class="wd-dot ready"></i>Sheet ready` : `<i class="wd-dot pending"></i>No sheet yet`;
-        html += item(s.id, ctx.esc(s.name), `${plural(s.word_count, "word")} · ${shortDate(s.created_at)} · ${sheet}`, true);
-      }
+      let html = item("all", "All words", plural(state.words.length, "word"));
+      if (!state.sessions.length) html += `<p class="wd-ses-empty">No sessions yet. Add your first words to create one.</p>`;
+      for (const s of state.sessions) html += item(s.id, ctx.esc(s.name), `${plural(s.word_count, "word")} · ${shortDate(s.created_at)} · ${sheetDot(s)}`);
+      const top = sessionListEl.scrollTop;
       sessionListEl.innerHTML = html;
+      sessionListEl.scrollTop = top;
       sessionListEl.querySelectorAll("[data-ses]").forEach((b) =>
         b.addEventListener("click", () => {
-          state.sel = b.dataset.ses === "all" ? "all" : Number(b.dataset.ses);
-          state.level = "all";
-          state.open.clear();
-          renderSessions();
-          renderMain();
-        })
-      );
-      sessionListEl.querySelectorAll("[data-del]").forEach((b) =>
-        b.addEventListener("click", async () => {
-          const s = state.sessions.find((x) => x.id === Number(b.dataset.del));
-          if (!s) return;
-          // v30: the session's words go back to the Inbox.
-          if (!(await window.AppDialog.confirm(`Delete the session "${s.name}"? ${s.word_count === 1 ? "Its word goes" : `Its ${s.word_count} words go`} back to the Inbox. The study sheet, answer history and chats are removed. Past exam records are kept.`, { title: "Delete this session?", ok: "Delete", danger: true }))) return;
-          const r = await window.api.deleteSessions([s.id]);
-          if (state.sel === s.id) state.sel = "all";
-          const back = r && r.returned ? (r.returned === 1 ? " 1 word is back in the Inbox." : ` ${r.returned} words are back in the Inbox.`) : "";
-          addError.innerHTML = `<div class="banner success">Deleted the session "${ctx.esc(s.name)}".${back}</div>`;
-          await loadAll();
+          choose(b.dataset.ses === "all" ? "all" : Number(b.dataset.ses));
+          // the words of the session start at the top of the window
+          const main = container.querySelector(".wd-main");
+          if (main.getBoundingClientRect().top < 0) main.scrollIntoView({ block: "start" });
         })
       );
     }
 
+    // ---- narrow: a session opens in its place ----
+    function renderFolds() {
+      if (!state.sessions.length) {
+        listEl.innerHTML = emptyHtml();
+        bindEmpty();
+        return;
+      }
+      listEl.innerHTML = `<div class="wd-folds">${state.sessions
+        .map((s) => {
+          const open = state.sel === s.id;
+          return `
+          <section class="wd-fold${open ? " open" : ""}" data-fold="${s.id}">
+            <button class="wd-fold-head" aria-expanded="${open}">
+              ${DOWN_ICON}
+              <span class="wd-fold-text"><span class="wd-ses-name">${ctx.esc(s.name)}</span><span class="wd-ses-meta">${plural(s.word_count, "word")} · ${shortDate(s.created_at)} · ${sheetDot(s)}</span></span>
+              ${dueBadge(dueIn(s.id))}
+            </button>
+            <div class="wd-fold-body"${open ? "" : " hidden"}>${open ? foldBody(s) : ""}</div>
+          </section>`;
+        })
+        .join("")}</div>`;
+      listEl.querySelectorAll("[data-fold]").forEach((fold) => {
+        const id = Number(fold.dataset.fold);
+        fold.querySelector(".wd-fold-head").addEventListener("click", () => {
+          const head = fold.querySelector(".wd-fold-head");
+          const before = head.getBoundingClientRect().top;
+          choose(state.sel === id ? "all" : id);
+          // The name that was tapped stays under the finger when another session closes above it.
+          const now = listEl.querySelector(`[data-fold="${id}"] .wd-fold-head`);
+          const scroller = document.getElementById("view-root");
+          scroller.scrollTop += now.getBoundingClientRect().top - before;
+          const body = now.nextElementSibling;
+          if (state.sel === id && window.Motion) window.Motion.expand(body);
+          now.focus({ preventScroll: true });
+        });
+        if (state.sel === id) bindFold(fold, id);
+      });
+    }
+
+    function foldBody(s) {
+      const ws = wordsOf(s.id).sort((a, b) => b.id - a.id);
+      return `
+        ${ws.length ? `<div class="wd-rows">${ws.map(rowHtml).join("")}</div>` : `<p class="wd-fold-none">This session has no words.</p>`}
+        <div class="wd-fold-foot">
+          ${s.has_sheet ? `<button class="secondary small" data-sheet>Open study sheet</button>` : ""}
+          <button class="link-btn inline wd-del" data-del>Delete session</button>
+        </div>`;
+    }
+
+    function bindFold(fold, id) {
+      const sheet = fold.querySelector("[data-sheet]");
+      if (sheet) sheet.addEventListener("click", () => openSheet(id));
+      fold.querySelector("[data-del]").addEventListener("click", () => deleteSession(id));
+      bindRows(fold);
+    }
+
     // ---------------------------------------------------------------- list
     function scopeWords() {
-      return state.sel === "all" ? state.words : state.words.filter((w) => w.session_id === state.sel);
+      return state.q.trim() || !wide() || state.sel === "all" ? state.words : wordsOf(state.sel);
     }
 
     function visibleWords() {
@@ -187,16 +266,43 @@ window.Views.words = {
     }
 
     function renderMain() {
+      const searching = !!state.q.trim();
+      const folds = !wide() && state.tab === "sessions" && !searching;
       const scope = scopeWords();
-      const ses = state.sel === "all" ? null : state.sessions.find((s) => s.id === state.sel);
-      $("#wd-title").textContent = ses ? ses.name : "All words";
-      $("#wd-meta").textContent = ses
-        ? `${plural(scope.length, "word")} · added ${ctx.formatDate(ses.created_at)} · ${ses.has_sheet ? "study sheet ready" : "study sheet is being written"}`
+      const ses = wide() && !searching && state.sel !== "all" ? state.sessions.find((s) => s.id === state.sel) : null;
+      $("#wd-title").textContent = ses ? ses.name : searching ? "Search" : "All words";
+      $("#wd-meta").innerHTML = ses
+        ? `${plural(scope.length, "word")} · added ${ctx.formatDate(ses.created_at)} · ${sheetDot(ses)}`
         : `${plural(scope.length, "word")} from ${plural(state.sessions.length, "session")}`;
       const actions = $("#wd-actions");
-      actions.innerHTML = ses && ses.has_sheet ? `<button class="secondary small" id="btn-open-sheets">Open study sheets</button>` : "";
-      const openSheets = actions.querySelector("#btn-open-sheets");
-      if (openSheets) openSheets.addEventListener("click", () => ctx.app.navigate("sheets"));
+      actions.innerHTML = ses ? `${ses.has_sheet ? `<button class="secondary small" data-sheet>Open study sheet</button>` : ""}<button class="link-btn inline wd-del" data-del>Delete session</button>` : "";
+      const sheetBtn = actions.querySelector("[data-sheet]");
+      if (sheetBtn) sheetBtn.addEventListener("click", () => openSheet(ses.id));
+      const delBtn = actions.querySelector("[data-del]");
+      if (delBtn) delBtn.addEventListener("click", () => deleteSession(ses.id));
+
+      // narrow: sessions or all words
+      const tabs = $("#wd-tabs");
+      tabs.hidden = wide() || searching || !state.words.length;
+      tabs.innerHTML = [["sessions", "Sessions", state.sessions.length], ["words", "All words", state.words.length]]
+        .map(([id, label, n]) => `<button role="tab" data-wtab="${id}" class="${state.tab === id ? "on" : ""}" aria-selected="${state.tab === id}"><span>${label}</span> <b>${n}</b></button>`)
+        .join("");
+      tabs.querySelectorAll("[data-wtab]").forEach((b) =>
+        b.addEventListener("click", () => {
+          if (state.tab === b.dataset.wtab) return;
+          state.tab = b.dataset.wtab;
+          state.level = "all";
+          state.open.clear();
+          render();
+        })
+      );
+      $("#wd-sort").hidden = folds;
+      $("#wd-filters").hidden = folds || !state.words.length;
+      $(".wd-help").hidden = folds;
+      if (folds) {
+        renderFolds();
+        return;
+      }
 
       // filter chips, counted inside the chosen session
       const counts = [0, 0, 0, 0, 0];
@@ -221,12 +327,16 @@ window.Views.words = {
       renderHelp();
     }
 
+    const emptyHtml = () =>
+      `<div class="wd-empty"><p><strong>No words yet.</strong> Add the words you want to learn and the app will write a study sheet and schedule your practice.</p><button class="primary" id="wd-empty-add">Add new words</button></div>`;
+    const bindEmpty = () => listEl.querySelector("#wd-empty-add").addEventListener("click", () => setAddOpen(true, true));
+
     function renderList() {
       const scope = scopeWords();
       const ws = visibleWords();
       if (!state.words.length) {
-        listEl.innerHTML = `<div class="wd-empty"><p><strong>No words yet.</strong> Add the words you want to learn and the app will write a study sheet and schedule your practice.</p><button class="primary" id="wd-empty-add">Add new words</button></div>`;
-        listEl.querySelector("#wd-empty-add").addEventListener("click", () => setAddOpen(true, true));
+        listEl.innerHTML = emptyHtml();
+        bindEmpty();
         return;
       }
       if (!ws.length) {
@@ -243,7 +353,11 @@ window.Views.words = {
         <div class="wd-rows">${ws.map(rowHtml).join("")}</div>`;
       const clear = listEl.querySelector("#wd-clear");
       if (clear) clear.addEventListener("click", clearFilters);
-      listEl.querySelectorAll(".wd-row").forEach((row) => {
+      bindRows(listEl);
+    }
+
+    function bindRows(host) {
+      host.querySelectorAll(".wd-row").forEach((row) => {
         const id = Number(row.dataset.id);
         const toggle = () => {
           const open = !state.open.has(id);
@@ -282,8 +396,10 @@ window.Views.words = {
             if (w) moveToInbox(w);
           });
         }
+        const changeBtn = row.querySelector("[data-change]");
+        if (changeBtn) changeBtn.addEventListener("click", () => moveToInbox(state.words.find((x) => x.id === id), true));
       });
-      window.Pron.bind(listEl);
+      window.Pron.bind(host);
     }
 
     function clearFilters() {
@@ -292,6 +408,9 @@ window.Views.words = {
       $("#wd-q").value = "";
       renderMain();
     }
+
+    /** Words of several sessions in one list: then a row's details name its session. */
+    const inMixed = () => !!state.q.trim() || (wide() ? state.sel === "all" : state.tab === "words");
 
     function rowHtml(w) {
       const k = lvOf(w);
@@ -315,8 +434,8 @@ window.Views.words = {
               <span class="wd-barline"><span class="wd-bar"><i class="lv${k}" style="width:${m}%"></i></span><span class="wd-num">${m}</span></span>
             </div>
             <div class="wd-skills">${skillChips(w, ctx)}</div>
-            <div class="wd-next">${next}</div>
-            <button class="wd-more" aria-expanded="${open}" aria-label="${open ? "Hide" : "Show"} details for ${ctx.esc(w.word)}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M7 10 L12 15 L17 10" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+            <div class="wd-next${next === "—" ? " none" : ""}">${next}</div>
+            <button class="wd-more" aria-expanded="${open}" aria-label="${open ? "Hide" : "Show"} details for ${ctx.esc(w.word)}">${DOWN_ICON}</button>
           </div>
           <div class="wd-detail"${open ? "" : " hidden"}>${detailHtml(w)}</div>
         </div>`;
@@ -340,31 +459,38 @@ window.Views.words = {
         `Tested ${plural(Number(w.times_tested) || 0, "time")}`,
         `Exam status: ${ctx.statePillLabel(w.state)}`,
         w.lapses ? `Forgotten ${plural(w.lapses, "time")}` : "",
-        ses && state.sel === "all" ? `Session: ${ctx.esc(ses.name)}` : "",
+        ses && inMixed() ? `Session: <i data-i18n-skip>${ctx.esc(ses.name)}</i>` : "",
       ].filter(Boolean);
       return `
         <div class="wd-detail-pron">${window.Pron.button(w.word)}</div>
         <div class="wd-sk-grid">${tiles}</div>
         <div class="wd-detail-foot">
-          <p class="wd-facts">${facts.join(" · ")}</p>
-          <button type="button" class="secondary small wd-to-inbox" data-to-inbox="${w.id}"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" shape-rendering="crispEdges" fill="currentColor"><rect x="7" y="1" width="2" height="7"/><rect x="5" y="5" width="6" height="2"/><rect x="6" y="7" width="4" height="1"/><rect x="1" y="9" width="2" height="6"/><rect x="13" y="9" width="2" height="6"/><rect x="1" y="13" width="14" height="2"/><rect x="3" y="9" width="3" height="2"/><rect x="10" y="9" width="3" height="2"/></svg><span>Move back to Inbox</span></button>
+          <p class="wd-facts">${facts.map((x) => `<span>${x}</span>`).join(" · ")}</p>
+          <div class="btn-row"><button type="button" class="secondary small" data-change="${w.id}">Change the word</button>
+          <button type="button" class="secondary small wd-to-inbox" data-to-inbox="${w.id}"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" shape-rendering="crispEdges" fill="currentColor"><rect x="7" y="1" width="2" height="7"/><rect x="5" y="5" width="6" height="2"/><rect x="6" y="7" width="4" height="1"/><rect x="1" y="9" width="2" height="6"/><rect x="13" y="9" width="2" height="6"/><rect x="1" y="13" width="14" height="2"/><rect x="3" y="9" width="3" height="2"/><rect x="10" y="9" width="3" height="2"/></svg><span>Move back to Inbox</span></button></div>
         </div>`;
     }
 
     // v30: take one word out of its session and the learning plan; it waits in
     // the Inbox (with its sentence and source) until it is added again.
-    async function moveToInbox(w) {
+    // v47: "change" does the same and opens the word there, ready to be changed.
+    async function moveToInbox(w, change) {
       const ses = state.sessions.find((s) => s.id === w.session_id);
       const last = ses && ses.word_count <= 1;
       const ok = await window.AppDialog.confirm(
         `It leaves your learning plan${ses ? ` and the session "${ses.name}"` : ""}. Its answer history and memory are cleared; it waits in the Inbox until you add it again.` +
           (last ? " This is the last word of that session, so the session is removed too." : ""),
-        { title: `Move "${w.word}" back to the Inbox?`, ok: "Move to Inbox" }
+        { title: change ? `Change "${w.word}" in the Inbox?` : `Move "${w.word}" back to the Inbox?`, ok: change ? "Change it there" : "Move to Inbox" }
       );
       if (!ok) return;
       const r = await window.api.wordsToInbox([w.id]);
       if (!r || !r.ok) {
         addError.innerHTML = `<div class="error-banner">"${ctx.esc(w.word)}" could not be moved: ${ctx.esc((r && r.error) || "unknown error")}</div>`;
+        return;
+      }
+      if (change) {
+        inboxPlace.edit = String(w.word).toLowerCase();
+        ctx.app.navigate("inbox");
         return;
       }
       state.open.delete(w.id);
@@ -391,8 +517,13 @@ window.Views.words = {
     $("#wd-q").addEventListener("input", (e) => {
       clearTimeout(qTimer);
       qTimer = setTimeout(() => {
+        const was = !!state.q.trim();
         state.q = e.target.value;
-        renderList();
+        if (was !== !!state.q.trim()) {
+          state.level = "all";
+          state.open.clear();
+          renderMain();
+        } else renderList();
       }, 120);
     });
     $("#wd-sort").addEventListener("change", (e) => {
@@ -438,6 +569,7 @@ window.Views.words = {
 
       if (result.added.length) {
         state.sel = result.session.id;
+        state.tab = "sessions";
         state.level = "all";
         state.q = "";
         $("#wd-q").value = "";
@@ -454,6 +586,7 @@ window.Views.words = {
       addError.innerHTML = `<div class="banner error">The study sheet could not be written: ${ctx.esc(e.detail.error)}. Try again from the Study sheets tab.</div>`;
     };
     window.addEventListener("app:sheet-ready", onSheetReady);
+    WORDS_WIDE.addEventListener("change", render);
     window.addEventListener("app:sheet-error", onSheetError);
 
     await loadAll();
@@ -462,6 +595,7 @@ window.Views.words = {
     return () => {
       clearTimeout(qTimer);
       window.removeEventListener("app:sheet-ready", onSheetReady);
+      WORDS_WIDE.removeEventListener("change", render);
       window.removeEventListener("app:sheet-error", onSheetError);
     };
   },

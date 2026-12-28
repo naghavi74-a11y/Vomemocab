@@ -26,6 +26,7 @@ window.Views.setup = {
       voices,
       account,
       login: { email: account.email || "", sent: false, msg: null },
+      today: todaySet || {},
       listenAccent: (todaySet && todaySet.listenAccent) || "en_US",
       selectedProviderId: cfg.providerId || (account.signedIn ? "vomemocab" : providers.find((x) => !x.noKey).id),
       models: [],
@@ -412,9 +413,15 @@ ${
       <div class="card-title-row"><h2>Add words from other apps</h2></div>
       ${
         window.__vmAndroid
-          ? `<p class="muted" style="margin-bottom:12px;">
-        Select a word or a sentence in any app and choose <strong>Vomemocab</strong> in the menu that opens, or tap <strong>Share</strong> and choose <strong>Vomemocab</strong>.
-      </p>`
+          ? `<ul class="set-ways">
+        <li><b>From the text</b><span>Hold a word until the menu with <em>Copy</em> opens, and choose <strong>Vomemocab</strong> (it may be behind <strong>⋮</strong>). The word goes to your Inbox, and you go on reading.</span></li>
+        ${
+          window.__vmAndroid.hasTile
+            ? `<li><b>Quick button</b><span>Copy a word or a sentence, swipe down from the top of the screen and tap <strong>Add to Vomemocab</strong>.</span><button class="secondary" id="btn-tile">Set up the quick button</button><span class="text-muted" id="tile-msg" role="status"></span></li>
+        <li><b>App icon</b><span>Hold the icon of Vomemocab and tap <strong>Add copied text</strong>.</span></li>`
+            : `<li><b>Share</b><span>Tap <strong>Share</strong> in any app and choose <strong>Vomemocab</strong>.</span></li>`
+        }
+      </ul>`
           : /Android/.test(navigator.userAgent)
             ? `<p class="muted" style="margin-bottom:12px;">Copy a word or a sentence in any app, then tap <strong>Paste</strong> in the Inbox.</p>`
             : `<p class="muted" style="margin-bottom:12px;">
@@ -449,6 +456,19 @@ ${
         </p>
       </div>
       <div id="cap-msg"></div>
+    </div>`
+    }
+
+    ${
+      WEB
+        ? ""
+        : `<div class="card">
+      <div class="card-title-row"><h2>Daily reminder</h2><span class="text-muted" id="rem-msg"></span></div>
+      <label class="checkbox-row ts-check">
+        <input type="checkbox" id="rem-on" ${state.today.reminderEnabled ? "checked" : ""} style="width:auto;margin:0;" />
+        <span>Remind me at</span>
+        <select id="rem-hour" aria-label="Remind me at">${Array.from({ length: 24 }, (_, h) => `<option value="${h}" ${h === state.today.reminderHour ? "selected" : ""}>${String(h).padStart(2, "0")}:00</option>`).join("")}</select>
+      </label>
     </div>`
     }
 
@@ -981,6 +1001,32 @@ ${
   });
 
   // ---- word capture
+  const tile = container.querySelector("#btn-tile");
+  if (tile)
+    tile.addEventListener("click", async () => {
+      const msg = container.querySelector("#tile-msg");
+      const r = await window.__vmAndroid.addTile();
+      msg.textContent =
+        r === "added"
+          ? "The quick button is ready. Swipe down twice from the top of the screen to see it."
+          : r === "by hand"
+          ? "Swipe down twice from the top of the screen, tap the pencil, and drag \"Add to Vomemocab\" up to the other buttons."
+          : "";
+    });
+
+  const remOn = container.querySelector("#rem-on");
+  if (remOn) {
+    const remHour = container.querySelector("#rem-hour");
+    const save = async () => {
+      Object.assign(state.today, { reminderEnabled: remOn.checked, reminderHour: Number(remHour.value) });
+      await window.api.todaySetSettings({ reminderEnabled: remOn.checked, reminderHour: Number(remHour.value) });
+      const msg = container.querySelector("#rem-msg");
+      msg.textContent = "Saved";
+      setTimeout(() => (msg.textContent = ""), 1500);
+    };
+    [remOn, remHour].forEach((x) => x.addEventListener("change", save));
+  }
+
   const capEnabled = container.querySelector("#cap-enabled");
   const capHotkey = container.querySelector("#cap-hotkey");
   const capMsg = container.querySelector("#cap-msg");

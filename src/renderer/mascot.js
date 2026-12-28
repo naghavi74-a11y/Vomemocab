@@ -443,8 +443,8 @@ window.Mascot = (function () {
       const cols = [p.accent === "#5B616B" ? "#9AA3AE" : p.accent, "#FBBF24", "#FF6B8B", "#4FD1C5"];
       const bits = [[-7, -5], [-4, -8], [0, -9], [4, -8], [7, -5], [-9, -1], [9, -1], [-5, -3], [5, -3], [2, -6]];
       fx = `<g class="px-confetti">${bits.map(([dx, dy], i) => `<rect x="8" y="${top + 3}" width="1" height="1" fill="${cols[i % 4]}" style="--dx:${dx}px;--dy:${dy}px"/>`).join("")}</g>`;
-      const cx = p.bubble ? 3 : p.signal ? 11 : 5, cy = top - 7;
-      fx += `<g class="px-check" fill="#22B07D">${[[0, 2], [1, 3], [2, 2], [3, 1], [4, 0]].map(([x, y]) => `<rect x="${cx + x}" y="${cy + y}" width="1" height="1.05"/>`).join("")}</g>`;
+      const cx = p.bubble ? 2 : p.signal ? 10 : 4, cy = top - 8;
+      fx += `<g class="px-check" fill="#22B07D">${[[6, 0], [5, 1], [6, 1], [0, 2], [4, 2], [5, 2], [0, 3], [1, 3], [3, 3], [4, 3], [1, 4], [2, 4], [3, 4], [2, 5]].map(([x, y]) => `<rect x="${cx + x}" y="${cy + y}" width="1" height="1.05"/>`).join("")}</g>`;
     } else if (t === "work" || t === "swap") {
       fx = `<g class="px-puff" fill="#C3CBD5"><rect x="2" y="14" width="1" height="1" style="--dx:-2px"/><rect x="13" y="14" width="1" height="1" style="--dx:2px"/><rect x="1" y="13" width="1" height="1" style="--dx:-2px"/><rect x="14" y="13" width="1" height="1" style="--dx:2px"/></g>`;
     }

@@ -89,6 +89,8 @@ const App = {
         chip.addEventListener("click", () => this.navigate("settings"));
       }
     }
+    // v47: a new user first chooses the languages.
+    if (window.FirstStart) await window.FirstStart.run();
     // v25: a short title tune when the app opens.
     if (window.Sfx) window.Sfx.music("intro") || window.Sfx.play("done");
     // v24: stat numbers count to their value when they appear.

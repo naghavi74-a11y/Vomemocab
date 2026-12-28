@@ -77,6 +77,16 @@ const srv = http.createServer((q, r) => {
     await wait(5000);
     pic("too-old");
     say(/newer version of/.test(screen()), "a phone with an old WebView says what to do");
+    // The quick button works on older phones too.
+    sh("input keyevent 3");
+    sh(`cmd statusbar add-tile ${PKG}/.AddTile`);
+    await wait(2500);
+    sh(`cmd statusbar click-tile ${PKG}/.AddTile`);
+    await wait(1200);
+    pic("old-quick-button");
+    await wait(4000);
+    const crash = sh("logcat -d -b crash,main,system | grep -E -A12 'Process: app.vomemocab|ANR in app.vomemocab' || true");
+    say(!front() && !crash, "the quick button runs there without opening the app", crash.slice(0, 900));
     process.exit(bad ? 1 : 0);
   }
 
@@ -105,11 +115,25 @@ const srv = http.createServer((q, r) => {
       }
     }
   };
+  const back1 = async () => (sh("input keyevent 4"), await wait(900));
   let p = await attach();
   await wait(2500);
   pic("first-start");
-  say(await p.evaluate(() => /VomemocabAndroid\/1/.test(navigator.userAgent) && document.documentElement.classList.contains("is-android") && isSecureContext), "the pages run in the app");
-  await p.evaluate(() => Tutorial.isOpen() && Tutorial.close());
+  say(await p.evaluate(() => /VomemocabAndroid\/2/.test(navigator.userAgent) && document.documentElement.classList.contains("is-android") && isSecureContext), "the pages run in the app");
+  say(await p.evaluate(() => FirstStart.isOpen() && /IELTS/.test(document.querySelector(".fs").innerText)), "a new user is first asked for his languages");
+  await p.evaluate(() => document.querySelector('.fs-card input[value="en"]').click());
+  await wait(400);
+  await p.evaluate(() => document.querySelector('[data-fs="next"]').click());
+  await wait(700);
+  pic("first-start-2");
+  await back1();
+  say(await p.evaluate(() => FirstStart.isOpen() && !!document.querySelector('[data-fs="account"]')) && front(), "back goes to the first question");
+  await p.evaluate(() => document.querySelector('[data-fs="next"]').click());
+  await wait(300);
+  await p.evaluate(() => document.querySelector('[data-fs="next"]').click());
+  await p.waitForFunction(() => !FirstStart.isOpen() && Tutorial.isOpen());
+  await wait(500);
+  await p.evaluate(() => Tutorial.close());
 
   // ---- space ----
   const place = await p.evaluate(() => ({ w: innerWidth, h: innerHeight, dpr: devicePixelRatio, wide: document.scrollingElement.scrollWidth - innerWidth }));
@@ -200,6 +224,29 @@ const srv = http.createServer((q, r) => {
   await p.evaluate(() => document.querySelector("#btn-clip").click());
   await wait(900);
   say((await inbox()).includes("obsolete"), "copy and paste work");
+
+  // ---- the quick button: copied text, without opening the app ----
+  await p.evaluate(() => navigator.clipboard.writeText("resilient"));
+  const asked = p.evaluate(() => window.__vmAndroid.addTile());
+  await wait(2500);
+  pic("add-quick-button");
+  const offered = await tapText(/^(Add tile|ADD TILE)$/);
+  say(offered && (await Promise.race([asked, wait(15000)])) === "added", "Android offers to add the quick button");
+  sh("input keyevent 3");
+  await wait(1200);
+  sh("cmd statusbar expand-settings");
+  await wait(2500);
+  pic("quick-settings");
+  sh(`cmd statusbar click-tile ${PKG}/.AddTile`);
+  await wait(1000);
+  pic("quick-button-tapped");
+  await wait(2500);
+  say(!front(), "the quick button doesn't open Vomemocab");
+  sh("cmd statusbar collapse");
+  start();
+  await wait(2500);
+  say((await inbox()).includes("resilient"), "the copied word is in the Inbox", await inbox());
+  say(/id=paste\b/.test(sh("dumpsys shortcut | grep -i 'id=paste' || true")), "the app's icon offers to add copied text");
 
   // ---- a day of questions, typed with a phone's keyboard ----
   const load = async (what) => {

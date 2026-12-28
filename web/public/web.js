@@ -244,6 +244,7 @@
       [...document.querySelectorAll("textarea, input:not([type]), input[type='text'], input[type='search'], input[type='email'], input[type='password'], #tq-boxes .lb-cell")].some((e) => seen(e) && !e.disabled && !e.readOnly && e.value.trim() && e.value !== e.defaultValue) ||
       !!document.querySelector(".app-dialog-wrap, .ai-wait") ||
       !!(window.Tutorial && window.Tutorial.isOpen()) ||
+      !!(window.FirstStart && window.FirstStart.isOpen()) ||
       !!(typeof App !== "undefined" && App.state && (App.state.job || App.state.aiBusy));
 
     async function change() {

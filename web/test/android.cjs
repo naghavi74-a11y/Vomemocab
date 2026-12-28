@@ -25,6 +25,7 @@ const say = (ok, text, more = "") => {
   await new Promise((r) => srv.listen(0, "127.0.0.1", r));
   const br = await chromium.launch();
   const dev = { ...devices["Pixel 7"], serviceWorkers: "block" };
+  dev.userAgent += " VomemocabAndroid/2";
   delete dev.defaultBrowserType;
   const ctx = await br.newContext(dev);
   await ctx.route("https://*.supabase.co/**", (rt) => rt.abort());
@@ -45,6 +46,7 @@ const say = (ok, text, more = "") => {
           setTimeout(() => send({ on: "speech", id: m.id, what: "end" }), 60);
         }
         if (m.do === "paste") send({ n: m.n, text: window.__clip || "" });
+        if (m.do === "addTile") send({ n: m.n, result: window.__tile || "added" });
         if (m.do === "copy") send({ n: m.n, ok: ((window.__clip = m.text), true) });
         if (m.do === "save") send(window.__cancel ? { n: m.n, canceled: true } : { n: m.n, ok: true });
       },
@@ -134,7 +136,14 @@ const say = (ok, text, more = "") => {
   await p.evaluate(() => App.navigate("settings"));
   await wait(700);
   const text = await p.locator("#view-root").innerText();
-  say(/choose Vomemocab in the menu that opens/.test(text) && !/Shortcut/.test(text), "Settings explains the Android way to add words");
+  say(/Hold a word until the menu/.test(text) && /App icon/.test(text) && !/Shortcut/.test(text), "Settings explains the Android ways to add words");
+  await p.locator("#btn-tile").click();
+  await wait(200);
+  say(/The quick button is ready/.test(await p.locator("#tile-msg").innerText()), "the quick button can be set up");
+  await p.evaluate(() => (window.__tile = "by hand"));
+  await p.locator("#btn-tile").click();
+  await wait(200);
+  say(/tap the pencil/.test(await p.locator("#tile-msg").innerText()), "on older phones it says how to do it by hand");
   await p.locator("#btn-voices").click();
   say((await told("voiceSettings")).length === 1, "the phone's voice settings can be opened");
   await p.locator("#btn-backup-save").click();

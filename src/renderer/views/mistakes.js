@@ -171,7 +171,7 @@ function render(view) {
       ${recheckHtml(ov, ctx)}
       <div class="card nm-empty">
         <h2>Nothing here yet</h2>
-        <p>When the AI marks something you write — a sentence in Today, your own sentence on a study sheet, the free writing in an exam, or a weekly writing or speaking task — it checks the word being tested for the mark. Every other mistake it finds (grammar, sentence structure, another word chosen badly, spelling) is saved here, grouped into topics you can study and practise.</p>
+        <p>When the AI marks something you write — a sentence in Today, your own sentence on a study sheet, the free writing in an exam, or a weekly writing task — it checks the word being tested for the mark. Every other mistake it finds (grammar, sentence structure, another word chosen badly, spelling) is saved here, grouped into topics you can study and practise.</p>
       </div>`;
     return;
   }

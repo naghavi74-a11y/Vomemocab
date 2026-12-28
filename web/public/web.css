@@ -103,9 +103,6 @@ html.is-web .m-tabs, html.is-web .m-more { display: none; }
 }
 
 /* The Inbox's Paste button (phone app) */
-.paste-card { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
-.paste-card p { flex: 1 1 220px; margin: 0; }
-.paste-card .primary { flex: none; display: inline-flex; align-items: center; gap: 8px; }
 
 .boot-error { margin: 12px; }
 
@@ -498,13 +495,32 @@ html.is-web :is(.mp-top, .mp-nav, .mp-grid, .mp-sum) { display: none; }
   html.is-web .tp-card:has(.tp-start) .tp-bar .day-sun g:not(.on) .e { fill: #B9C6D4; }
   html.is-web .tp-card .tp-bar > .tp-start { display: flex; justify-content: center; width: 100%; height: 52px; margin: 0; font-size: 17px; }
 
-  html.is-web .wd-head { flex-direction: row; align-items: center; gap: 12px; }
-  html.is-web .wd-head > :first-child { flex: 1; min-width: 0; }
-  html.is-web .wd-head > :last-child:not(:first-child) { flex: none; }
-  html.is-web .wd-tools { flex-wrap: nowrap; gap: 10px; }
-  html.is-web .wd-tools .wd-search { min-width: 0; flex: 1 1 50%; }
-  html.is-web .wd-tools .wd-tool:not(.wd-search) { flex: 1 1 50%; min-width: 0; }
-  html.is-web .wd-tools select { width: 100%; }
+  /* the Inbox: the box with the chosen words stands on the tabs */
+  html.is-web .in-list-card { padding: 14px 12px 6px; }
+  html.is-web .in-list-head { min-height: 26px; }
+  html.is-web .in-list-head h2 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  html.is-web .in-list-tools { flex: 1; justify-content: space-between; }
+  html.is-web .inbox-row { padding: 11px 0; gap: 10px; }
+  html.is-web .inbox-row.in-word.on { margin: 0 -9px; padding: 11px 9px; }
+  html.is-web .inbox-row.inbox-editor { padding: 13px 12px; }
+  html.is-web .inbox-row .tok { padding: 5px 4px; }
+  html.is-web .in-icon { width: 38px; height: 38px; margin-top: -3px; }
+  html.is-web .in-box { bottom: -24px; margin: 14px -4px 0; box-shadow: var(--px-line), 0 -10px 18px -8px rgba(23, 33, 58, 0.22) !important; }
+  html.is-web.kb-open .in-box { bottom: -24px; }
+  html.is-web.kb-open .in-box:not(:focus-within) { position: static; }
+
+  html.is-web .wd-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px 12px; }
+  html.is-web .wd-head > div { display: contents; }
+  html.is-web .wd-head > button { grid-area: 1 / 2; }
+  html.is-web .wd-sub { grid-column: 1 / -1; margin: 0; font-size: 14.5px; }
+  /* the page itself is the list: no frame around it */
+  html.is-web .wd-main { background: none; box-shadow: none !important; clip-path: none; filter: none; padding: 0; margin: 0; overflow: visible !important; }
+  html.is-web .wd-tabs[hidden] { display: none; }
+  html.is-web .wd-tabs button { flex: 1; }
+  html.is-web .wd-main::before, html.is-web .wd-main::after { display: none; }
+  html.is-web .wd-tools select { max-width: 46%; }
+  html.is-web .wd-fold, html.is-web #wd-list > .wd-rows { background: var(--surface); }
+  html.is-web #wd-list > .wd-rows { --pb: var(--px-soft); box-shadow: var(--px-line); padding: 0 4px; }
   html.is-web .wd-filters { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin: 0 -16px; padding: 2px 16px; }
   html.is-web .wd-filters > * { flex: none; }
 }

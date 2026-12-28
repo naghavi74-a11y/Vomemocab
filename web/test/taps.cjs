@@ -80,6 +80,12 @@ const REACH = `(sel) => {
 
 // The tour, as someone new sees it. press = a tap or a click.
 async function checkTour(pg, size, press) {
+  // (first the two questions about the languages: library.cjs)
+  await pg.waitForSelector(".fs-card", { timeout: 8000 });
+  (await pg.evaluate(`(${REACH})(".fs button, .fs-card")`)).forEach((c) => fail(`${size}: first start: ${c}`));
+  await press('.fs-card:has(input[value="en"])');
+  await press('[data-fs="next"]');
+  await press('[data-fs="next"]');
   const open = await pg.waitForSelector(".tu .tu-box", { timeout: 8000 }).then(() => true, () => false);
   if (!open) return fail(`${size}: the tutorial does not start for someone new`);
   pass(`${size}: the tutorial starts by itself for someone new`);

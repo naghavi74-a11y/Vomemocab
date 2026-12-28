@@ -157,7 +157,7 @@ function renderBusy(view, msg) {
 
 const MODE_LABEL = { smart: "Smart review", mistakes: "My mistakes", sessions: "Sessions", words: "Chosen words", exam: "Mistakes from an exam" };
 const modeLabel = (m) => MODE_LABEL[m] || (m ? String(m).charAt(0).toUpperCase() + String(m).slice(1) : "Exam");
-const CHECK_SVG = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M5 12 L10 17 L19 7" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+const CHECK_SVG = window.Art.tick(12);
 const TRASH_SVG = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M5 7 H19 M10 7 V5 H14 V7 M7 7 L8 19 H16 L17 7 M10.5 11 V16 M13.5 11 V16" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 
 // Entry point (also used by "New exam").

@@ -12,6 +12,11 @@
         <item name="android:forceDarkAllowed" tools:targetApi="29">false</item>
     </style>
 
+    <style name="Theme.Vomemocab.Nothing" parent="@android:style/Theme.Translucent.NoTitleBar">
+        <item name="android:windowAnimationStyle">@null</item>
+        <item name="android:windowDisablePreview">true</item>
+    </style>
+
     <style name="Theme.Vomemocab.Start" parent="Theme.SplashScreen">
         <item name="windowSplashScreenBackground">@color/mist</item>
         <item name="windowSplashScreenAnimatedIcon">@drawable/start_icon</item>

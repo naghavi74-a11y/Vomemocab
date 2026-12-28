@@ -145,6 +145,17 @@ window.Views.sheets = {
 
     await loadSessions();
 
+    // Opened from a session on the Words page.
+    const wanted = ctx.app.state.openSheet;
+    ctx.app.state.openSheet = null;
+    if (wanted) {
+      const s = (await window.api.listSessions()).find((x) => x.id === wanted);
+      if (s) {
+        await showSheet(s);
+        if (detail.getBoundingClientRect().top > window.innerHeight * 0.4) detail.scrollIntoView({ block: "start" });
+      }
+    }
+
     return () => {
       window.removeEventListener("app:sheet-ready", onSheetReady);
       window.removeEventListener("app:sheet-error", onSheetError);

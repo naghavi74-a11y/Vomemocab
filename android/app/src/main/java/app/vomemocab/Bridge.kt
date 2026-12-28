@@ -1,9 +1,13 @@
 package app.vomemocab
 
+import android.app.StatusBarManager
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.ComponentName
 import android.content.Intent
+import android.graphics.drawable.Icon
 import android.net.Uri
+import android.os.Build
 import android.webkit.WebView
 import androidx.core.content.getSystemService
 import androidx.core.net.toUri
@@ -60,6 +64,7 @@ class Bridge(private val app: MainActivity) {
             "speak" -> speech.speak(m.getInt("id"), m.getString("text"), m.getString("lang"), m.optDouble("rate", 1.0).toFloat(), m.optDouble("volume", 1.0).toFloat())
             "quiet" -> speech.quiet()
             "typing" -> app.typing()
+            "addTile" -> addTile(m)
             "voiceSettings" -> app.start(Intent("com.android.settings.TTS_SETTINGS"))
             "open" -> app.openOutside(m.getString("url").toUri())
             "paste" -> reply(m) { put("text", app.getSystemService<ClipboardManager>()?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(app)?.toString() ?: "") }
@@ -69,6 +74,21 @@ class Bridge(private val app: MainActivity) {
             }
             "save" -> save(m)
             "textsDone" -> Texts.remove(app, m.getJSONArray("ids"))
+        }
+    }
+
+    /** Android asks whether the button may join the Quick Settings (from Android 13 on). */
+    private fun addTile(m: JSONObject) {
+        if (Build.VERSION.SDK_INT < 33) return reply(m) { put("result", "by hand") }
+        val bar = app.getSystemService<StatusBarManager>() ?: return reply(m) { put("result", "by hand") }
+        bar.requestAddTileService(ComponentName(app, AddTile::class.java), app.getString(R.string.tile), Icon.createWithResource(app, R.drawable.tile), app.mainExecutor) { code ->
+            reply(m) {
+                put("result", when (code) {
+                    StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ADDED, StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ALREADY_ADDED -> "added"
+                    StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_NOT_ADDED -> "no"
+                    else -> "by hand"
+                })
+            }
         }
     }
 

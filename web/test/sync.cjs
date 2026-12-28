@@ -47,6 +47,7 @@ async function device(br, name) {
     }
     return reply(rt, {}, /\/ai\//.test(u.pathname) ? 503 : 200);
   });
+  await ctx.addInitScript(() => localStorage.setItem("vmTutorial", "1")); // (somebody who knows the app)
   const p = (d.p = await ctx.newPage());
   p.on("pageerror", (e) => d.errs.push(String(e)));
   p.on("load", () => d.loads++);
@@ -54,7 +55,6 @@ async function device(br, name) {
     await p.waitForFunction(() => typeof App !== "undefined" && document.querySelector("#tabs .tab-btn"));
     await wait(700);
     await p.evaluate(() => {
-      if (Tutorial.isOpen()) Tutorial.close();
       if (!window.asked) {
         window.asked = [];
         const show = AppDialog.show;

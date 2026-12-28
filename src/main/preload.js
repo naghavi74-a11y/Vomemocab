@@ -58,6 +58,8 @@ contextBridge.exposeInMainWorld("api", {
   dialogReply: (id, response) => ipcRenderer.send("ui:dialog-reply", id, response),
   langSetUi: (code) => ipcRenderer.invoke("lang:setUi", code),
   langSet: (code) => ipcRenderer.invoke("lang:set", code),
+  startAsk: (known) => ipcRenderer.invoke("start:ask", known),
+  startChoose: (x) => ipcRenderer.invoke("start:choose", x),
   voiceStatus: () => ipcRenderer.invoke("voice:status"),
   voiceDownload: (id) => ipcRenderer.invoke("voice:download", id),
   onVoiceProgress: on("voice:progress"),
@@ -152,7 +154,6 @@ contextBridge.exposeInMainWorld("api", {
   inboxDelete: (ids) => ipcRenderer.invoke("inbox:delete", ids),
   inboxToSession: (payload) => ipcRenderer.invoke("inbox:toSession", payload),
   inboxUpdate: (payload) => ipcRenderer.invoke("inbox:update", payload),
-  inboxAddSentence: (payload) => ipcRenderer.invoke("inbox:addSentence", payload),
   inboxAddText: (payload) => ipcRenderer.invoke("inbox:addText", payload),
   // v32: account
   accountPlan: () => ipcRenderer.invoke("account:plan"),

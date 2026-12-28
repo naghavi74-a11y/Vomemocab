@@ -48,13 +48,13 @@ const answer = { id: "x", object: "chat.completion", model: "m", choices: [{ ind
       if (/chat\/completions/.test(u.pathname)) return reply(rt, answer);
       return reply(rt, {}, u.pathname.startsWith("/storage/") && rt.request().method() === "GET" ? 404 : 200);
     });
+    await ctx.addInitScript(() => localStorage.setItem("vmTutorial", "1")); // (somebody who knows the app)
     const p = await ctx.newPage();
     const errs = [];
     p.on("pageerror", (e) => errs.push(String(e)));
     await p.goto(`http://127.0.0.1:${srv.address().port}/index.html`);
     await p.waitForFunction(() => typeof App !== "undefined" && document.querySelector("#tabs .tab-btn"));
     await p.waitForTimeout(600);
-    await p.evaluate(() => Tutorial.isOpen() && Tutorial.close());
     const cfg = () => p.evaluate(() => window.api.aiConfig());
     const ask = async () => {
       await p.evaluate(() => window.api.accountPlan());
@@ -93,7 +93,6 @@ const answer = { id: "x", object: "chat.completion", model: "m", choices: [{ ind
     const before = own;
     const r = await p.evaluate(async () => [await window.api.saveProviderKey({ providerId: "openai", apiKey: "x" }), await window.api.listModels({ providerId: "openai" }), await window.api.selectModel({ providerId: "openai", modelId: "gpt-test" })]);
     say(r.every((x) => x.ok === false && /switched off/.test(x.error)) && own === before, "a key cannot be saved or used another way");
-    await p.evaluate(() => Tutorial.close && Tutorial.isOpen() && Tutorial.close());
 
     await p.evaluate(() => window.api.accountSignOut());
     await p.evaluate(() => App.navigate("today"));

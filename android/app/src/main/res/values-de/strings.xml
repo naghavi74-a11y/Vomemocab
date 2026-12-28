@@ -1,6 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="added">In den Eingang gelegt</string>
+    <string name="added">„%1$s“ ist im Eingang</string>
+    <string name="nothing">Kopiere zuerst ein Wort oder einen Satz</string>
+    <string name="tile">Zu Vomemocab hinzufügen</string>
+    <string name="paste">Kopiertes hinzufügen</string>
+    <string name="paste_long">Kopierten Text in den Eingang legen</string>
     <string name="offline">Der erste Start braucht das Internet. Prüfe deine Verbindung.</string>
     <string name="again">Noch einmal versuchen</string>
     <string name="old">Vomemocab braucht eine neuere Version von „Android System WebView“, einem Teil deines Handys.</string>

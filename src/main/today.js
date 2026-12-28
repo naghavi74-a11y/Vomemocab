@@ -29,9 +29,11 @@ const writing = require("./writing");
 const plan = require("./todayPlan");
 const bank = require("./practiceBank");
 const senses = require("./senses");
+const aimer = require("./aim");
 const SITUATIONS = require("./textSituations");
 
 const IDK = "__idk__";
+const NOT_KNOWN = "(I don't know)";
 // listenAccent: voice for listening practice — "en_US", "en_GB" or "mix".
 const DEFAULTS = { reminderEnabled: true, reminderHour: 19, listenAccent: "en_US" };
 const LISTEN_ACCENTS = ["en_US", "en_GB", "mix"];
@@ -334,6 +336,11 @@ function cueFor(answer, level = 1) {
 }
 
 /** 0–14: how valuable a word is to learn now (unknown = middle). */
+/** v47: the letters of a repeated question: the part that went wrong is missing (aim.js). */
+function aimedCue(answer, level, a) {
+  const r = aimer.aim({ ...a, right: answer, lang: require("./lang").active() });
+  return { ...cueFor(answer, level), shape: r.shape, blanks: r.blanks, kind: r.kind };
+}
 function valueScore(w) {
   const band = Number(w.freq_band);
   const freq = band >= 1 && band <= 5 ? (6 - band) * 2 : 5;
@@ -387,7 +394,9 @@ function wrongOptions(word, info, pool, opts, field) {
     list.push({ text, score });
   }
   list.sort((a, b) => a.score - b.score);
-  const out = [];
+  // v47: after a mistake the option that was taken for the right one is there again.
+  const mixed = opts.mixedUp && list.find((x) => norm(x.text) === norm(field === "word" ? opts.mixedUp.word : opts.mixedUp.meaning));
+  const out = mixed ? [mixed.text] : [];
   for (const x of list) if (out.length < 3 && !out.includes(x.text) && norm(x.text) !== norm(mine)) out.push(x.text);
   return out;
 }
@@ -448,7 +457,8 @@ function makeItem(type, word, info, pool, opts = {}) {
       transcript: x.s,
       cloze: x.gap,
       level: opts.level || 0,
-      cue: opts.level ? cueFor(x.f, opts.level) : null,
+      cue: opts.aim ? aimedCue(x.f, opts.level, opts.aim) : opts.level ? cueFor(x.f, opts.level) : null,
+      aim: opts.aim,
       answer: x.f,
       accepted: Array.from(new Set([norm(x.f), norm(headword(word.word))])),
     };
@@ -466,7 +476,8 @@ function makeItem(type, word, info, pool, opts = {}) {
     cloze: x ? x.gap : "",
     filled: x ? x.s : info.example,
     level,
-    cue: level ? cueFor(answer, level) : null,
+    cue: opts.aim ? aimedCue(answer, level, opts.aim) : level ? cueFor(answer, level) : null,
+    aim: opts.aim,
     answer,
     accepted: Array.from(new Set([norm(answer), norm(headword(word.word))])),
   };
@@ -752,6 +763,7 @@ function publicItem(it) {
   if (it.type === "copy") Object.assign(out, { word: it.word, example: it.example });
   if (it.type === "write_text") Object.assign(out, { words: it.words.map(({ word, meaning, pos }) => ({ word, meaning, pos })), need: it.need, situation: it.situation });
   if (it.type === "recall_cued" || it.type === "recall_free") Object.assign(out, { cloze: it.cloze, cue: it.awaitingSecond ? cueFor(it.answer) : it.cue, secondChance: !!it.awaitingSecond });
+  if (it.tip && !it.answered) out.tip = it.tip;
   if (it.answered && it.feedback) out.feedback = it.feedback;
   // v23: the half-written answer survives tab switches and restarts, and an
   // answer still being checked by the AI is shown as "checking" on return.
@@ -1083,8 +1095,8 @@ function withRightSentence(it, word, info) {
   if (sentencesOf(word, info).some((x) => x.s === now)) return it;
   const x = pickSentence(word, info, { noCard: true });
   if (it.type === "listen_meaning" && x) return { ...it, audioText: x.s, transcript: x.s };
-  const other = makeItem(it.type === "listen_meaning" ? "dictation" : it.type, word, info, [], { retry: it.retry, keep: true, noCard: true, level: it.level });
-  return { ...other, id: it.id, part: it.part, tries: it.tries };
+  const other = makeItem(it.type === "listen_meaning" ? "dictation" : it.type, word, info, [], { retry: it.retry, keep: true, noCard: true, level: it.level, aim: it.aim });
+  return { ...other, id: it.id, part: it.part, tries: it.tries, tip: it.tip, tipAfter: it.tipAfter };
 }
 
 // ------------------------------------------------------------ "something is wrong with this question"
@@ -1210,6 +1222,65 @@ async function checkSynonym(it, typed) {
     20000
   );
   return { synonym: !!(data && data.synonym), note: String((data && data.note) || "") };
+}
+
+/**
+ * v47: before the repeated questions of a part begin, the AI looks once at what
+ * was typed: which part of the word is the hard one, and one short tip. What it
+ * says is checked (aim.js); without it the app's own choice stays.
+ */
+async function aimWithAi() {
+  const s = loadSession();
+  if (!s || s.finished || s.paused || !ai.isConfigured()) return 0;
+  const part = partNow(s);
+  const ahead = s.items.slice(s.pos + 1).filter((it) => it.part === part);
+  const todo = ahead.filter((it) => it.retry && it.aim && !it.answered && it.tries === 1).slice(0, 12);
+  if (!todo.length || ahead.filter((it) => !it.retry).length > 2 || (s.aimed || []).includes(part)) return 0;
+  s.aimed = [...(s.aimed || []), part];
+  saveSession(s);
+  const data = await withTimeout(
+    ai.callJson({
+      feature: "practice",
+      quiet: true,
+      system: prompts.getPrompt("practice_aim"),
+      user: todo
+        .map((it, i) => `${i + 1}. Answer: ${it.answer}\nMeaning: ${it.meaning}${it.pos ? ` (${it.pos})` : ""}\nSentence: ${it.cloze || "(none)"}\nThe learner wrote: ${it.aim.typed || "(nothing)"}`)
+        .join("\n\n"),
+      schema: {
+        type: "object",
+        properties: {
+          items: {
+            type: "array",
+            items: { type: "object", properties: { n: { type: "integer" }, part: { type: "string" }, tip: { type: "string" } }, required: ["n", "part", "tip"] },
+          },
+        },
+        required: ["items"],
+      },
+      maxTokens: 300 + 90 * todo.length,
+    }),
+    25000
+  );
+  const now = loadSession();
+  if (!now || now.id !== s.id) return 0;
+  let used = 0;
+  for (const r of (data && data.items) || []) {
+    const asked = todo[Number(r.n) - 1];
+    const it = asked && now.items.find((x, i) => x.id === asked.id && i > now.pos); // (never the one on the screen)
+    if (!it || it.answered || !it.cue || !it.aim) continue;
+    const better = aimer.aimAt(it.answer, r.part);
+    if (better && aimer.covers(better.blanks, { ...it.aim, right: it.answer, lang: require("./lang").active() }, it.cue.kind)) it.cue = { ...it.cue, ...better };
+    const tip = String(r.tip || "").replace(/\s+/g, " ").trim();
+    if (tip && tip.length <= 160) {
+      // A tip that gives the missing letters away is shown after the answer.
+      const missing = it.cue.blanks.map(([a, b]) => [...it.answer].slice(a, b).join("").toLowerCase()).filter((x) => x.length > 2);
+      const says = tip.toLowerCase();
+      const tells = says.includes(it.answer.toLowerCase()) || says.includes(headword(it.word).toLowerCase()) || missing.some((x) => says.includes(x));
+      it[tells ? "tipAfter" : "tip"] = tip;
+    }
+    used++;
+  }
+  if (used) saveSession(now);
+  return used;
 }
 
 // v22: mark ONLY the focus of the question; other mistakes in the sentence are
@@ -1351,14 +1422,19 @@ function againItem(s, it, wordId) {
   if (["choose_meaning", "choose_word"].includes(it.type) && tries === 1) {
     const ctx = gather();
     const typed = new Set(s.items.filter((x) => x.part === 1 && x.wordId != null).map((x) => x.wordId));
-    copy = makeItem(it.type === "choose_meaning" ? "choose_word" : "choose_meaning", word, info, ctx.pool, { ...opts, similar: ctx.similar, banned: typed });
-    level = 1; // missed again: half of the word is given
+    const mixedUp = ctx.pool.find((x) => x.id !== wordId && norm(it.type === "choose_meaning" ? x.meaning : x.word) === norm(it.given));
+    copy = makeItem(it.type === "choose_meaning" ? "choose_word" : "choose_meaning", word, info, ctx.pool, { ...opts, similar: ctx.similar, banned: typed, mixedUp });
+    level = 1; // missed again: more of the word is given
   } else if ((it.type === "send" || it.type === "spot") && tries === 1) {
     copy = makeUseItem(word, info, { not: it.code, retry: true });
     level = 0;
   }
   if (!copy && level >= 3) copy = makeItem("copy", word, info, [], opts);
-  if (!copy) copy = makeItem(heard ? "listen_gap" : "recall_cued", word, info, [], { ...opts, level });
+  if (!copy) {
+    const wrote = !PICK.includes(it.type) && it.type !== "write_text" && it.given && it.given !== NOT_KNOWN ? it.given : "";
+    const aim = { was: it.answer || headword(word.word), typed: wrote, turn: it.aim ? 2 : 1, last: (it.cue && it.cue.blanks) || null };
+    copy = makeItem(heard ? "listen_gap" : "recall_cued", word, info, [], { ...opts, level, aim });
+  }
   if (copy.level == null) copy.level = level;
   return { ...copy, part: it.part, tries, retry: true };
 }
@@ -1414,6 +1490,7 @@ async function answer(p) {
   } finally {
     it.pendingAt = 0;
     saveSession(s);
+    aimWithAi().catch((e) => require("./logger").warn("today", `The repeated questions stay as the app made them: ${e.message}`));
   }
 }
 
@@ -1439,7 +1516,7 @@ async function answerInner(p) {
   const idk = raw === IDK;
   const skill = SKILL_OF[it.type];
   const first = !it.retry;
-  if (!p.claimSynonym) it.given = idk ? "(I don't know)" : raw;
+  if (!p.claimSynonym) it.given = idk ? NOT_KNOWN : raw;
 
   // "My word also fits": the learner claims a synonym after a wrong answer.
   if (p.claimSynonym) {
@@ -1540,10 +1617,12 @@ async function answerInner(p) {
     if ((it.type === "recall_cued" || it.type === "recall_free") && it.filled) extra.unshift(`In the sentence: ${it.filled}`);
   }
 
+  if (it.tip || it.tipAfter) extra.unshift(`Tip: ${it.tip || it.tipAfter}`);
+
   let back = null;
   // Log the FIRST attempt only (retries are practice, not evidence).
   if (first) {
-    const userAnswer = idk ? "(I don't know)" : raw;
+    const userAnswer = idk ? NOT_KNOWN : raw;
     const isNewEvent = !it.eventId;
     if (!isNewEvent) {
       db.updateEventResult(it.eventId, { rating, correct, explanation });
@@ -2041,6 +2120,7 @@ module.exports = {
     levenshtein,
     makeItem,
     makeUseItem,
+    publicItem,
     renewSentences,
     sentencesOf,
     pickSentence,

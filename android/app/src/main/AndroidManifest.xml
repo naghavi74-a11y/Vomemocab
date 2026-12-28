@@ -35,6 +35,7 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
         </activity>
 
         <!-- "Vomemocab" in the menu of selected text and under Share, in every app. -->
@@ -57,5 +58,24 @@
                 <data android:mimeType="text/plain" />
             </intent-filter>
         </activity>
+
+        <!-- The copied text goes to the Inbox: a button in the Quick Settings, and an entry on the app's icon. -->
+        <activity
+            android:name=".PasteActivity"
+            android:exported="false"
+            android:theme="@style/Theme.Vomemocab.Nothing"
+            android:taskAffinity=""
+            android:excludeFromRecents="true"
+            android:noHistory="true" />
+        <service
+            android:name=".AddTile"
+            android:exported="true"
+            android:icon="@drawable/tile"
+            android:label="@string/tile"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
     </application>
 </manifest>

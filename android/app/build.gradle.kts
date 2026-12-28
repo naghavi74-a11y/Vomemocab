@@ -15,8 +15,8 @@ android {
         targetSdk = 36
         // Goes up only when something in this folder changes: the pages of the
         // app come from the internet and update themselves.
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "1.1"
         buildConfigField("String", "START", "\"https://naghavi74-a11y.github.io/Vomemocab/\"")
         buildConfigField("boolean", "PROBE", "false")
         manifestPlaceholders["clearText"] = "false"

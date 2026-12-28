@@ -10,6 +10,7 @@
 :root {
   --pixel: "Pixelify Sans", "Lexend", system-ui, sans-serif;
   --px-ink: #17213A;
+  --tick: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 7 6' shape-rendering='crispEdges'%3E%3Cpath d='M6 0h1v2h-1v1h-1v1h-1v1h-1v1h-1v-1h-1v-1h-1v-2h1v1h1v1h1v-1h1v-1h1v-1h1z'/%3E%3C/svg%3E");
   --px-soft: #C9D3DF;
   --px-drop: #D5DEE8;
   --radius: 0px;
@@ -67,7 +68,7 @@ kbd,
 .tab-badge,
 .mastery-num,
 .ex-lv-head strong,
-.wd-ses-open > div:first-child {
+.wd-ses-name {
   font-family: var(--pixel) !important; letter-spacing: 0.2px;
 }
 h1 { font-size: 40px; font-weight: 600; letter-spacing: 0; }
@@ -165,7 +166,7 @@ kbd { border: 0 !important; background: rgba(23, 33, 58, 0.12) !important; paddi
 /* ---- checkboxes and radio marks: squares ---- */
 input[type="checkbox"] { appearance: none; -webkit-appearance: none; width: 18px !important; height: 18px !important; background: #fff; box-shadow: inset 0 0 0 2px var(--px-ink); border-radius: 0; display: inline-grid; place-content: center; }
 input[type="checkbox"]:checked { background: var(--ink); }
-input[type="checkbox"]:checked::after { content: ""; width: 10px; height: 8px; background: var(--sun); clip-path: polygon(0 50%, 25% 50%, 25% 75%, 50% 75%, 50% 25%, 75% 25%, 75% 0, 100% 0, 100% 25%, 75% 25%, 75% 50%, 50% 50%, 50% 100%, 25% 100%, 25% 75%, 0 75%); }
+input[type="checkbox"]:checked::after { content: ""; width: 14px; height: 12px; background: var(--sun); -webkit-mask: var(--tick) center / 100% 100% no-repeat; mask: var(--tick) center / 100% 100% no-repeat; }
 .source-check { border-radius: 0 !important; clip-path: var(--notch); }
 
 
@@ -173,12 +174,11 @@ input[type="checkbox"]:checked::after { content: ""; width: 10px; height: 8px; b
 .spinner { border-radius: 0 !important; border-width: 3px !important; animation-timing-function: steps(4) !important; }
 
 /* descriptions inside big buttons stay in the reading font */
-button p, button small, button .text-muted, .source-card > span:not(.source-badge):not(.source-check), .source-card div, .size-btn span, .wd-ses-open div:last-child { font-family: var(--sans) !important; letter-spacing: 0; }
+button p, button small, button .text-muted, .source-card > span:not(.source-badge):not(.source-check), .source-card div, .size-btn span, .wd-ses-meta { font-family: var(--sans) !important; letter-spacing: 0; }
 .source-card strong, .size-btn strong { font-family: var(--pixel) !important; }
 .ex-step { border-radius: 0 !important; clip-path: var(--notch); font-family: var(--pixel) !important; }
 .ex-stats div { background: #fff !important; }
 .ex-stats strong { font-size: 28px; }
-input[type="checkbox"]:checked::after { width: 12px; height: 10px; }
 .mascot-float { padding: 8px 14px 8px 10px !important; }
 .spot-px { image-rendering: pixelated; display: block; }
 
