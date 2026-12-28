@@ -19,6 +19,8 @@ const KEEP_NOTES_DAYS = 400;
 
 // key: what a row is (without its number). Written once in SQL for the
 // triggers, with R for the row; `parent` rows go with the row they belong to.
+// Numbers of other rows: refs = always there, weak = emptied when that row is
+// gone, goes = may be empty, otherwise the row goes with the one it names.
 const TABLES = [
   { t: "sessions", key: "R.created_at", at: "created_at" },
   {
@@ -37,6 +39,7 @@ const TABLES = [
   { t: "question_feedback", key: "R.created_at || '|' || IFNULL(R.question_index, '')", at: "created_at", weak: { exam_id: "exams" } },
   { t: "mistake_topics", key: "R.topic_key", at: "created_at", max: ["reopened"], newer: (r) => `${String((r.fix_days || "").length).padStart(6, "0")}${r.fixed_at || ""}${r.sheet_at || ""}` },
   { t: "writing_log", key: "R.created_at || '|' || IFNULL(R.source, '')", at: "created_at" },
+  { t: "learner_log", key: "R.created_at || '|' || R.kind || '|' || IFNULL(R.item, '') || '|' || IFNULL(R.topic, '') || '|' || IFNULL(R.n, '')", at: "created_at", goes: { word_id: "words" }, max: ["voided"] },
   { t: "checked_texts", key: "R.text_key", at: "created_at" },
   { t: "texts_to_check", key: "R.text", at: "created_at", weak: { word_id: "words" } },
   { t: "found_mistakes", key: "R.created_at || '|' || R.kind || '|' || R.category || '|' || IFNULL(R.wrong_part, '') || '|' || IFNULL(R.fix_part, '') || '|' || IFNULL(R.start, '')", at: "created_at", weak: { word_id: "words", text_id: "checked_texts" }, max: ["dismissed", "resolved"] },
@@ -129,7 +132,7 @@ function renumber(text, map, own = {}) {
     changed = true;
     return to;
   };
-  const NAMES = { wordId: "words", word_id: "words", wordIds: "words", word_ids: "words", eventId: "word_events", eventIds: "word_events", examId: "exams", exam_id: "exams", sessionId: "sessions", session_id: "sessions", ...own };
+  const NAMES = { wordId: "words", word_id: "words", wordIds: "words", word_ids: "words", eventId: "word_events", eventIds: "word_events", logId: "learner_log", logIds: "learner_log", examId: "exams", exam_id: "exams", sessionId: "sessions", session_id: "sessions", ...own };
   const walk = (v, name) => {
     if (Array.isArray(v)) return v.map((x) => (NAMES[name] && typeof x === "number" ? one(NAMES[name], x) : walk(x, name)));
     if (!v || typeof v !== "object") return v;
@@ -188,6 +191,8 @@ const SETTINGS = {
   fix_exam_history: (m, t) => union((x) => x.at, (a, b) => (b.items ? b : a), (x) => x.at)(m, t).slice(-100),
   retention_checks: (m, t) => union((x) => x.at || JSON.stringify(x), (a) => a, (x) => x.at)(m, t).slice(-36),
   mistakes_analysis: byTime((x) => x && x.at),
+  learner_coach: byTime((x) => x && x.at),
+  pace_since: (m, t) => (m && t ? (m < t ? m : t) : m || t),
   practice_bank_day: (m, t) => ((m || {}).day === (t || {}).day && (m || {}).n > (t || {}).n ? m : t || m),
   sense_check_day: (m, t) => ((m || {}).day === (t || {}).day && (m || {}).n > (t || {}).n ? m : t || m),
   use_tasks_v1: (m, t) => {
@@ -199,7 +204,7 @@ const SETTINGS = {
 };
 const SESSIONS = new Set(["today_session_v2", "today_extra_v1", "fix_exam_session_v1"]);
 // Only about this device.
-const OWN = new Set(["reports_waiting", "memory_model_v1", "recompute_words", "today_reminder_last"]);
+const OWN = new Set(["reports_waiting", "memory_model_v1", "memory_pace", "recompute_words", "today_reminder_last"]);
 
 // ------------------------------------------------------------ the merge
 
@@ -279,6 +284,11 @@ function merge(d, theirsDb, baseDb, { since = "" } = {}) {
       if (o[c] == null) return null;
     }
     for (const [c, table] of Object.entries(X.weak || {})) if (r[c] != null) o[c] = map(table, r[c]);
+    for (const [c, table] of Object.entries(X.goes || {})) {
+      if (r[c] == null) continue;
+      o[c] = map(table, r[c]);
+      if (o[c] == null) return null;
+    }
     if (X.context) {
       o.context_id = map(r.context_type === "exam" ? "exams" : "sessions", r.context_id);
       if (o.context_id == null) return null;
@@ -308,6 +318,7 @@ function merge(d, theirsDb, baseDb, { since = "" } = {}) {
           if (X.t === "words") {
             d.prepare(`DELETE FROM word_events WHERE word_id = ?`).run(r.id);
             d.prepare(`DELETE FROM word_skills WHERE word_id = ?`).run(r.id);
+            if (M.have.has("learner_log")) d.prepare(`DELETE FROM learner_log WHERE word_id = ?`).run(r.id);
           }
           d.prepare(`DELETE FROM ${X.t} WHERE id = ?`).run(r.id);
           if (silently) quiet.set(`${X.t}\n${r._plain}`, String(r[X.at] || ""));

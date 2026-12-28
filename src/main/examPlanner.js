@@ -13,7 +13,8 @@
 //   size   — quick / standard / full
 // and may remove individual words from the preview. Everything else (items
 // per level, the focus of each item, the mistake pattern each error sentence
-// re-tests, sentence difficulty) follows from the learning record.
+// re-tests, sentence difficulty) follows from the learner's profile (learner.js):
+// from every answer, wherever it was given, the newest ones first.
 //
 // The plan is shown to the user as a preview and the SAME plan is then handed
 // to the exam engine, so the exam always matches what was previewed.
@@ -21,7 +22,9 @@
 const db = require("./db");
 const examConfig = require("./examConfig");
 const memory = require("./memory");
-const { importanceScore, weakDimensions, FOCUS_ROTATION } = require("./examEngine");
+const learner = require("./learner");
+const topics = require("./topics");
+const { importanceScore, weakDimensions, focusFor } = require("./examEngine");
 
 const plans = new Map(); // id -> plan (kept in memory until generated)
 let nextId = 1;
@@ -34,19 +37,34 @@ function isDue(w) {
   return w.next_review_date && new Date(w.next_review_date).getTime() <= nowMs();
 }
 
-function totalErrors(w) {
-  return (w.err_meaning || 0) + (w.err_form || 0) + (w.err_collocation || 0) + (w.err_preposition || 0);
-}
+/** How much went wrong with a word and is not healed yet (0 = nothing). */
+const trouble = (w) => learner.ofWord(w.id).weight;
+const TROUBLE = 0.25; // from here on a word counts as one with mistakes
 
 function activePatternsByWord() {
   const map = {};
-  for (const p of db.getPatterns(200)) {
-    if (!p.word || p.wrong_count <= p.right_count) continue;
+  for (const p of learner.patterns(300)) {
+    if (!p.word) continue;
     const k = p.word.toLowerCase();
     (map[k] = map[k] || []).push(p);
   }
   return map;
 }
+
+// Grammar topics whose mistake can be built into a sentence around a word.
+const IN_A_SENTENCE = new Set([
+  "a_an", "the_specific", "zero_article", "uncountable", "singular_plural", "subject_verb", "prep_after_word", "prep_phrases", "ing_or_to", "passive", "modals", "word_form", "possessive", "partners", "past_forms", "relative",
+  "gender", "case_verb", "case_prep", "two_way", "genitive", "adjective_end", "perfect", "verb_forms", "plural", "verb_end", "separable", "infinitive_zu", "reflexive",
+]);
+/** What the learner gets wrong in own texts, as something to build an error from. */
+const grammarPatterns = () =>
+  learner
+    .profile()
+    .grammar.filter((t) => t.weight >= 0.5 && IN_A_SENTENCE.has(t.key) && topics.get(t.key))
+    .slice(0, 4)
+    .map((t) => ({ pattern_key: t.title, rule: t.rule, example_wrong: t.examples[0] && t.examples[0][0], example_right: t.examples[0] && t.examples[0][1] }));
+
+const PART = { meaning: "meaning", recall: "recall", listening: "listening", spelling: "spelling", preposition: "preposition", collocation: "word partner", form: "word form", register: "style", use: "own sentence" };
 
 // Skills of a word that are due now, e.g. ["meaning", "use"].
 function dueSkills(w, skillsMap) {
@@ -64,9 +82,10 @@ function reasonsFor(w, patternsByWord, skillsMap) {
   const r = [];
   if (!w.times_tested) r.push("new");
   if (w.state === "misunderstood") r.push("misunderstood");
-  const pats = patternsByWord[w.word_lower] || [];
-  if (pats.length) r.push(`mistake: ${pats[0].pattern_key}`);
-  else if (totalErrors(w) && (w.mastery_score || 0) < 60) r.push("recent mistakes");
+  const rival = learner.rivalOf(w.id);
+  const open = learner.ofWord(w.id).list.filter((t) => t.weight >= TROUBLE);
+  if (rival) r.push(`mixed up with ${rival.word}`);
+  if (open.length) r.push(`mistake: ${PART[open[0].area]}`);
   const due = dueSkills(w, skillsMap);
   if (due.length) r.push(`due: ${due.join(", ")}`);
   else if (isDue(w)) r.push("due for review");
@@ -97,7 +116,7 @@ function selectSmart(n, patternsByWord) {
 
   // 2. Words with active mistakes or due for review, most important first.
   const needy = all
-    .filter((w) => isDue(w) || patternsByWord[w.word_lower] || (totalErrors(w) && w.mastery_score < 60) || w.state === "misunderstood")
+    .filter((w) => isDue(w) || patternsByWord[w.word_lower] || trouble(w) >= TROUBLE || w.state === "misunderstood")
     .sort(byImportance);
   for (const w of needy) {
     if (chosen.size >= n - consolidationSlots) break;
@@ -119,12 +138,8 @@ function selectSmart(n, patternsByWord) {
 function selectMistakes(n, patternsByWord) {
   return db
     .getAllWords()
-    .filter((w) => patternsByWord[w.word_lower] || totalErrors(w) > 0 || w.state === "misunderstood")
-    .sort((a, b) => {
-      const pa = (patternsByWord[a.word_lower] || []).length;
-      const pb = (patternsByWord[b.word_lower] || []).length;
-      return pb - pa || byImportance(a, b);
-    })
+    .filter((w) => patternsByWord[w.word_lower] || trouble(w) >= TROUBLE || learner.rivalOf(w.id) || w.state === "misunderstood")
+    .sort((a, b) => trouble(b) + (b.state === "misunderstood") - trouble(a) - (a.state === "misunderstood") || byImportance(a, b))
     .slice(0, n);
 }
 
@@ -150,19 +165,13 @@ function selectFromExam(examId) {
 
 // ------------------------------------------------------------ difficulty
 
-// Sentence difficulty adapts to recent results instead of being a setting.
+// Sentence difficulty follows the learner instead of being a setting: how common
+// the words are, the mistakes in own texts, the last exams (learner.js).
 function adaptiveDifficulty() {
-  const recent = db
-    .getExams()
-    .filter((e) => e.status === "graded" && e.score != null)
-    .slice(0, 5);
-  if (recent.length < 2) {
-    return { level: "standard", reason: require("./lang").adaptText("Standard IELTS level (not enough exam history yet to adapt).") };
-  }
-  const avg = Math.round(recent.reduce((s, e) => s + e.score, 0) / recent.length);
-  if (avg >= 85) return { level: "advanced", reason: `Harder sentences — your last ${recent.length} exams averaged ${avg}%.` };
-  if (avg <= 55) return { level: "simple", reason: `Clearer, shorter sentences — your last ${recent.length} exams averaged ${avg}%.` };
-  return { level: "standard", reason: require("./lang").adaptText(`Standard IELTS level — your last ${recent.length} exams averaged ${avg}%.`) };
+  const p = learner.profile();
+  const name = p.level.name;
+  if (!p.level.why.length) return { level: name, reason: `Sentences at about ${name}. This changes with your answers.` };
+  return { level: name, reason: p.exams ? `Sentences at about ${name}. Your last ${p.exams.n} exams averaged ${p.exams.average}%.` : `Sentences at about ${name}, to match your words and answers.` };
 }
 
 // ------------------------------------------------------------ level assignment
@@ -200,19 +209,22 @@ function assignLevels(words, preset, opts) {
   ].slice(0, defCount);
   const definitions = original(defPick);
 
-  // Level 2 — words with form/collocation/preposition errors first; each item
-  // aims at the word's weakest dimension. A word appears at most once.
+  // Level 2 — words with an open mistake first; each item aims at it. The others
+  // are asked about what the learner is weakest at. A word appears at most once.
   const mcqCount = Math.min(preset.mcq, n);
   // Levels 2 and 3 practise USE: words whose use skill is due come first.
   const useDue = (w) => dueSkills(w, sk).includes("use");
+  const weak = new Map(words.map((w) => [w.id, weakDimensions(w)]));
   const mcqWords = ranked
     .slice()
-    .sort((a, b) => useDue(b) - useDue(a) || (weakDimensions(b).length > 0) - (weakDimensions(a).length > 0))
+    .sort((a, b) => (weak.get(b.id).length > 0) - (weak.get(a.id).length > 0) || useDue(b) - useDue(a))
     .slice(0, mcqCount);
-  const mcq = mcqWords.map((w, i) => ({
-    word: w,
-    focus: weakDimensions(w)[0] || FOCUS_ROTATION[i % FOCUS_ROTATION.length],
-  }));
+  const given = {};
+  const mcq = mcqWords.map((w) => {
+    const focus = weak.get(w.id)[0] || focusFor(w, given);
+    given[focus] = (given[focus] || 0) + 1;
+    return { word: w, focus };
+  });
 
   // Level 3A — words with an active mistake pattern first (to re-test it),
   // then words not already used in Level 2.
@@ -225,7 +237,7 @@ function assignLevels(words, preset, opts) {
   const ecWords = [...withPattern, ...ranked.filter((w) => !inMcq.has(w.id) && useDue(w)), ...ranked.filter((w) => !inMcq.has(w.id)), ...ranked]
     .filter((w, i, arr) => arr.findIndex((x) => x.id === w.id) === i)
     .slice(0, ecCount);
-  const general = db.getPatterns(200).filter((p) => !p.word && p.wrong_count > p.right_count);
+  const general = [...grammarPatterns(), ...learner.patterns(300).filter((p) => !p.word).slice(0, 4)];
   let g = 0;
   const error_correction = ecWords.map((w) => {
     const own = sentencePatterns(w)[0];
@@ -238,7 +250,9 @@ function assignLevels(words, preset, opts) {
   // prefer words with some mastery, and avoid words already in Level 3A.
   const wrCount = Math.min(preset.writing, Math.floor(n / 3));
   const inEc = new Set(ecWords.map((w) => w.id));
+  const useTrouble = (w) => learner.ofWord(w.id).list.some((t) => t.weight >= TROUBLE && ["use", "preposition", "collocation", "form", "register"].includes(t.area));
   const writingPool = [
+    ...ranked.filter((w) => !inEc.has(w.id) && (w.mastery_score || 0) >= 25 && useTrouble(w)),
     ...ranked.filter((w) => !inEc.has(w.id) && (w.mastery_score || 0) >= 40),
     ...ranked.filter((w) => !inEc.has(w.id)),
     ...ranked,

@@ -51,6 +51,8 @@ const keyStorage = require("./keyStorage");
 const registry = require("./providers/registry");
 const ai = require("./aiService");
 const learnerContext = require("./learnerContext");
+const learner = require("./learner");
+const coach = require("./coach");
 const memory = require("./memory");
 const today = require("./today");
 const usetasks = require("./usetasks");
@@ -289,7 +291,7 @@ function startSheetGeneration(sessionId, sessionName) {
         "sheet",
         `Building learner profile and sending ${words.length} word(s) to ${ai.getConfig().modelId}…`
       );
-      const ctx = learnerContext.build(words, { includeGlobal: true });
+      const ctx = learnerContext.build(words, { job: "sheet" });
       // Remember which model writes this sheet (the selection could change while it runs).
       const cfgNow = ai.getConfig();
       const meta = { modelId: cfgNow.modelId, providerLabel: String(registry.getProviderLabel(cfgNow.providerId) || "").split(" (")[0] };
@@ -402,6 +404,18 @@ async function flagQuestion({ examId, questionIndex, reason, note, answer }) {
   return { ok: true, sent, voided: voidQuestion(examId, questionIndex, reason), exam: db.getExamById(examId) };
 }
 
+/** v48: something was finished, so the coach may have new answers to look at (coach.js). */
+function lookAgain() {
+  setTimeout(() => coach.maybe().then((c) => c && broadcast("coach:ready", { at: c.at })), 1500);
+}
+
+/** The learner wants to know more about a question: part of the learner's profile. */
+function noteHelp(item, examId, questionIndex) {
+  const exam = db.getExamById(examId);
+  const q = exam && exam.questions[questionIndex];
+  if (q) db.addLog({ kind: "help", source: "exam", item, wordId: q.wordId, n: questionIndex });
+}
+
 /** Take a marked question out of the score, with everything its answer caused. */
 function voidQuestion(examId, questionIndex, reason) {
   const exam = db.getExamById(examId);
@@ -417,7 +431,16 @@ function voidQuestion(examId, questionIndex, reason) {
     // and the word's memory is rebuilt without it.
     const verdict = c.verdict || (c.correct ? "correct" : "incorrect");
     try {
-      for (const id of db.voidEvents(examId, questionIndex)) memory.recomputeWord(id);
+      const gone = db.voidEvents(examId, questionIndex);
+      for (const e of gone) {
+        const w = db.getWordById(e.word_id);
+        if (!w) continue;
+        const f = { times_tested: Math.max(0, w.times_tested - 1), times_correct: Math.max(0, w.times_correct - (e.correct ? 1 : 0)) };
+        const n = e.error_type && `err_${e.error_type}`;
+        if (n && w[n] > 0) f[n] = w[n] - 1;
+        db.updateWord(w.id, f);
+      }
+      for (const id of new Set(gone.map((e) => e.word_id))) memory.recomputeWord(id);
     } catch (e) {
       logger.warn("memory", `Could not rebuild memory after voiding: ${e.message}`);
     }
@@ -455,7 +478,7 @@ function examOverview() {
   const now = Date.now();
   const due = words.filter((w) => w.next_review_date && new Date(w.next_review_date).getTime() <= now).length;
   const fresh = words.filter((w) => !w.times_tested).length;
-  const activePatterns = db.getPatterns(500).filter((p) => p.wrong_count > p.right_count).length;
+  const activePatterns = learner.patterns(500).length;
   const reports = db.getRecentFeedback(1000).length;
   return {
     totalWords: words.length,
@@ -471,7 +494,15 @@ function examOverview() {
 function counterType(errorType) {
   if (!errorType || errorType === "none" || errorType === "spelling") return null;
   if (errorType === "grammar") return "form";
+  if (errorType === "register") return "collocation";
   return errorType;
+}
+
+// A sentence whose mistake was corrected proves the word, also when something else
+// went wrong in it: that is a mistake of its own (New mistakes).
+function wordVerdict(q, r) {
+  const about = ((r.check && r.check.edits) || []).some((e) => !e.given && String(e.word || "").toLowerCase() === String(q.word || "").toLowerCase());
+  return q.section === "error_correction" && r.verdict === "partial" && r.fixed && !about ? "correct" : r.verdict;
 }
 
 // One graded item → the word's counters and the answer log. The memory model
@@ -487,10 +518,6 @@ function applyToWord({ wordId, verdict, difficulty, errorType, examId, q, questi
     times_tested: wordRow.times_tested + 1,
     times_correct: wordRow.times_correct + (verdict === "correct" ? 1 : 0),
   };
-  if (verdict === "correct") fields.consecutive_meaning_errors = 0;
-  else if (verdict === "incorrect" && !idk) {
-    fields.consecutive_meaning_errors = counter === "meaning" ? wordRow.consecutive_meaning_errors + 1 : 0;
-  }
   const errField = counter ? `err_${counter}` : null;
   if (errField && verdict !== "correct" && errField in wordRow) fields[errField] = (wordRow[errField] || 0) + 1;
   db.updateWord(wordRow.id, fields);
@@ -498,13 +525,16 @@ function applyToWord({ wordId, verdict, difficulty, errorType, examId, q, questi
     wordId: wordRow.id,
     examId,
     questionType: q.section ? `${q.section}${q.focus ? ":" + q.focus : ""}` : q.type,
+    source: "exam",
+    aspect: learner.aspectOfQuestion(q),
+    mixed: verdict === "incorrect" && !idk ? learner.mixedInExam(q, answer) : null,
     difficulty,
     prompt: q.prompt,
     userAnswer: idk ? "(I don't know)" : answer,
     correct: verdict === "correct",
     correctAnswer: result.correctAnswer,
     explanation: result.explanation,
-    errorType: counter || (errorType === "spelling" ? "spelling" : null),
+    errorType: counter && errorType === "register" ? "register" : counter || (errorType === "spelling" ? "spelling" : null),
     modelUsed,
     skill: memory.skillForQuestion(q),
     rating: memory.ratingForVerdict(verdict),
@@ -555,7 +585,7 @@ function startExamGrading(examId, answers) {
               const wr =
                 (r.wordResults || []).find((x) => (x.word || "").toLowerCase() === (q.words[k] || "").toLowerCase()) ||
                 { verdict: r.verdict, errorType: r.errorType };
-              applyToWord({ wordId: wid, verdict: wr.verdict, difficulty: "production", errorType: wr.errorType, examId, q, questionIndex: r.questionIndex, answer, result: r, modelUsed, touched });
+              applyToWord({ wordId: wid, verdict: wr.verdict, difficulty: "production", errorType: wr.errorType, examId, q, questionIndex: r.questionIndex, answer, result: wr.note ? { ...r, explanation: wr.note } : r, modelUsed, touched });
             });
             // v22: mistakes not about the target words -> "New mistakes".
             try {
@@ -568,20 +598,29 @@ function startExamGrading(examId, answers) {
             } catch (e) {
               logger.warn("mistakes", `Could not save writing mistakes: ${e.message}`);
             }
-            delete r.check;
           } else if (q.wordId != null) {
-            applyToWord({ wordId: q.wordId, verdict: r.verdict, difficulty: q.difficulty, errorType: r.errorType, examId, q, questionIndex: r.questionIndex, answer, result: r, modelUsed, touched });
+            applyToWord({ wordId: q.wordId, verdict: wordVerdict(q, r), difficulty: q.difficulty, errorType: r.errorType, examId, q, questionIndex: r.questionIndex, answer, result: r, modelUsed, touched });
+            // v48: new mistakes in a sentence that was written again.
+            if (q.section === "error_correction" && r.check) {
+              try {
+                const m = q.meta || {};
+                r.otherIssues = mistakes.recordRewritten({ source: "exam", check: r.check, given: { wrong: m.errorText, right: m.correction }, wordId: q.wordId, word: q.word, aspect: learner.aspectOfQuestion(q) }).issues;
+              } catch (e) {
+                logger.warn("mistakes", `Could not save the mistakes of a sentence: ${e.message}`);
+              }
+            }
           }
+          delete r.check;
 
           // Mistake-pattern memory.
           const pattern = examEngine.patternOf(q, r, answer);
-          r.patternKey = pattern && r.verdict !== "correct" ? pattern.key : "";
+          r.patternKey = pattern && wordVerdict(q, r) !== "correct" ? pattern.key : "";
           if (r.patternKey) db.recordPatternMistake(pattern);
           else if (pattern && q.section === "error_correction") db.recordPatternSuccess(pattern.key);
         });
       } else {
         // Legacy flat-format exam.
-        const ctx = learnerContext.build(examWords, { includeGlobal: true });
+        const ctx = learnerContext.build([], { job: "exam_writing" });
         const plain = answers.map((a) => (a === examEngine.IDK ? "I don't know" : a));
         const grading = await ai.gradeExam(exam.questions, plain, ctx);
         results = grading.results;
@@ -608,6 +647,7 @@ function startExamGrading(examId, answers) {
       score = saved.score;
       logger.ok("exam", `Exam #${examId} marked: ${score}%. Memory updated for ${wordUpdates.length} word(s), one review per skill per day.`);
       broadcast("exam:graded", { exam: saved, summary, wordUpdates });
+      lookAgain();
     } catch (err) {
       logger.error("exam", `Marking exam #${examId} FAILED: ${err.message}`);
       // Hand the answers back so the form can be restored exactly as it was.
@@ -913,7 +953,9 @@ function registerIpcHandlers() {
       jobs.begin("use", "Marking your answer");
     }
     try {
-      return await usetasks.submit(kind, { answers, text });
+      const r = await usetasks.submit(kind, { answers, text });
+      if (!r.error) lookAgain();
+      return r;
     } catch (e) {
       logger.error("use", `Marking FAILED: ${e.message}`);
       return { error: `Could not mark your answer: ${e.message}. Try again.` };
@@ -962,7 +1004,11 @@ function registerIpcHandlers() {
       return { error: e.message };
     }
   });
-  ipcMain.handle("fix:next", () => mistakes.fixNext());
+  ipcMain.handle("fix:next", () => {
+    const r = mistakes.fixNext();
+    if (r.session && r.session.finished) lookAgain();
+    return r;
+  });
   ipcMain.handle("fix:discard", () => mistakes.fixDiscard());
 
   // ---- Progress: what you really keep (Phase 5) ----
@@ -1168,7 +1214,14 @@ function registerIpcHandlers() {
   });
   ipcMain.handle("today:draft", (_evt, payload) => today.saveDraft(payload || {}));
   ipcMain.handle("ai:busy", () => ai.busyState());
-  ipcMain.handle("today:next", () => today.next());
+  ipcMain.handle("today:next", () => {
+    const r = today.next();
+    if (r.session && (r.session.paused || r.session.finished)) lookAgain();
+    return r;
+  });
+  // v48: what the learner's profile says, and a round that trains one need of it.
+  ipcMain.handle("learner:overview", () => learner.overview());
+  ipcMain.handle("learner:train", (_evt, need) => today.startFocus(need));
   ipcMain.handle("today:getSettings", () => today.getSettings());
   // Words without a study sheet can't be practised on the Today screen.
   // Write the missing sheets one session after another, in the background.
@@ -1252,6 +1305,7 @@ function registerIpcHandlers() {
   ipcMain.handle("exam:flag", (_evt, payload) => flagQuestion(payload));
   // v28: "Explain more" on the answer sheet (AI, made once per question, then kept)
   ipcMain.handle("exam:explainMore", async (_evt, { examId, questionIndex, refresh }) => {
+    noteHelp("explain", examId, questionIndex);
     const r = await examEngine.explainMore(examId, questionIndex, { refresh: !!refresh });
     if (!r.ok) logger.warn("exam", `"Explain more" failed for exam #${examId}, question ${questionIndex + 1}: ${r.error}`);
     else if (!r.cached) logger.ok("exam", `Explained question ${questionIndex + 1} of exam #${examId} in full.`);
@@ -1351,7 +1405,7 @@ function registerIpcHandlers() {
   ipcMain.handle("chat:send", async (_evt, { contextType, contextId, message }) => {
     try {
       const { contextText, words } = buildChatContext(contextType, contextId);
-      const ctx = words.length ? learnerContext.build(words, { includeGlobal: true }) : "";
+      const ctx = learnerContext.build(words, { job: "chat" });
       const history = db.getChatMessages(contextType, contextId);
 
       db.addChatMessage({ contextType, contextId, role: "user", content: message });
@@ -1550,6 +1604,7 @@ function registerIpcHandlers() {
     } catch (e) {
       /* tables may not exist yet */
     }
+    memory.syncPace(true);
     logger.warn("data", "All learning data deleted by user.");
     if (alsoKeys) {
       keyStorage.clearAllKeys();
@@ -1641,7 +1696,7 @@ if (!gotLock) {
         // Data of another device came in: what is on the screen follows.
         onData: ({ replaced }) => {
           today.reload();
-          memory.refreshStatuses(true);
+          memory.refreshStatuses(true, { again: true });
           broadcast("data:changed", { practice: replaced.some((k) => k === "today_session_v2" || k === "today_extra_v1"), fix: replaced.includes("fix_exam_session_v1") });
         },
         restart: () => {

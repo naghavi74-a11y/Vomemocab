@@ -15,6 +15,9 @@
 //    words and harder questions (LADDER), never with what was asked that day.
 //  - One-tap confidence: "I'm sure" / "I'm guessing". Right-but-guessed counts
 //    as weaker evidence (Hard).
+//  - v48: the learner's profile (learner.js) decides with: which question a word
+//    gets, which wrong options, how many places a part has, how many new words.
+//    Every answer goes back into it, the repeated ones too.
 //  - Questions are built offline from the study sheets. The AI checks a possible
 //    synonym and marks the short text of Part 4 (one request a day). When it
 //    can't be reached, the text is kept and marked later.
@@ -30,6 +33,8 @@ const plan = require("./todayPlan");
 const bank = require("./practiceBank");
 const senses = require("./senses");
 const aimer = require("./aim");
+const learner = require("./learner");
+const slips = require("./slips");
 const SITUATIONS = require("./textSituations");
 
 const IDK = "__idk__";
@@ -38,7 +43,8 @@ const NOT_KNOWN = "(I don't know)";
 const DEFAULTS = { reminderEnabled: true, reminderHour: 19, listenAccent: "en_US" };
 const LISTEN_ACCENTS = ["en_US", "en_GB", "mix"];
 // Usual time per question, with reading the feedback.
-const SECONDS = { intro: 25, choose_meaning: 21, choose_word: 21, recall_cued: 35, recall_free: 38, listen_meaning: 35, listen_gap: 38, dictation: 30, send: 28, spot: 28, write_text: 210, copy: 15 };
+const SECONDS = { intro: 25, choose_meaning: 21, choose_word: 21, recall_cued: 35, recall_free: 38, listen_meaning: 35, listen_gap: 38, dictation: 30, send: 28, spot: 28, own: 28, write_text: 210, copy: 15 };
+const LONGEST_MS = 150 * 1000; // an answer that took longer was interrupted
 const CUED_UNTIL_DAYS = 3; // recall stability below this: the first letter is given
 const SESSION_KEY = "today_session_v2";
 const EXTRA_KEY = "today_extra_v1";
@@ -385,19 +391,23 @@ function wrongOptions(word, info, pool, opts, field) {
   const list = [];
   for (const p of pool) {
     if (p.id === word.id || sameIdea(p.meaning, info.meaning) || norm(p.word) === norm(word.word)) continue;
-    // A word that is easily confused is a fair wrong option only once this one is stable.
-    if (similar.has(p.id) && !opts.stable) continue;
+    // A word that is easily confused is a fair wrong option only once this one is
+    // stable, or when the learner has already taken one for the other.
+    if (similar.has(p.id) && !opts.stable && !(opts.mixedUp && opts.mixedUp.id === p.id)) continue;
     const text = field === "word" ? p.word : p.meaning;
     const len = Math.abs(text.length - mine.length) / Math.max(text.length, mine.length);
     const score =
       (banned.has(p.id) ? 500 : 0) + (cls && p.cls !== cls ? 100 : 0) + 30 * len + (p.known || opts.stable ? 0 : 10) + (similar.has(p.id) ? -10 : 0) + 25 * Math.random();
-    list.push({ text, score });
+    list.push({ text, score, word: p.word });
   }
   list.sort((a, b) => a.score - b.score);
   // v47: after a mistake the option that was taken for the right one is there again.
+  // v48: also in later practices, until the two are told apart.
   const mixed = opts.mixedUp && list.find((x) => norm(x.text) === norm(field === "word" ? opts.mixedUp.word : opts.mixedUp.meaning));
   const out = mixed ? [mixed.text] : [];
   for (const x of list) if (out.length < 3 && !out.includes(x.text) && norm(x.text) !== norm(mine)) out.push(x.text);
+  // Whose meaning or name each wrong option is (for the learner's profile).
+  out.of = Object.fromEntries(out.map((t) => [t, list.find((x) => x.text === t).word]));
   return out;
 }
 
@@ -426,14 +436,14 @@ function makeItem(type, word, info, pool, opts = {}) {
     // The core card (Phase 3): the sense you met, your sentence plus one
     // example, pronunciation, and ONE key phrase (preposition first).
     const key = info.preposition ? { label: "Preposition", text: info.preposition } : info.collocation ? { label: "Common phrase", text: info.collocation } : null;
-    return { ...base, context: info.context, source: info.source, example: info.example, keyPhrase: key, register: word.register || "", registerNote: word.register_note || "" };
+    return { ...base, context: info.context, source: info.source, example: info.example, keyPhrase: key, register: word.register || "", registerNote: word.register_note || "", ...(opts.again ? { again: true, hook: info.hook } : {}) };
   }
   if (type === "choose_meaning" || type === "choose_word") {
     const field = type === "choose_word" ? "word" : "meaning";
     const right = field === "word" ? headword(word.word) : info.meaning;
     const others = wrongOptions(word, info, pool, opts, field);
     if (others.length < 3) return makeItem("recall_cued", word, info, pool, opts);
-    return { ...base, options: shuffle([right, ...others]), correctOption: right };
+    return { ...base, options: shuffle([right, ...others]), correctOption: right, of: others.of };
   }
   if (type === "dictation") {
     const answer = headword(word.word);
@@ -444,7 +454,7 @@ function makeItem(type, word, info, pool, opts = {}) {
     const others = wrongOptions(word, info, pool, opts, "meaning");
     const x = others.length < 3 ? null : sentence();
     if (!x) return makeItem("dictation", word, info, pool, opts);
-    return { ...base, audioText: x.s, accent: pickAccent(), transcript: x.s, options: shuffle([info.meaning, ...others]), correctOption: info.meaning };
+    return { ...base, audioText: x.s, accent: pickAccent(), transcript: x.s, options: shuffle([info.meaning, ...others]), correctOption: info.meaning, of: others.of };
   }
   if (type === "listen_gap") {
     // The sentence is heard; on the screen the word is missing.
@@ -540,6 +550,20 @@ function otherSituation() {
   return { session: publicSession() };
 }
 
+/** The learner's own sentence, with its mistake and without: which one is right? */
+function makeOwnItem(q, more = {}) {
+  return { id: `${Date.now().toString(36)}${(++seq).toString(36)}`, type: "own", wordId: null, word: "", retry: false, topic: q.topic, title: q.title, rule: q.rule, fix: q.fix, options: shuffle([q.right, q.wrong]), correctOption: q.right, ...more };
+}
+
+function ownQuestion() {
+  try {
+    return mistakes.ownQuestion();
+  } catch (e) {
+    require("./logger").warn("today", `No question about the learner's own sentences today: ${e.message}`);
+    return null;
+  }
+}
+
 // ------------------------------------------------------------ the plan of a day
 
 /** Everything the planner needs to know about the learner's words. */
@@ -554,6 +578,7 @@ function gather() {
   const fresh = [];
   const missing = [];
   const pool = [];
+  const me = learner.profile();
   for (const w of words) {
     const info = infoFor(w, cache);
     const rows = skills[w.id] || [];
@@ -563,7 +588,7 @@ function gather() {
       continue;
     }
     const b = bank.get(w);
-    const c = { w, info, rows, value: valueScore(w), lastType: lastTypes[w.id] || "", hasSend: [...b.send, ...b.spot].some((q) => !info.refused(bank.keyOf(q))) };
+    const c = { w, info, rows, value: valueScore(w), needs: learner.needsOf(w.id), trouble: learner.ofWord(w.id).weight, lastType: lastTypes[w.id] || "", hasSend: [...b.send, ...b.spot].some((q) => !info.refused(bank.keyOf(q))) };
     (met ? known : fresh).push(c);
     const m = rows.find((r) => r.skill === "meaning");
     pool.push({ id: w.id, word: headword(w.word), meaning: info.meaning, cls: classOf(info.pos), known: !!(m && memory.skillStrength(m) >= 60) || ["learned", "mastered"].includes(w.state) });
@@ -585,13 +610,23 @@ function gather() {
     answeredToday: new Set(db.wordIdsAnsweredSince(today)),
     introducedToday: db.countWordsFirstSeenSince(today),
     withText: ai.isConfigured(), // a text needs the AI to be marked
+    own: ownQuestion(),
     nameOf: (id) => names.get(id) || "",
+    maxNew: me.newWords.most,
+    lean: learner.leaning(),
+    voice: hasAudio(),
   };
+}
+
+/** The word of the pool that this one is taken for, or null. */
+function rivalIn(pool, wordId) {
+  const r = learner.rivalOf(wordId);
+  return (r && pool.find((p) => p.id === r.id)) || null;
 }
 
 // The number of questions and minutes of each part, before the practice starts.
 function outline(d) {
-  const n = { choose: d.choose.length + d.newChoose.length, type: d.type.length + d.newType.length, listen: d.listen.length + d.newListen.length, use: d.send.length };
+  const n = { choose: d.choose.length + d.newChoose.length, type: d.type.length + d.newType.length, listen: d.listen.length + d.newListen.length, use: d.send.length + (d.own ? 1 : 0) };
   const audio = hasAudio();
   const secs = {
     choose: d.cards.length * SECONDS.intro + n.choose * SECONDS.choose_word,
@@ -622,7 +657,7 @@ function buildDaily(ctx, d) {
   const isNew = new Set(d.cards.map((c) => c.w.id));
   const make = (type, c, more = {}) =>
     makeItem(type, c.w, c.info, ctx.pool, { similar: ctx.similar, stable: similarity.isStable(c.rows), banned: typed, noCard: isNew.has(c.w.id), keep: true, ...more });
-  const choice = (c) => make(c.lastType === "choose_meaning" ? "choose_word" : c.lastType === "choose_word" ? "choose_meaning" : Math.random() < 0.5 ? "choose_word" : "choose_meaning", c);
+  const choice = (c) => make(c.lastType === "choose_meaning" ? "choose_word" : c.lastType === "choose_word" ? "choose_meaning" : Math.random() < 0.5 ? "choose_word" : "choose_meaning", c, { mixedUp: rivalIn(ctx.pool, c.w.id) });
   const heard = (c) => {
     if (!audio) return make(isNew.has(c.w.id) ? "recall_free" : typedType(c), c);
     const measured = c.rows.some((r) => r.skill === "listening");
@@ -633,7 +668,7 @@ function buildDaily(ctx, d) {
     shuffle([...d.newType.map((c) => make("recall_cued", c)), ...d.type.map((c) => make(typedType(c), c))]),
     shuffle([...d.listen, ...d.newListen].map(heard)),
     // The questions of Part 4 are chosen when it starts: the AI may still be making them.
-    [...shuffle(d.send).map((c) => ({ id: `${Date.now().toString(36)}${(++seq).toString(36)}`, type: "send", waiting: true, wordId: c.w.id, word: c.w.word, retry: false })), ...(d.text.length ? [makeTextItem(d.text)] : [])],
+    [...shuffle([...d.send.map((c) => ({ id: `${Date.now().toString(36)}${(++seq).toString(36)}`, type: "send", waiting: true, wordId: c.w.id, word: c.w.word, retry: false })), ...(d.own ? [makeOwnItem(d.own)] : [])]), ...(d.text.length ? [makeTextItem(d.text)] : [])],
   ];
   return parts.flatMap((list, part) => list.map((it) => ({ ...it, part })));
 }
@@ -663,10 +698,13 @@ function buildExtra(ctx, d) {
     // Words at the top of the ladder take turns between all the hard questions.
     const order = at >= 5 ? [...(at === 6 ? [6] : []), ...shuffle([5, 3, 2]), 1] : [at, at + 1, at + 2, at - 1, at - 2, at - 3, at - 4].filter((x) => x >= 0);
     const kindOf = ["choose", "type", "type", "listen", "send", "send", "text"];
+    // What went wrong with this word lately comes first.
+    const [need, much] = Object.entries(c.needs || {}).sort((a, b) => b[1] - a[1])[0] || [];
+    if (much >= 0.4) order.unshift({ choose: 0, type: at >= 2 ? 2 : 1, listen: 3, send: at >= 5 ? 5 : 4, text: 4 }[need]);
     for (const avoidLast of [true, false]) {
       for (const st of order) {
         if (avoidLast && plan.GROUP[c.lastType] === kindOf[st]) continue;
-        if (st === 0) return make(c.lastType === "choose_meaning" ? "choose_word" : "choose_meaning", c);
+        if (st === 0) return make(c.lastType === "choose_meaning" ? "choose_word" : "choose_meaning", c, { mixedUp: rivalIn(ctx.pool, c.w.id) });
         if (st === 1) return make("recall_cued", c);
         if (st === 2) return make("recall_free", c);
         if (st === 3 && audio) return make("listen_gap", c);
@@ -695,6 +733,86 @@ function buildExtra(ctx, d) {
     ...(forText.length ? [makeTextItem(forText)] : []),
   ];
   return items.map((it) => ({ ...it, part: 0 }));
+}
+
+// ------------------------------------------------------------ a round about one need (v48)
+
+const ROUND = 10; // questions
+/**
+ * The questions that train one need of the learner's profile (learner.js focus):
+ * the words where it went wrong first, then the ones that are weakest in it.
+ */
+function focusItems(ctx, { kind, key }) {
+  const audio = hasAudio();
+  const by = new Map(ctx.known.map((c) => [c.w.id, c]));
+  const make = (type, c) => makeItem(type, c.w, c.info, ctx.pool, { similar: ctx.similar, stable: similarity.isStable(c.rows), mixedUp: rivalIn(ctx.pool, c.w.id), noCard: true, keep: true });
+  const strength = (c, skill) => {
+    const r = c.rows.find((x) => x.skill === skill);
+    return r ? memory.skillStrength(r, ctx.now) : 0;
+  };
+  const words = (area, first = () => 0, from = ctx.known) =>
+    from
+      .map((c) => ({ c, key: 100 * first(c) + 60 * learner.ofWord(c.w.id).list.filter((t) => t.area === area).reduce((n, t) => n + t.weight, 0) - 0.5 * strength(c, area) - (ctx.answeredToday.has(c.w.id) ? 40 : 0) }))
+      .sort((a, b) => b.key - a.key)
+      .slice(0, ROUND)
+      .map((x) => x.c);
+  // The kinds of questions take turns; a word doesn't get the one it had last.
+  const mix = (list, types) =>
+    shuffle(list).map((c, i) => {
+      const t = types[i % types.length];
+      return make(t === c.lastType && types.length > 1 ? types[(i + 1) % types.length] : t, c);
+    });
+  const of = {
+    meaning: (list) => mix(list, audio ? ["choose_word", "choose_meaning", "listen_meaning"] : ["choose_word", "choose_meaning"]),
+    recall: (list) => shuffle(list).map((c) => make(typedType(c), c)),
+    listening: (list) => mix(list, ["listen_gap", "listen_meaning", "dictation"]),
+    spelling: (list) => mix(list, audio ? ["dictation", "recall_free", "listen_gap"] : ["recall_free"]),
+    use: (list) => shuffle(list).map((c) => (c.hasSend && makeUseItem(c.w, c.info, { hard: stepOf(c) >= 5 })) || make("recall_free", c)),
+  };
+  if (kind === "area" && key === "listening" && !audio) return [];
+  if (kind === "area" && key === "register") return of.use(words(key, () => 0, ctx.known.filter((c) => c.hasSend)));
+  if (kind === "area") return of[key] ? of[key](words(key)) : [];
+  if (kind === "spelling") {
+    const slip = learner.profile().spelling.find((k) => k.id === key);
+    const own = new Set((slip && slip.ids) || []);
+    return of.spelling(words("spelling", (c) => (own.has(c.w.id) ? 2 : 0) + (slips.carries(key, headword(c.w.word)) ? 1 : 0)));
+  }
+  if (kind === "mixed") {
+    const choose = [];
+    const typed = [];
+    for (const m of learner.profile().mixUps.filter((x) => x.n >= 2 && x.weight >= 0.3)) {
+      const pair = [by.get(m.id), by.get(m.other)].filter(Boolean);
+      if (choose.length + typed.length + 2 * pair.length > ROUND + 2) break;
+      pair.forEach((c, i) => {
+        choose.push(make(i ? "choose_meaning" : "choose_word", c));
+        typed.push(make(typedType(c), c));
+      });
+    }
+    return [...shuffle(choose), ...shuffle(typed)];
+  }
+  if (kind === "hard") {
+    const list = learner.profile().hard.map((x) => by.get(x.id)).filter(Boolean).slice(0, ROUND / 2);
+    return [...list.map((c) => makeItem("intro", c.w, c.info, [], { again: true })), ...shuffle(list).map((c) => make("recall_cued", c)), ...shuffle(list).map((c) => make(audio ? "listen_gap" : "recall_free", c))];
+  }
+  if (kind === "sure") {
+    const parts = {};
+    for (const [id, area] of [...learner.profile().sure.words].reverse().filter(([x]) => by.has(x)).slice(0, ROUND)) (parts[of[area] ? area : "use"] = parts[of[area] ? area : "use"] || []).push(by.get(id));
+    return shuffle(Object.entries(parts).flatMap(([part, list]) => of[part === "listening" && !audio ? "recall" : part](list)));
+  }
+  return [];
+}
+
+/** "Train it" on Progress: starts such a round. It can also be done before the practice of the day. */
+function startFocus(need) {
+  const { kind, key } = need || {};
+  const items = focusItems(gather(), { kind, key }).map((it) => ({ ...it, part: 0 }));
+  if (!items.some((it) => it.type !== "intro")) return { error: key === "listening" && !hasAudio() ? "This device has no voice, so listening can't be trained here." : "There are not enough words for this yet. Practise on Today for a few more days." };
+  const parts = [{ key: "extra", cards: items.filter((it) => it.type === "intro").length, planned: planned(items, 0), text: false, minutes: Math.max(1, Math.round(items.reduce((n, it) => n + SECONDS[it.type], 0) / 60)) }];
+  const seen = learner.profile().focus.find((f) => f.kind === kind && f.key === key);
+  const s = newSession("extra", items, parts, { focus: { kind, key, title: seen && seen.title } });
+  s.stats.newWords = 0; // (cards of words that are known already)
+  saveSession(s);
+  return { session: publicSession(s) };
 }
 
 // ------------------------------------------------------------ session state
@@ -752,7 +870,7 @@ const idsOf = (it) => (it.type === "write_text" ? it.words.map((w) => w.id) : it
 function publicItem(it) {
   if (!it) return null;
   const out = { id: it.id, type: it.type, retry: it.retry, pos: it.pos, meaning: it.meaning, answered: !!it.answered, reported: !!it.reported };
-  if (it.type === "intro") Object.assign(out, { word: it.word, context: it.context, source: it.source, example: it.example, keyPhrase: it.keyPhrase, register: it.register, registerNote: it.registerNote });
+  if (it.type === "intro") Object.assign(out, { word: it.word, context: it.context, source: it.source, example: it.example, keyPhrase: it.keyPhrase, register: it.register, registerNote: it.registerNote, again: it.again, hook: it.hook });
   if (it.type === "choose_meaning") Object.assign(out, { word: it.word, options: it.options });
   if (it.type === "choose_word") Object.assign(out, { options: it.options });
   if (it.type === "dictation") Object.assign(out, { hasAudio: true });
@@ -760,6 +878,7 @@ function publicItem(it) {
   if (it.type === "listen_gap") Object.assign(out, { hasAudio: true, cloze: it.cloze, cue: it.cue });
   if (it.type === "send") Object.assign(out, { word: it.word, situation: it.situation, verb: it.verb, options: it.options });
   if (it.type === "spot") Object.assign(out, { word: it.word, situation: it.situation, text: it.text });
+  if (it.type === "own") Object.assign(out, { options: it.options });
   if (it.type === "copy") Object.assign(out, { word: it.word, example: it.example });
   if (it.type === "write_text") Object.assign(out, { words: it.words.map(({ word, meaning, pos }) => ({ word, meaning, pos })), need: it.need, situation: it.situation });
   if (it.type === "recall_cued" || it.type === "recall_free") Object.assign(out, { cloze: it.cloze, cue: it.awaitingSecond ? cueFor(it.answer) : it.cue, secondChance: !!it.awaitingSecond });
@@ -847,6 +966,9 @@ function publicSession(s = loadSession()) {
     deeper: s.finished ? s.deeper || [] : undefined,
     misses: s.finished ? (s.misses || []).slice(0, 5) : undefined,
     more: s.finished ? moreLeft() : undefined,
+    focus: s.focus,
+    // A round about one need can come before the practice of the day.
+    dayLeft: s.finished && s.focus ? dayLeft() : undefined,
     practice: s.finished || s.paused ? practiceWeek() : undefined,
     item: s.finished || s.paused ? null : publicItem(s.items[s.pos]),
   };
@@ -887,6 +1009,12 @@ function loadHistory() {
 function saveHistory(s) {
   const hist = loadHistory();
   let e = hist.find((h) => h.day === s.day && h.parts != null);
+  // A round about one need, and nothing else is left for today: that was the practice.
+  if (!e && s.focus && !loadKind("daily") && !dayLeft()) {
+    hist.push({ day: s.day, startedAt: s.startedAt, extra: 0, parts: 1, full: true, secs: Math.round(s.secs || 0), answered: s.stats.answered, firstTryRight: s.stats.firstTryRight, finishedAt: new Date().toISOString() });
+    db.setSetting("today_history", JSON.stringify(hist.slice(-400)));
+    return;
+  }
   if (s.kind === "daily") {
     const done = partsWithWork(s).filter((p) => p.done).length;
     if (done < partsNeeded(s)) return;
@@ -928,6 +1056,12 @@ function practiceWeek() {
   return { week, streak, daysThisWeek: week.filter((w) => w.practised).length, doneToday: days.has(todayKey()) };
 }
 
+/** Is there still something to do in today's practice? */
+function dayLeft() {
+  const s = loadKind("daily");
+  return s ? !s.finished : outline(plan.daily(gather())).some((p) => p.cards + p.questions || p.text);
+}
+
 /** What an extra round could still bring today. */
 function moreLeft(ctx) {
   const d = plan.extra(ctx || gather());
@@ -960,6 +1094,7 @@ function summary() {
     practice: practiceWeek(),
     answeredToday: db.countTodayAnswersSince(startOfToday().toISOString()),
     lastExamDays: lastExamDays(),
+    focus: learner.top().map(({ kind, key, title }) => ({ kind, key, title })),
     settings: getSettings(),
     aiOn: ai.isConfigured(),
     bank: { canFill: bank.status(infoFor).canFill || senses.canCheck(infoFor) },
@@ -1117,7 +1252,7 @@ function report({ itemId, reason }) {
   const fb = it.feedback || {};
   const about = {
     type: it.type,
-    word: it.word || (it.words || []).map((w) => w.word).join(", "),
+    word: it.word || it.title || (it.words || []).map((w) => w.word).join(", "),
     meaning: it.meaning || (it.words || []).map((w) => `${w.word}: ${w.meaning}`).join("; "),
     question: {
       situation: it.situation,
@@ -1134,6 +1269,11 @@ function report({ itemId, reason }) {
   if (word && !SENTENCE_IS_FINE.includes(reason)) {
     const use = it.type === "send" ? it.situation + it.correctOption : it.type === "spot" ? it.situation + it.text : "";
     senses.block(word, it.meaning, [use, it.transcript, it.filled, ["intro", "copy"].includes(it.type) ? it.example : ""]);
+  }
+  if (it.type === "own") {
+    // (never asked again, also when it was not answered yet)
+    it.logId = it.logId || db.addLog({ kind: "topic", source: s.kind, item: "own", topic: it.topic, right: it.correctOption });
+    db.voidLog([it.logId]);
   }
   takeBack(s, it);
   it.reported = true;
@@ -1203,6 +1343,7 @@ function skipListening() {
     const typed = makeItem(it.level || !known ? "recall_cued" : "recall_free", word, info, [], { keep: true, noCard: true, level: it.level || 1 });
     return { ...typed, id: it.id, part, retry: it.retry, tries: it.tries };
   });
+  db.addLog({ kind: "skip", source: s.kind, item: "listening" });
   s.parts[part].typed = true;
   saveSession(s);
   return { session: publicSession(s) };
@@ -1224,6 +1365,12 @@ async function checkSynonym(it, typed) {
   return { synonym: !!(data && data.synonym), note: String((data && data.note) || "") };
 }
 
+/** What this learner misspells again and again, for the tips. */
+function spellingHabits() {
+  const list = learner.profile().spelling.filter((k) => k.n >= 3).slice(0, 2);
+  return list.length ? `(This learner often gets wrong: ${list.map((k) => `${k.title.replace(/[“”]/g, '"')}, as in ${k.examples.slice(0, 2).map(([w, r]) => `"${w}" for "${r}"`).join(" and ")}`).join("; ")}.)\n\n` : "";
+}
+
 /**
  * v47: before the repeated questions of a part begin, the AI looks once at what
  * was typed: which part of the word is the hard one, and one short tip. What it
@@ -1243,7 +1390,7 @@ async function aimWithAi() {
       feature: "practice",
       quiet: true,
       system: prompts.getPrompt("practice_aim"),
-      user: todo
+      user: spellingHabits() + todo
         .map((it, i) => `${i + 1}. Answer: ${it.answer}\nMeaning: ${it.meaning}${it.pos ? ` (${it.pos})` : ""}\nSentence: ${it.cloze || "(none)"}\nThe learner wrote: ${it.aim.typed || "(nothing)"}`)
         .join("\n\n"),
       schema: {
@@ -1363,8 +1510,33 @@ function saveSentenceFindings(m, { source, text, wordId, word }) {
 
 // ------------------------------------------------------------ answering
 
-function logAnswer(it, { skill, rating, correct, userAnswer, correctAnswer, explanation, confidence, idk }) {
+/** What a question asks for (learner.js): "Which would you send?" is about style or about partners. */
+function aspectOf(it, word) {
+  if (it.type === "send") {
+    if (it.kind !== "partners") return "register";
+    const others = it.options.filter((o) => o !== it.correctOption).map((o) => norm(o).split(" "));
+    const right = norm(it.correctOption).split(" ");
+    const changed = [...right.filter((t) => others.some((o) => !o.includes(t))), ...others.flatMap((o) => o.filter((t) => !right.includes(t)))];
+    return changed.length && changed.every((t) => aimer.isSmall(t, require("./lang").active())) ? "preposition" : "collocation";
+  }
+  if (it.type === "spot") return ["academic", "informal"].includes(word && word.register) ? "register" : "collocation";
+  return { meaning: "meaning", recall: "recall", listening: "listening", use: "use" }[SKILL_OF[it.type]];
+}
+
+/** The word that was chosen, typed or heard instead of the right one, if it is one of the learner's. */
+function takenFor(it, raw) {
+  if (it.of) return it.of[raw] || null;
+  if (PICK.includes(it.type)) return null;
+  const w = headword(learner.wordFor(raw) || "");
+  return w && norm(w) !== norm(headword(it.word)) ? w : null;
+}
+
+function logAnswer(it, { source, word, mixed, skill, rating, correct, userAnswer, correctAnswer, explanation, confidence, idk }) {
   return db.addWordEvent({
+    source,
+    aspect: skill === "spelling" ? "spelling" : aspectOf(it, word),
+    ms: it.ms || null,
+    mixed,
     wordId: it.wordId,
     examId: null,
     questionType: `today:${it.type}`,
@@ -1387,6 +1559,20 @@ function bumpCounters(wordId, events, rightCount, counterField) {
   const f = { times_tested: w.times_tested + events, times_correct: w.times_correct + rightCount };
   if (counterField && counterField in w) f[counterField] = (w[counterField] || 0) + 1;
   db.updateWord(wordId, f);
+}
+
+/**
+ * How the same thing went the last time, if it went wrong then: what was typed,
+ * or which word it was taken for. For the line under the answer.
+ */
+function lastTime(it, skill) {
+  const today = startOfToday().toISOString();
+  const e = db.getWordEventsChrono(it.wordId).filter((x) => !x.voided && x.skill === skill && x.created_at < today && x.source !== "chat").pop();
+  if (!e) return null;
+  const typed = /^(today:(recall|listen_gap|dictation)|check:)/.test(e.question_type || "") && !e.idk && e.user_answer !== NOT_KNOWN ? String(e.user_answer || "") : "";
+  const near = e.correct && typed && norm(typed) !== norm(e.correct_answer) && norm(typed) !== norm(headword(it.word));
+  if (e.correct && !near) return null;
+  return { at: e.created_at, idk: !!e.idk, mixed: e.mixed || "", typed: typed.length <= 40 ? typed : "" };
 }
 
 /** The word's place on the ladder after a first answer. */
@@ -1443,11 +1629,14 @@ function againItem(s, it, wordId) {
 function scheduleRetry(s, it, wordId = it.wordId) {
   const copy = againItem(s, it, wordId);
   if (!copy) return null;
+  putAtEnd(s, it, copy);
+  return copy.id;
+}
+function putAtEnd(s, it, copy) {
   let at = s.pos;
   for (let i = s.pos; i < s.items.length; i++) if (s.items[i].part === it.part) at = i;
-  s.items.splice(at + 1, 0, copy);
+  s.items.splice(at + 1, 0, { ...copy, part: it.part });
   s.stats.retries++;
-  return copy.id;
 }
 
 function fuller(info) {
@@ -1482,11 +1671,16 @@ async function answer(p) {
   // One check at a time per item: coming back to the tab while the AI is
   // still marking must not start a second, duplicate check.
   if (isPending(it)) return { pending: true, session: publicSession() };
+  // How long the answer took. A break in between makes it unknown.
+  if (it.ms === undefined) {
+    const ms = Date.now() - (s.tick || 0);
+    it.ms = ms > 0 && ms <= LONGEST_MS ? ms : null;
+  }
   it.pendingAt = Date.now();
   if (p.answer !== IDK) it.draft = String(p.answer == null ? "" : p.answer).slice(0, 4000);
   saveSession(s);
   try {
-    return await (it.type === "write_text" ? answerText(s, it, p) : answerInner(p));
+    return await (it.type === "write_text" ? answerText(s, it, p) : it.type === "own" ? answerOwn(s, it, p) : answerInner(p));
   } finally {
     it.pendingAt = 0;
     saveSession(s);
@@ -1544,7 +1738,9 @@ async function answerInner(p) {
   let spellingRating = null;
   const a = norm(raw);
   const typedRight = () => it.accepted.includes(a);
-  const typedNear = () => a.length >= 3 && !typedRight() && it.accepted.some((x) => levenshtein(a, x) <= (x.length <= 5 ? 1 : 2));
+  // "adapt" for "adopt" is no spelling mistake when the learner studies both.
+  const otherWord = idk || PICK.includes(it.type) ? null : takenFor(it, raw);
+  const typedNear = () => a.length >= 3 && !typedRight() && !otherWord && it.accepted.some((x) => levenshtein(a, x) <= (x.length <= 5 ? 1 : 2));
 
   if (PICK.includes(it.type)) {
     correctAnswer = it.correctOption;
@@ -1594,6 +1790,7 @@ async function answerInner(p) {
       }
       if (syn && syn.synonym) {
         it.awaitingSecond = true;
+        db.addLog({ kind: "synonym", source: s.kind, item: it.type, wordId: it.wordId, correct: true, answer: raw, right: it.answer });
         saveSession(s);
         return { result: { status: "synonym", note: syn.note }, session: publicSession() };
       }
@@ -1620,7 +1817,10 @@ async function answerInner(p) {
   if (it.tip || it.tipAfter) extra.unshift(`Tip: ${it.tip || it.tipAfter}`);
 
   let back = null;
-  // Log the FIRST attempt only (retries are practice, not evidence).
+  const mixed = status === "wrong" ? takenFor(it, raw) : null;
+  const before = first && !it.eventId && (status === "correct" || mixed) ? lastTime(it, skill) : null;
+  // Only the FIRST answer is evidence for the memory; repeats go into the second log.
+  if (!first) db.addLog({ kind: "repeat", source: s.kind, item: it.type, wordId: it.wordId, correct: correct && status !== "spelling", answer: idk ? NOT_KNOWN : raw, right: correctAnswer, ms: it.ms, n: it.tries });
   if (first) {
     const userAnswer = idk ? NOT_KNOWN : raw;
     const isNewEvent = !it.eventId;
@@ -1628,10 +1828,11 @@ async function answerInner(p) {
       db.updateEventResult(it.eventId, { rating, correct, explanation });
     } else {
       it.stepBefore = word ? word.step : undefined;
-      it.eventId = logAnswer(it, { skill, rating, correct, userAnswer, correctAnswer, explanation, confidence, idk });
+      const about = { source: s.kind, word, mixed };
+      it.eventId = logAnswer(it, { ...about, skill, rating, correct, userAnswer, correctAnswer, explanation, confidence, idk });
       let events = 1;
       if (spellingRating != null) {
-        it.eventIds = [it.eventId, logAnswer(it, { skill: "spelling", rating: spellingRating, correct: spellingRating > 1, userAnswer, correctAnswer, explanation: "", confidence, idk: false })];
+        it.eventIds = [it.eventId, logAnswer(it, { ...about, skill: "spelling", rating: spellingRating, correct: spellingRating > 1, userAnswer, correctAnswer, explanation: "", confidence, idk: false })];
         events++;
       }
       bumpCounters(it.wordId, events, (correct ? 1 : 0) + (spellingRating > 1 ? 1 : 0), null);
@@ -1665,6 +1866,9 @@ async function answerInner(p) {
     retry: !!it.retryScheduled,
     back,
     better: it.type === "spot" ? it.better : undefined,
+    // v48: the word it was taken for and what that one means; how it went the last time.
+    mixed: mixed ? { word: mixed, meaning: meaningFor(mixed) } : undefined,
+    before: before || undefined,
     // v25e: what the voice said, revealed after answering, to replay and follow.
     heard: it.type === "listen_meaning" || it.type === "listen_gap" ? it.transcript : it.type === "dictation" ? it.answer : undefined,
     accent: it.audioText ? voiceFor(it) : undefined,
@@ -1673,9 +1877,44 @@ async function answerInner(p) {
   return { result: it.feedback, session: publicSession() };
 }
 
+function meaningFor(name) {
+  const w = db.getAllWords().find((x) => norm(headword(x.word)) === norm(name));
+  return (w && (infoFor(w, {}) || {}).meaning) || "";
+}
+
 function addMiss(s, m) {
   s.misses = s.misses || [];
   if (!s.misses.some((x) => x.word === m.word)) s.misses.push(m);
+}
+
+// ------------------------------------------------------------ the learner's own sentence (Part 4)
+
+function answerOwn(s, it, p) {
+  const raw = String(p.answer == null ? "" : p.answer).trim();
+  const idk = raw === IDK || !raw;
+  const sure = p.confidence !== "guess";
+  const correct = !idk && raw === it.correctOption;
+  const first = !it.retry;
+  it.given = idk ? NOT_KNOWN : raw;
+  it.logId = db.addLog({ kind: "topic", source: s.kind, item: "own", topic: it.topic, correct, answer: it.given, right: it.correctOption, ms: it.ms, n: (it.tries || 0) + 1 });
+  if (first) {
+    it.right = correct;
+    s.stats.answered++;
+    if (correct) s.stats.firstTryRight++;
+    else addMiss(s, { word: it.fix, status: idk ? "idk" : "wrong", typed: "", answer: it.fix });
+  } else if (correct) s.stats.fixed++;
+  if (!correct && (it.tries || 0) < 2) {
+    // Again at the end of the part, with another sentence on the same rule if there is one.
+    const copy = makeOwnItem(mistakes.ownQuestion({ only: it.topic, not: [it.correctOption] }) || { ...it, right: it.correctOption, wrong: it.options.find((o) => o !== it.correctOption) }, { retry: true, tries: (it.tries || 0) + 1 });
+    putAtEnd(s, it, copy);
+    it.retryScheduled = copy.id;
+  }
+  it.answered = true;
+  it.draft = "";
+  countTime(s);
+  it.feedback = { status: idk ? "idk" : correct ? "correct" : "wrong", word: "", correctAnswer: it.correctOption, explanation: it.rule, extra: [], sureWrong: sure && !correct && !idk, guessedRight: first && correct && !sure, retry: !!it.retryScheduled, back: null };
+  saveSession(s);
+  return { result: it.feedback, session: publicSession() };
 }
 
 // ------------------------------------------------------------ the short text (Part 4)
@@ -1728,21 +1967,25 @@ async function markText({ situation, words, text, at, not }) {
 }
 
 /** Save what the marking found: evidence for each word used, other mistakes for "New mistakes". */
-function keepTextResult(text, words, m, at) {
+function keepTextResult(text, words, m, at, source) {
   const RATE = { correct: 3, partial: 2, incorrect: 1 };
   for (const w of m.words) {
     if (!RATE[w.verdict] || !db.getWordById(w.id)) continue; // a word left out stays due
     const right = w.verdict === "correct";
+    const own = right ? null : m.check.edits.find((e) => e.word && norm(e.word) === norm(w.word));
     db.addWordEvent({
       wordId: w.id,
       examId: null,
       questionType: "today:write_text",
+      source: source || "daily",
+      aspect: "use",
+      errorType: own ? own.aspect : null,
       difficulty: "production",
       prompt: "Short text",
       userAnswer: text.slice(0, 1500),
       correct: right,
       correctAnswer: m.corrected,
-      explanation: w.note,
+      explanation: own ? writing.line(own) : w.note,
       skill: "use",
       rating: RATE[w.verdict],
       createdAt: at,
@@ -1786,6 +2029,7 @@ async function answerText(s, it, p) {
   }
   let feedback;
   if (skip) {
+    db.addLog({ kind: "skip", source: s.kind, item: "text" });
     feedback = { status: "idk", explanation: "", skipped: true, retry: false };
     for (const w of it.words) it.retryScheduled = scheduleRetry(s, it, w.id) || it.retryScheduled;
   } else {
@@ -1804,7 +2048,7 @@ async function answerText(s, it, p) {
       saveTexts(t);
       feedback = { status: "saved" };
     } else {
-      const issues = keepTextResult(text, it.words, m);
+      const issues = keepTextResult(text, it.words, m, undefined, s.kind);
       const t = loadTexts();
       t.list.push({ id: it.id, at: new Date().toISOString(), day: s.day, situation: it.situation, words: it.words, text, status: "done", seen: true, result: publicText(text, m, issues) });
       saveTexts(t);
@@ -1914,6 +2158,11 @@ async function itemAudio(itemId, opts = {}) {
   const it = s && s.items.find((x) => x.id === itemId);
   if (!it || !it.audioText) return { ok: false, error: "No audio for this item." };
   // v27d: opts.slow = the same voice, speaking slowly
+  if (opts && opts.slow && !it.answered && !it.slowly) {
+    it.slowly = true;
+    db.addLog({ kind: "help", source: s.kind, item: "slow", wordId: it.wordId });
+    saveSession(s);
+  }
   return require("./pronunciation").getAudio(it.audioText, voiceFor(it), { slow: !!(opts && opts.slow) });
 }
 
@@ -2006,12 +2255,15 @@ async function markOwnSentence(wordId, sentence) {
     wordId,
     examId: null,
     questionType: "sheet:sentence",
+    source: "sheet",
+    aspect: "use",
+    errorType: verdict !== "correct" && m.errorType !== "none" ? m.errorType : null,
     difficulty: "production",
     prompt: `Own sentence with "${word.word}"`,
     userAnswer: text,
     correct: verdict === "correct",
     correctAnswer: m.corrected || "",
-    explanation: m.explanation || "",
+    explanation: m.focus.filter((f) => !f.ok).map((f) => f.note).filter(Boolean).join(" ") || m.explanation || "",
     skill: "use",
     rating,
   });
@@ -2097,6 +2349,7 @@ module.exports = {
   setSettings,
   summary,
   start,
+  startFocus,
   answer,
   saveDraft,
   next,
@@ -2112,11 +2365,13 @@ module.exports = {
   itemAudio,
   _internal: {
     gather,
+    focusItems,
     buildDaily,
     clozeFor,
     cueFor,
     infoFor,
     norm,
+    regularForms,
     levenshtein,
     makeItem,
     makeUseItem,

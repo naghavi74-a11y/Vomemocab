@@ -20,6 +20,7 @@ const ai = require("./aiService");
 const prompts = require("./prompts");
 const examConfig = require("./examConfig");
 const learnerContext = require("./learnerContext");
+const learner = require("./learner");
 const logger = require("./logger");
 const memory = require("./memory");
 const similarity = require("./similarity");
@@ -126,25 +127,21 @@ function wordLabel(w) {
   return m ? `"${w.word}" (meaning studied: ${m})` : `"${w.word}"`;
 }
 
-function errorSummary(w) {
-  const errs = [];
-  if (w.err_meaning) errs.push(`meaning ×${w.err_meaning}`);
-  if (w.err_form) errs.push(`form ×${w.err_form}`);
-  if (w.err_collocation) errs.push(`collocation ×${w.err_collocation}`);
-  if (w.err_preposition) errs.push(`preposition ×${w.err_preposition}`);
-  return errs.length ? `past errors: ${errs.join(", ")}` : "no recorded errors";
+/** What the learner's record says about a word, as far as it helps with this level. */
+function recordOf(w, section) {
+  const areas = section === "definitions" ? ["meaning", "recall"] : ["preposition", "collocation", "form", "register", "use", "meaning"];
+  const t = learnerContext.troubleText(w, { areas });
+  return t ? `went wrong: ${t}` : w.times_tested ? "nothing wrong lately" : "new word";
 }
 
 // ------------------------------------------------------- word selection
 
 // How much a word deserves a place in an exam. Higher = more important:
-// weak mastery, recent mistakes, never tested, misunderstood, or overdue.
+// weak mastery, mistakes that are not healed yet (from every exercise, not only
+// from exams), never tested, misunderstood, or overdue.
 function importanceScore(w) {
-  const errors =
-    (w.err_meaning || 0) + (w.err_form || 0) + (w.err_collocation || 0) + (w.err_preposition || 0);
-  const distinctTypes =
-    (w.err_meaning > 0) + (w.err_form > 0) + (w.err_collocation > 0) + (w.err_preposition > 0);
-  let score = 100 - (w.mastery_score || 0) + errors * 8 + distinctTypes * 4;
+  const t = learner.ofWord(w.id);
+  let score = 100 - (w.mastery_score || 0) + Math.min(60, 30 * t.weight) + 4 * t.list.length;
   if (w.state === "misunderstood") score += 25;
   if (w.state === "new" || !w.times_tested) score += 15;
   if (w.next_review_date) {
@@ -156,16 +153,24 @@ function importanceScore(w) {
 
 const FOCUS_ROTATION = ["collocation", "form", "preposition", "meaning", "grammar"];
 
-function weakDimensions(w) {
-  return [
-    ["preposition", w.err_preposition || 0],
-    ["collocation", w.err_collocation || 0],
-    ["form", w.err_form || 0],
-    ["meaning", w.err_meaning || 0],
-  ]
-    .filter(([, n]) => n > 0)
-    .sort((a, b) => b[1] - a[1])
-    .map(([k]) => k);
+/** What went wrong with a word and is still open, the worst first. */
+const weakDimensions = (w) => learner.weakUse(w.id);
+
+/**
+ * What multiple choice asks about a word without a mistake of its own: what the
+ * learner is weakest at, as far as the word has it (its study sheet knows its
+ * preposition and its partners). given: how often each focus was handed out.
+ */
+function focusFor(w, given) {
+  const areas = learner.profile().areas;
+  const info = require("./today")._internal.infoFor(w, {});
+  const can = FOCUS_ROTATION.filter((f) => !info || (f === "preposition" ? info.preposition : f === "collocation" ? info.collocation : true));
+  const lack = (f) => {
+    const a = areas[f === "grammar" ? "form" : f];
+    return a && a.known ? Math.max(0, 92 - a.rate) / 10 : 1;
+  };
+  // Every focus gets its turn, a weak one more often.
+  return can.slice().sort((a, b) => (given[a] || 0) / (1 + lack(a)) - (given[b] || 0) / (1 + lack(b)) || lack(b) - lack(a))[0] || "meaning";
 }
 
 // ------------------------------------------------------------ schemas
@@ -480,7 +485,7 @@ function targetLines(section, targets) {
         return `Slot ${slot}: words ${t.words.map((w) => wordLabel(w)).join(", ")}`;
       }
       const w = t.word;
-      let line = `Slot ${slot}: ${wordLabel(w)} — state ${w.state}, mastery ${w.mastery_score}/100, ${errorSummary(w)}`;
+      let line = `Slot ${slot}: ${wordLabel(w)} — ${recordOf(w, section)}`;
       if (section === "mcq") line += ` — suggested focus: ${t.focus}`;
       if (section === "definitions") line += ` — DIRECTION: ${t.direction}`;
       // Keep similar words apart while a word is new; contrasts once stable.
@@ -491,6 +496,11 @@ function targetLines(section, targets) {
         if (section === "mcq") line += ` — EARLY WORD: never use a confusable or similar word as an option; test only the focus.${avoid}`;
         if (section === "error_correction")
           line += ` — EARLY WORD: do NOT build the error from a confusable word; use a preposition, form, collocation or countability error.${avoid}`;
+      } else if (t.rival) {
+        line +=
+          section === "mcq"
+            ? ` — TAKEN FOR "${t.rival}" BEFORE: use the format "gap" with a sentence in which only "${tw(t)}" is right; "${t.rival}" (in the same form) is one of the distractors, the other two are clearly different words`
+            : ` — TAKEN FOR "${t.rival}" BEFORE: "${t.rival}" (or its definition) must be one of the distractors, the other two are clearly different words`;
       } else if (t.similarNames && t.similarNames.length && (section === "definitions" || section === "error_correction")) {
         line += ` — STABLE WORD: a contrast with one of these confusable words is welcome: ${t.similarNames.join(", ")}`;
       }
@@ -667,7 +677,7 @@ async function runSection(section, targets, ctx) {
   const data = await ai.callJson({
     feature: "exam",
     system,
-    user: `${ctx.profile}${extra}\n\n${header}\n${targetLines(section, targets)}`,
+    user: `${ctx.profile(section, targets)}${extra}\n\n${header}\n${targetLines(section, targets)}`,
     schema: def.schema,
     maxTokens: def.maxTokens,
   });
@@ -717,7 +727,7 @@ async function runSection(section, targets, ctx) {
         feature: "exam",
         system,
         user:
-          `${ctx.profile}${extra}\n\nSome items you wrote broke the rules. Rewrite ONLY these ${failures.length} item(s), ` +
+          `${ctx.profile(section, repairTargets)}${extra}\n\nSome items you wrote broke the rules. Rewrite ONLY these ${failures.length} item(s), ` +
           `numbering slots 1..${failures.length} as below:\n\n${lines}`,
         schema: def.schema,
         maxTokens: def.maxTokens,
@@ -855,10 +865,10 @@ function toQuestion(section, it, target) {
 // Problems the student reported on earlier questions — sent with every
 // generation request so the AI stops repeating them. This is how the exam
 // maker learns from the student's feedback, not only from his answers.
-function feedbackLessons() {
+function feedbackLessons(section) {
   let rows = [];
   try {
-    rows = db.getRecentFeedback(15);
+    rows = db.getRecentFeedback(40).filter((f) => f.section === section).slice(0, 8);
   } catch (e) {
     return "";
   }
@@ -893,6 +903,14 @@ function feedbackLessons() {
       })
       .join("\n")
   );
+}
+
+/** Subjects of the last writing tasks, so that none comes twice. */
+function earlierTopics() {
+  const list = [];
+  for (const e of db.getExams().slice(0, 6))
+    for (const q of (db.getExamById(e.id) || { questions: [] }).questions) if (q.section === "writing" && q.prompt) list.push(q.prompt);
+  return list.length ? `\n\nTopic ideas already used (choose others): ${[...new Set(list)].slice(0, 12).join("; ")}.` : "";
 }
 
 // Which direction each Level 1 question takes. New / weak words are tested
@@ -943,7 +961,10 @@ function markEarly(plan2) {
     if (section === "writing") continue;
     for (const t of targets) {
       if (!t || !t.word) continue;
-      t.early = !similarity.isStable(skills[t.word.id] || []);
+      // Two words that were taken for each other already have to be told apart.
+      const rival = (section === "definitions" || (section === "mcq" && t.focus === "meaning")) && learner.rivalOf(t.word.id);
+      t.rival = rival ? headword(rival.word) : "";
+      t.early = !t.rival && !similarity.isStable(skills[t.word.id] || []);
       t.similarNames = Array.from(sim.get(t.word.id) || [])
         .map((id) => byId.get(id))
         .filter(Boolean)
@@ -1002,10 +1023,13 @@ async function generate(plan) {
   const words = plan.words;
   const mode = plan.source;
   const complexity = (plan.difficulty && plan.difficulty.level) || "standard";
-  const profile =
-    learnerContext.build(words, { includeGlobal: true }) +
-    feedbackLessons() +
-    (mode === "mistakes" || mode === "exam"
+  // Each level gets the part of the learner's profile that it can use.
+  const profile = (section, targets) =>
+    learnerContext.build(targets.flatMap((t) => t.words || [t.word]), { job: `exam_${section}` }) +
+    feedbackLessons(section) +
+    (section === "writing"
+      ? earlierTopics()
+      : mode === "mistakes" || mode === "exam"
       ? "\n\nThis is a MISTAKE-PRACTICE exam: aim every item at the student's recorded mistakes."
       : mode === "smart"
       ? "\n\nThis is a SMART REVIEW exam mixing new words, words due for review, words with recent mistakes and well-known words for consolidation."
@@ -1268,7 +1292,7 @@ async function explainMore(examId, questionIndex, { refresh = false } = {}) {
     const data = await ai.callJson({
       feature: "explain",
       system: prompts.getPrompt("exam_explain"),
-      user: `${explainItemText(q, questionIndex, answer, c)}\n\nExplain this question in full.`,
+      user: `${learnerContext.build(db.getWordsByIds(q.wordIds || (q.wordId != null ? [q.wordId] : [])), { job: "explain" })}\n\n${explainItemText(q, questionIndex, answer, c)}\n\nExplain this question in full.`,
       schema: EXPLAIN_SCHEMA,
       maxTokens: 2200,
     });
@@ -1309,7 +1333,7 @@ function settleWriting(q, r, c, answer) {
   const wordResults = writing.settle(said, c).map((x) => {
     const own = c.edits.find((e) => e.word.toLowerCase() === x.word.toLowerCase());
     const missing = x.verdict === "missing";
-    return { word: x.word, verdict: missing ? "incorrect" : x.verdict, errorType: x.verdict === "correct" || missing ? "none" : own ? (own.aspect === "register" ? "collocation" : own.aspect) : x.errorType, missing };
+    return { word: x.word, verdict: missing ? "incorrect" : x.verdict, errorType: x.verdict === "correct" || missing ? "none" : own ? own.aspect : x.errorType, missing, note: missing ? `You did not use “${x.word}”.` : own ? writing.line(own) : "" };
   });
   const rank = { correct: 0, partial: 1, incorrect: 2 };
   const worst = wordResults.map((x) => x.verdict).sort((a, b) => rank[b] - rank[a])[0] || "correct";
@@ -1322,8 +1346,8 @@ function settleCorrection(q, r, c, answer) {
   const fixed = code === null ? r.verdict !== "incorrect" || (c.ok && !c.edits.length) : code;
   const verdict = !fixed ? "incorrect" : !c.ok ? (r.verdict === "partial" ? "partial" : "correct") : c.edits.length ? "partial" : "correct";
   const fix = `The error was "${m.errorText}" → "${m.correction}". ${m.rule || ""}`.trim();
-  const explanation = verdict === "correct" ? r.explanation || "" : [fixed ? "" : fix, ...c.edits.map(writing.line)].filter(Boolean).join("\n");
-  return { verdict, explanation, corrected: fixed && c.edits.length ? c.corrected : "", errorType: verdict === "correct" ? "none" : m.errorType || "grammar" };
+  const explanation = verdict === "correct" ? r.explanation || "" : [fixed ? "" : fix, ...c.edits.filter((e) => !e.given).map(writing.line)].filter(Boolean).join("\n");
+  return { verdict, explanation, corrected: fixed && c.edits.length ? c.corrected : "", errorType: verdict === "correct" ? "none" : m.errorType || "grammar", fixed, check: c };
 }
 
 /**
@@ -1461,7 +1485,7 @@ module.exports = {
   estimate,
   importanceScore,
   weakDimensions,
-  FOCUS_ROTATION,
+  focusFor,
   // exported for tests
   _internal: { crossCheckMeaning, markEarly, assignDirections, distractorPool, crossCheckDefinitions, validateDefinition, validateMcq, validateError, validateWriting, gradeByCode, placeBySlot, toQuestion, norm, normAnswer, bareWord, leakRegex, containsWord },
 };

@@ -20,8 +20,11 @@
 //    all its answers whatever the skill. Before, a word was due when ANY skill
 //    was, but was then asked another skill, so it stayed due and came back
 //    every day. The skills still decide WHICH question a due word gets.
+//  - v48: every answer counts, wherever it was given, and the breaks follow the
+//    learner's own pace (pace.js): how long memories last for this person.
 
 const fsrs = require("./fsrs");
+const pacer = require("./pace");
 const db = require("./db");
 
 const SKILLS = ["meaning", "recall", "use", "spelling", "listening"];
@@ -96,10 +99,10 @@ function ratingForEvent(e) {
 // ------------------------------------------------------------ replay
 
 /**
- * Rebuild a word's skill states from its answer log.
+ * Rebuild a word's skill states from its answer log. k: the learner's pace.
  * @returns {Array<{skill,stability,difficulty,reps,lapses,last_review,due,max_gap_success}>}
  */
-function replay(word, events) {
+function replay(word, events, k = pace()) {
   const state = {};
   let prior = null;
   try {
@@ -114,7 +117,6 @@ function replay(word, events) {
         reps: prior.reps || 1,
         lapses: 0,
         last: prior.date,
-        interval: fsrs.intervalFor(prior.stability),
         maxGap: 0,
       };
     }
@@ -134,7 +136,7 @@ function replay(word, events) {
   }
 
   for (const sk of Object.keys(days)) {
-    const st = (state[sk] = state[sk] || { card: null, reps: 0, lapses: 0, last: null, interval: 0, maxGap: 0 });
+    const st = (state[sk] = state[sk] || { card: null, reps: 0, lapses: 0, last: null, maxGap: 0 });
     const ordered = Array.from(days[sk].values()).sort((a, b) => String(a.time).localeCompare(String(b.time)));
     for (const d of ordered) {
       const elapsed = st.last ? Math.max(0, dayNumber(d.time) - dayNumber(st.last)) : 0;
@@ -145,7 +147,6 @@ function replay(word, events) {
       st.card = { stability: res.stability, difficulty: res.difficulty };
       st.reps++;
       st.last = d.time;
-      st.interval = res.interval;
     }
   }
 
@@ -153,12 +154,12 @@ function replay(word, events) {
     .filter(([, st]) => st.card)
     .map(([skill, st]) => ({
       skill,
-      stability: st.card.stability,
+      stability: st.card.stability * k,
       difficulty: st.card.difficulty,
       reps: st.reps,
       lapses: st.lapses,
       last_review: new Date(st.last).toISOString(),
-      due: dueDate(st.last, st.interval),
+      due: dueDate(st.last, fsrs.intervalFor(st.card.stability * k)),
       max_gap_success: st.maxGap,
     }));
 }
@@ -167,14 +168,17 @@ function replay(word, events) {
 
 // A right answer picked from a list is weaker evidence than a typed one.
 const PICKED = new Set(["today:choose_meaning", "today:choose_word", "today:listen_meaning"]);
+const LUCK = 0.2; // how often a word that is forgotten is still picked right
+const isPick = (type) => PICKED.has(type) || /^(today:(send|spot)|definitions|mcq)/.test(type || "");
 
 /**
  * When a word comes back in the daily practice. All answers of one day count as
  * one review, with the worst result. A word met for the first time always comes
  * back the next day.
+ * k: the learner's pace. onReview gets every review with what the model expected.
  * @returns {{plan_due:string|null, plan_stability:number|null, plan_last:string|null}}
  */
-function wordPlan(word, events) {
+function wordPlan(word, events, k = pace(), onReview = null) {
   let card = null;
   let last = null;
   let interval = 0;
@@ -183,7 +187,7 @@ function wordPlan(word, events) {
     if (prior && prior.stability) {
       card = { stability: prior.stability, difficulty: prior.difficulty };
       last = prior.date;
-      interval = fsrs.intervalFor(prior.stability);
+      interval = fsrs.intervalFor(prior.stability * k);
     }
   } catch (e) {
     card = null;
@@ -195,20 +199,73 @@ function wordPlan(word, events) {
     if (r > 2 && PICKED.has(e.question_type)) r = 2;
     const k = dayKey(e.created_at);
     const cur = days.get(k);
-    if (!cur) days.set(k, { time: e.created_at, rating: r });
-    else cur.rating = Math.min(cur.rating, r);
+    if (!cur) days.set(k, { time: e.created_at, rating: r, luck: isPick(e.question_type) ? LUCK : 0 });
+    else {
+      cur.rating = Math.min(cur.rating, r);
+      if (!isPick(e.question_type)) cur.luck = 0;
+    }
   }
   const ordered = Array.from(days.values()).sort((a, b) => String(a.time).localeCompare(String(b.time)));
   for (const d of ordered) {
     const first = !card;
     const elapsed = last ? Math.max(0, dayNumber(d.time) - dayNumber(last)) : 0;
+    if (card && onReview) onReview({ day: dayNumber(d.time), elapsed, stability: card.stability, right: d.rating > 1, luck: d.luck });
     const res = fsrs.review(card, elapsed, d.rating);
     card = { stability: res.stability, difficulty: res.difficulty };
-    interval = first ? 1 : res.interval;
+    interval = first ? 1 : fsrs.intervalFor(res.stability * k);
     last = d.time;
   }
   if (!card) return { plan_due: null, plan_stability: null, plan_last: null };
-  return { plan_due: dueDate(last, interval), plan_stability: card.stability, plan_last: new Date(last).toISOString() };
+  return { plan_due: dueDate(last, interval), plan_stability: card.stability * k, plan_last: new Date(last).toISOString() };
+}
+
+// ------------------------------------------------------------ the learner's own pace (v48)
+
+let known = null; // { of: the open database, k }
+const readJson = (key) => {
+  try {
+    return JSON.parse(db.getSetting(key) || "null");
+  } catch (e) {
+    return null;
+  }
+};
+/** 1 = memories last as long as the model expects; see pace.js. */
+function pace() {
+  if (!known || known.of !== db.handle()) {
+    const p = readJson("memory_pace");
+    known = { of: db.handle(), k: p && p.k > 0 ? p.k : 1 };
+  }
+  return known.k;
+}
+
+/**
+ * Works the pace out again: once a week, and (again) when answers of another
+ * device came in. When it has changed, every word gets its new date.
+ */
+function syncPace(again = false) {
+  const week = pacer.weekOf(dayNumber(Date.now()));
+  const was = readJson("memory_pace");
+  if (!again && was && was.week === week) return false;
+  let since = readJson("pace_since");
+  if (!since) db.setSetting("pace_since", JSON.stringify((since = dayKey(Date.now()))));
+  const words = db.getAllWords();
+  const byWord = db.getEventsByWord();
+  const reviews = [];
+  for (const w of words) wordPlan(w, byWord.get(w.id) || [], 1, (r) => reviews.push(r));
+  const k = pacer.pace(reviews, pacer.weekOf(dayNumber(`${since}T12:00:00`)), week);
+  db.setSetting("memory_pace", JSON.stringify({ k, week, reviews: reviews.length }));
+  known = { of: db.handle(), k };
+  if (was && was.k === k) return false;
+  const h = db.handle();
+  h.exec("BEGIN");
+  try {
+    for (const w of words) recomputeWord(w.id, byWord.get(w.id) || []);
+    h.exec("COMMIT");
+  } catch (err) {
+    h.exec("ROLLBACK");
+    throw err;
+  }
+  return true;
 }
 
 /** 0–1: how likely the word is remembered now, from its own schedule. */
@@ -316,14 +373,24 @@ function skillsByWord() {
 
 // ------------------------------------------------------------ persistence
 
+/** How often in a row the meaning was wrong, up to now. Any right answer ends the row. */
+function meaningErrorsInARow(events) {
+  let n = 0;
+  for (const e of events) {
+    if (e.voided || e.idk) continue;
+    if (e.correct) n = 0;
+    else if (ratingForEvent(e) === 1 && (e.aspect === "meaning" || (e.aspect == null && (e.error_type === "meaning" || skillForEvent(e) === "meaning")))) n++;
+  }
+  return n;
+}
+
 /** Replay one word from its answer log and save skills + status. */
-function recomputeWord(wordId) {
+function recomputeWord(wordId, events = db.getWordEventsChrono(wordId)) {
   const word = db.getWordById(wordId);
   if (!word) return null;
-  const events = db.getWordEventsChrono(wordId);
   const rows = replay(word, events);
   db.replaceSkills(wordId, rows);
-  const plan = wordPlan(word, events);
+  const plan = { ...wordPlan(word, events), consecutive_meaning_errors: meaningErrorsInARow(events) };
   const status = wordStatus({ ...word, ...plan }, rows);
   const lastReview = rows.map((r) => r.last_review).sort().pop();
   return db.updateWord(wordId, { ...status, ...plan, ...(lastReview ? { last_reviewed: lastReview } : {}) });
@@ -334,13 +401,14 @@ let lastRefresh = 0;
  * Scores fall with time, so refresh the stored score/state/due date of every
  * word from the cached skills (cheap; no replay). Throttled to once a minute.
  */
-function refreshStatuses(force = false) {
-  return db.quietly(() => refreshAll(force));
+function refreshStatuses(force = false, { again = false } = {}) {
+  return db.quietly(() => refreshAll(force, again));
 }
-function refreshAll(force) {
+function refreshAll(force, again) {
   const now = Date.now();
   if (!force && now - lastRefresh < 60000) return;
   lastRefresh = now;
+  syncPace(again); // (again: answers of another device came in)
   const skills = skillsByWord();
   const h = db.handle();
   h.exec("BEGIN");
@@ -425,6 +493,8 @@ function catchUp() {
 
 module.exports = {
   catchUp,
+  pace,
+  syncPace,
   SKILLS,
   SKILL_LABEL,
   STRONG,

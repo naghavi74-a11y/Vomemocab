@@ -63,9 +63,13 @@ async function fill() {
   await box.put(LIST, new Response(JSON.stringify(FILES), { headers: { "content-type": "application/json" } }));
 }
 
-self.addEventListener("install", (e) => e.waitUntil(fill().then(() => self.skipWaiting())));
+self.addEventListener("install", (e) => e.waitUntil(fill()));
+// The page says when: it must not be fetching files from the old worker any more.
+// Pages from before version 48 ask while they are still loading, so they get a moment.
 self.addEventListener("message", (e) => {
-  if (e.data && e.data.vm === "go") self.skipWaiting();
+  if (!e.data || e.data.vm !== "go") return;
+  if (e.data.loaded) self.skipWaiting();
+  else e.waitUntil(new Promise((r) => setTimeout(r, 1500)).then(() => void self.skipWaiting()));
 });
 self.addEventListener("activate", (e) => {
   e.waitUntil(

@@ -226,6 +226,8 @@ async function whyNot(feature, need) {
     return "There is not enough AI left today for this. Choose fewer questions, or try again tomorrow.";
   return "";
 }
+/** Has the owner switched this off for the account? (as far as it is known now) */
+const isOff = (feature) => !!(usesAccountAi() && isSignedIn() && ((load().plan || {}).off || {})[feature]);
 const cachedMarking = () => (aiCache && aiCache.cfg && aiCache.cfg.marking) || null;
 const cachedAiModel = () => (aiCache && aiCache.cfg && aiCache.cfg.model) || null;
 
@@ -269,6 +271,7 @@ module.exports = {
   cachedMarking,
   forgetAiConfig,
   whyNot,
+  isOff,
   isOwner,
   can,
   ownKey,

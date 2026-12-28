@@ -145,13 +145,18 @@ async function weeks(days) {
   const opening = {};
   for (let day = 1; day <= days; day++) {
     await today.prepare();
-    const { parts, newWaiting: waiting } = today.summary();
+    const { parts } = today.summary();
     const shown = parts.map((p) => p.questions + (p.text ? 1 : 0));
     assert(today.start().session);
     const planned = daily().parts.map((p) => p.planned);
     assert.deepEqual(planned, shown, `day ${day}: the numbers on the Today screen`);
-    // with new words waiting every part is full; without, the day may be shorter
-    if (day > 14 && waiting) assert.deepEqual(planned, [8, 8, 6, 4], `day ${day}: fixed numbers`);
+    // with new words every part is full; without, the day may be shorter
+    // (up to two places move from the strongest part to the weakest)
+    if (day > 14 && daily().items.some((x) => x.type === "intro")) {
+      const moved = planned.map((n, i) => n - [8, 8, 6, 4][i]);
+      assert.equal(moved.reduce((x, y) => x + y, 0), 0, `day ${day}: 26 questions, not ${planned}`);
+      assert(Math.max(...moved) <= 2 && moved.filter(Boolean).length <= 2, `day ${day}: fixed numbers, not ${planned}`);
+    }
     const asked = {};
     const isNew = new Set(daily().items.filter((x) => x.type === "intro").map((x) => x.wordId));
     for (let s = { paused: true }; !s.finished; ) {

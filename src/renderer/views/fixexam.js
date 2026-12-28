@@ -292,6 +292,7 @@ window.FixExam = (() => {
               : `<div class="fx-model"><span class="nm-sub">Correct</span> ${esc(fb.answer)}</div>`
         }
         ${fb.explanation ? `<p class="fb-expl">${esc(fb.explanation)}</p>` : ""}
+        ${fb.saved ? `<p class="sfb-saved">${fb.saved === 1 ? "One new mistake is" : "The new mistakes are"} saved to New mistakes.</p>` : ""}
         ${it && it.reported ? `<p class="fb-note">You reported this question. It doesn't count.</p>` : ""}
         ${fb.retry ? `<p class="fb-note">It comes back later in this exam, so you can get it right once.</p>` : ""}
         <div class="today-actions"><button class="primary" id="fx-next">Next <kbd>Enter</kbd></button></div>

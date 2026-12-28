@@ -61,11 +61,18 @@ function setConfig(input) {
   return c;
 }
 
-function complexityText(complexity) {
-  if (complexity === "simple") return "Sentence difficulty: keep sentences short and clear (B1–B2). The student has been struggling recently.";
-  if (complexity === "advanced") return "Sentence difficulty: use challenging, academic, band 7+ IELTS contexts. The student has been scoring highly.";
-  return "Sentence difficulty: standard IELTS register (B2–C1).";
-}
+// v48: the level of this learner (learner.LEVELS), before: one of three.
+const COMPLEXITY = {
+  "A2–B1": "Sentence difficulty: short, simple sentences about everyday life (A2–B1). Every word except the target must be a common one.",
+  B1: "Sentence difficulty: short and clear sentences with common words (B1).",
+  B2: "Sentence difficulty: natural sentences of normal length on general topics (B2).",
+  "B2–C1": "Sentence difficulty: standard IELTS register (B2–C1).",
+  C1: "Sentence difficulty: use challenging, academic, band 7+ IELTS contexts (C1).",
+};
+COMPLEXITY.simple = COMPLEXITY.B1;
+COMPLEXITY.standard = COMPLEXITY["B2–C1"];
+COMPLEXITY.advanced = COMPLEXITY.C1;
+const complexityText = (level) => COMPLEXITY[level] || COMPLEXITY["B2–C1"];
 
 module.exports = {
   SECTIONS,

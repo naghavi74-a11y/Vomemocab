@@ -40,6 +40,9 @@ jobs:
       # A repeated question asks for exactly the part that went wrong.
       - run: node test/aim.cjs
         working-directory: web
+      # Every answer reaches the learner's profile, the next questions and the AI.
+      - run: node test/learner.cjs
+        working-directory: web
       # Questions stay with the meaning studied; reported ones don't count.
       - run: node test/meaning.cjs
         working-directory: web

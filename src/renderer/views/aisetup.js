@@ -1,8 +1,8 @@
 window.Views = window.Views || {};
 
 // "AI setup" tab: shows and lets the user edit the exact system prompts used
-// for each kind of AI request, shows the live learner-history reference the AI
-// receives (read-only, always current), and lets the user add standing notes
+// for each kind of AI request, shows the learner's profile as the AI receives it
+// (read-only, always current), and lets the user add standing notes
 // that are always sent to the model.
 window.Views.aisetup = {
   async mount(root, ctx) {
@@ -41,12 +41,12 @@ window.Views.aisetup = {
 
       <div class="card">
         <div class="card-title-row">
-          <h2>Learner history reference (what the AI sees)</h2>
+          <h2>Your learning profile (what the AI sees)</h2>
           <select id="preview-scope" style="width:auto;"></select>
         </div>
         <p class="text-muted" style="margin-bottom:10px;">
-          This is the live profile built from your saved answers and scores, sent with sheet, exam,
-          and grading requests.
+          Worked out from every answer you give. Each request gets the part it needs: study sheets,
+          exams, practice sentences, weekly tasks and explanations. Marking never gets it.
         </p>
         <pre id="preview-box" class="preview-box">Loading…</pre>
       </div>

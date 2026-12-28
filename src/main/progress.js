@@ -10,6 +10,7 @@ const db = require("./db");
 const memory = require("./memory");
 const ai = require("./aiService");
 const prompts = require("./prompts");
+const learner = require("./learner");
 
 const DAY = 86400000;
 const CHECK_EVERY_DAYS = 30;
@@ -114,12 +115,18 @@ function submitCheck(answers) {
   const results = cur.items.map((it, i) => {
     const a = N((answers || [])[i] || "");
     const exact = it.accepted.includes(a);
-    const near = !exact && a.length >= 3 && it.accepted.some((x) => L(a, x) <= (x.length <= 5 ? 1 : 2));
+    const other = exact || !a ? null : learner.wordFor(a);
+    const another = other && other !== it.word;
+    const near = !exact && !another && a.length >= 3 && it.accepted.some((x) => L(a, x) <= (x.length <= 5 ? 1 : 2));
     const recalled = exact || near;
     db.addWordEvent({
       wordId: it.wordId,
       examId: null,
       questionType: "check:recall",
+      source: "check",
+      aspect: "recall",
+      mixed: recalled || !another ? null : other,
+      idk: !a,
       difficulty: "production",
       prompt: it.cloze || it.meaning,
       userAnswer: (answers || [])[i] || "",
@@ -173,6 +180,7 @@ async function freshHelp(wordId) {
   if (!ai.isConfigured()) return { error: "Connect an AI model in Settings to get a fresh explanation." };
   const w = db.getWordById(wordId);
   if (!w) return { error: "Word not found." };
+  db.addLog({ kind: "help", source: "progress", item: "fresh", wordId });
   const info = T().infoFor(w, {}) || { meaning: w.note || "", hook: "" };
   const mistakes = db
     .getWordEventsChrono(wordId)
@@ -183,7 +191,7 @@ async function freshHelp(wordId) {
   const data = await ai.callJson({
     feature: "sheet",
     system: prompts.getPrompt("problem_word"),
-    user: `Word: ${w.word}\nSense studied: ${info.meaning}\nOld memory hook: ${info.hook || "(none)"}\n${w.context ? `The learner met it in: "${w.context}"\n` : ""}Their mistakes:\n${mistakes || "(none logged)"}`,
+    user: `${require("./learnerContext").build([w], { job: "problem_word" })}\n\nWord: ${w.word}\nSense studied: ${info.meaning}\nOld memory hook: ${info.hook || "(none)"}\n${w.context ? `The learner met it in: "${w.context}"\n` : ""}Their mistakes:\n${mistakes || "(none logged)"}`,
     schema: {
       type: "object",
       properties: {

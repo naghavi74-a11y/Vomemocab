@@ -11,6 +11,9 @@
 //    is asked twice on a day. A new word takes two (typed, then heard).
 //  - The app chooses the number of new words: as many as fit next to the words
 //    that are due, 5 at most.
+//  - v48: up to two places move from the part the learner is best at to the part
+//    that is weakest (ctx.lean), and whoever forgets most new words overnight
+//    gets fewer of them (ctx.maxNew). The number of all questions stays the same.
 //  - When new words run out, older words fill the free places. When there are
 //    none of those either, the parts get shorter.
 // This file only decides. today.js makes the questions.
@@ -91,9 +94,23 @@ function needs(c, now) {
     out.send = 1.05 * need("use", 0.3) - (c.hasSend ? 0 : 0.15); // a word whose questions are ready goes first
     out.text = need("use", 0.3);
   }
+  // What went wrong with this word lately is asked again.
+  for (const [kind, much] of Object.entries(c.needs || {})) if (out[kind] != null) out[kind] += 0.35 * much;
   const last = GROUP[c.lastType];
   if (last && out[last] != null) out[last] -= 0.5; // never the same kind of question twice in a row, if avoidable
   return out;
+}
+
+/** How many places each part has today. New words need a place in Type and in Listen. */
+const LEAST = { choose: 5, type: MAX_NEW + 1 };
+function sizes(ctx) {
+  const size = Object.fromEntries(PARTS.map((p) => [p.key, p.size]));
+  const l = ctx.lean;
+  if (!l || (l.to === "listen" && ctx.voice === false)) return size;
+  const n = Math.min(l.n, size[l.from] - LEAST[l.from]);
+  size[l.from] -= n;
+  size[l.to] += n;
+  return size;
 }
 
 /** Words that can share one short text: not easily confused, not from opposite registers. */
@@ -164,7 +181,7 @@ function olderWords(ctx, { few = false } = {}) {
   };
   return ctx.known
     .filter((c) => !isDue(c.w, ctx.now) && !ctx.answeredToday.has(c.w.id) && rested(c.w))
-    .map((c) => ({ c, key: memory.planRecall(c.w, ctx.now) + 0.03 * chance(ctx, c.w.id, "older") }))
+    .map((c) => ({ c, key: memory.planRecall(c.w, ctx.now) - 0.06 * Math.min(1, c.trouble || 0) + 0.03 * chance(ctx, c.w.id, "older") }))
     .sort((a, b) => a.key - b.key)
     .map((x) => x.c);
 }
@@ -172,15 +189,17 @@ function olderWords(ctx, { few = false } = {}) {
 /**
  * The plan of a day.
  * ctx: { now, day, words with info split into known[] and fresh[] ({w, info, rows,
- * value, lastType, hasSend}), similar: Map, recent: Set, answeredToday: Set,
- * introducedToday, withText: boolean, nameOf(id) }
+ * value, lastType, hasSend, needs, trouble}), similar: Map, recent: Set,
+ * answeredToday: Set, introducedToday, withText: boolean, nameOf(id), maxNew,
+ * lean: { from, to, n }, voice: boolean, own: the learner's own sentence with a mistake, or null }
  */
 function daily(ctx) {
-  const size = Object.fromEntries(PARTS.map((p) => [p.key, p.size]));
-  const slots = { choose: size.choose, type: size.type, listen: size.listen, send: size.use, text: ctx.withText ? TEXT_WORDS : 0 };
+  const size = sizes(ctx);
+  // One place of the last part is for a sentence of the learner's own (mistakes.ownQuestion).
+  const slots = { choose: size.choose, type: size.type, listen: size.listen, send: size.use - (ctx.own ? 1 : 0), text: ctx.withText ? TEXT_WORDS : 0 };
   const places = Object.values(slots).reduce((a, b) => a + b, 0);
   const due = dueWords(ctx);
-  const room = Math.max(0, Math.min(MAX_NEW, MAX_NEW_DAY - ctx.introducedToday, Math.floor((places - due.length) / 2)));
+  const room = Math.max(0, Math.min(MAX_NEW, ctx.maxNew || MAX_NEW, MAX_NEW_DAY - ctx.introducedToday, Math.floor((places - due.length) / 2)));
   const { chosen, deferred } = pickNew(ctx, room);
   slots.type -= chosen.length;
   slots.listen -= chosen.length;
@@ -208,6 +227,7 @@ function daily(ctx) {
     older,
     remainingDue: due.length - reviews, // these stay due and come first tomorrow, or in an extra round
     newWords: chosen.length,
+    own: reviews + older + chosen.length ? ctx.own || null : null, // (never the only question of a day)
     deferred,
   };
 }
@@ -226,4 +246,4 @@ function extra(ctx) {
   return { due, cards: chosen, older, deferred, size: due.length + 2 * chosen.length + older.length };
 }
 
-module.exports = { PARTS, TEXT_WORDS, MAX_NEW, MAX_NEW_DAY, EXTRA_SIZE, FORM_KNOWN_DAYS, GROUP, daily, extra, formKnown, shuffle };
+module.exports = { sizes, PARTS, TEXT_WORDS, MAX_NEW, MAX_NEW_DAY, EXTRA_SIZE, FORM_KNOWN_DAYS, GROUP, daily, extra, formKnown, shuffle };

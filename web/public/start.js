@@ -11,6 +11,7 @@
   const BUILD = "__VERSION__"; // the time of the build; a later one is newer
   const ANSWER_MS = 3500; // no answer by then: no internet, or hardly any
   const STILL_MS = 20000; // no new file for so long: go on with the version that is here
+  const SWAP_MS = 40000; // all files are here: Chrome changes at the latest when the old worker had nothing to do for 30 s
   const sw = "serviceWorker" in navigator && window.isSecureContext ? navigator.serviceWorker : null;
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const kept = (key, value) => {
@@ -47,6 +48,9 @@
 
   /** Fetch the new version. step(0…1) after every file. Resolves to true when it is here. */
   async function fetchNew(step) {
+    // First this page gets all its own files. One more request to the old worker in the
+    // moment of the change would keep that worker in charge.
+    if (document.readyState !== "complete") await Promise.race([new Promise((r) => addEventListener("load", r, { once: true })), sleep(5000)]);
     const reg = (await sw.getRegistration()) || (await sw.register("sw.js", { updateViaCache: "none" }));
     let last = Date.now();
     const heard = (e) => {
@@ -57,9 +61,9 @@
     sw.addEventListener("message", heard);
     if (sw.startMessages) sw.startMessages();
     try {
-      for (let tries = 0; Date.now() - last < STILL_MS; ) {
+      for (let tries = 0; Date.now() - last < (reg.waiting ? SWAP_MS : STILL_MS); ) {
         if (await isHere()) return true;
-        if (reg.waiting) reg.waiting.postMessage({ vm: "go" });
+        if (reg.waiting) reg.waiting.postMessage({ vm: "go", loaded: true });
         if (reg.installing || reg.waiting) {
           await sleep(200);
           continue;

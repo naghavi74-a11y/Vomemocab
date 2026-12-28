@@ -5,7 +5,7 @@
 //   - fits the screen: nothing scrolls, nothing is wider than the screen;
 //   - has its buttons at the lower edge, under the thumb;
 //   - keeps its field and its button in view above the keyboard.
-// Pages: the 12 kinds of questions on Today (new, answered, and again after a
+// Pages: the 13 kinds of questions on Today (new, answered, and again after a
 // miss), an exam (one question per page), Fix my mistakes, the monthly check.
 // Exit code 1 if anything fails. All words and sentences here are invented.
 
@@ -132,7 +132,7 @@ async function run(br, phone, ui) {
   });
   if (!(await p.locator("#today-card").count())) await p.locator(".tp-start").first().click();
   const seen = {};
-  for (let i = 0; i < 30; i++) {
+  for (let i = 0; i < 40; i++) {
     await p.waitForSelector("#today-card, #btn-go, #btn-home, .tp-card");
     await p.waitForTimeout(250);
     if (!(await p.locator("#today-card").count())) break;

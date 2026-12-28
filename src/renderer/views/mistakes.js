@@ -109,7 +109,7 @@ function topicHtml(t, view) {
 
 function nmSource(s) {
   return (
-    { today: "Today's practice", sheet: "Study sheet", exam: "Exam writing", "weekly-writing": "Weekly writing", "weekly-speaking": "Weekly speaking" }[s] || "Practice"
+    { today: "Today's practice", sheet: "Study sheet", exam: "Exam", fix: "Fix my mistakes", "weekly-writing": "Weekly writing", "weekly-speaking": "Weekly speaking" }[s] || "Practice"
   );
 }
 

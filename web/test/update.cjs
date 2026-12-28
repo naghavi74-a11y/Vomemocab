@@ -28,10 +28,12 @@ module.exports = async function checkUpdates(distDir, pass, fail, engine = "chro
   const print = (text) => crypto.createHash("sha256").update(text).digest("hex").slice(0, 16);
   const build = /const VERSION = "([^"]+)"/.exec(first.sw)[1];
   const stamp = (n) => `2099-01-01T00:00:0${n}.000Z`;
+  // Before version 48 a page asked for the change while it was still loading.
+  const older = first.start.replace(/^.*readyState !== "complete".*$/m, "").replace(", loaded: true", "");
   // A release: another time, and a page that shows its number.
-  const release = (n) => {
+  const release = (n, start0 = first.start) => {
     const html = first.html.replace("<head>", `<head><meta name="test-version" content="${n}">`);
-    const start = first.start.replace(build, stamp(n));
+    const start = start0.replace(build, stamp(n));
     write("index.html", html);
     write("start.js", start);
     write(
@@ -64,7 +66,7 @@ module.exports = async function checkUpdates(distDir, pass, fail, engine = "chro
   const browser = await playwright[engine].launch();
   const say = (ok, good, badText) => (ok ? pass(`update: ${good}`) : fail(`update: NOT TRUE: ${badText || good}`));
   try {
-    release(1);
+    release(1, older);
     const dev = { ...playwright.devices["iPhone 13"] };
     delete dev.defaultBrowserType;
     const ctx = await browser.newContext(dev);

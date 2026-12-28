@@ -245,6 +245,9 @@ function aimAt(right, part) {
   return shapeOf(right, blank);
 }
 
+/** A preposition or another small word of a phrase. */
+const isSmall = (word, lang = "en") => (SMALL_WORDS[lang] || SMALL_WORDS.en).includes(low(word));
+
 /** Do these boxes hold what the learner got wrong? A word that was not known needs enough of them. */
 function covers(blanks, { right, was = right, typed = "", lang = "en" }, kind) {
   const inside = (k) => blanks.some(([a, b]) => k >= a && k < b);
@@ -253,4 +256,4 @@ function covers(blanks, { right, was = right, typed = "", lang = "en" }, kind) {
   return missed(right, likeRight(right, typed, lang)).every((x, k) => !x || !isLetter([...String(right)][k]) || inside(k));
 }
 
-module.exports = { aim, aimAt, covers, missed, trap, _likeRight: likeRight };
+module.exports = { aim, aimAt, covers, missed, trap, isSmall, _likeRight: likeRight };

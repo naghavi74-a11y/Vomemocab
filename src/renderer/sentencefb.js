@@ -97,6 +97,20 @@ window.SentenceFeedback = (() => {
     </div>`;
   }
 
+  /** Mistakes that are not about the word: what, which kind, the rule, and how often it happened lately. */
+  function issues(list, heading, note, saved) {
+    if (!list || !list.length) return "";
+    return `<div class="sfb-block sfb-other">
+          <div class="sfb-h">${heading} <span>· ${note}</span></div>
+          <ul>${list
+            .map(
+              (x) => `<li><span class="sfb-fix"><s>${esc(x.wrong)}</s> → <b>${esc(x.right)}</b></span> <span class="sfb-cat">${esc(x.categoryLabel || "")}</span>${x.times > 1 ? ` <span class="sfb-times">${x.times} times in 30 days</span>` : ""}${x.rule ? `<div class="sfb-rule">${esc(x.rule)}</div>` : ""}</li>`
+            )
+            .join("")}</ul>
+          <p class="sfb-saved">${saved}</p>
+        </div>`;
+  }
+
   /** @param {{focus?:any[], explanation?:string, wordIssues?:any[], otherIssues?:any[], corrected?:string}} r */
   function html(r, word, { explanation } = {}) {
     if (!r) return "";
@@ -115,17 +129,7 @@ window.SentenceFeedback = (() => {
           <ul>${r.wordIssues.map((x) => `<li><b>${esc(cap(x.aspectLabel || x.aspect))}:</b> ${esc(x.note)}</li>`).join("")}</ul>
         </div>`
       : "";
-    const other = (r.otherIssues || []).length
-      ? `<div class="sfb-block sfb-other">
-          <div class="sfb-h">Other things to fix in your sentence <span>· not counted for this word</span></div>
-          <ul>${r.otherIssues
-            .map(
-              (x) => `<li><span class="sfb-fix"><s>${esc(x.wrong)}</s> → <b>${esc(x.right)}</b></span> <span class="sfb-cat">${esc(x.categoryLabel || "")}</span>${x.rule ? `<div class="sfb-rule">${esc(x.rule)}</div>` : ""}</li>`
-            )
-            .join("")}</ul>
-          <p class="sfb-saved">Saved to New mistakes, so you can practise them later.</p>
-        </div>`
-      : "";
+    const other = issues(r.otherIssues, "Other things to fix in your sentence", "not counted for this word", "Saved to New mistakes, so you can practise them later.");
     return `
       <div class="sfb">
         ${r.original ? compare(r.original, r.corrected, { yours: "Your sentence" }) : ""}
@@ -147,5 +151,5 @@ window.SentenceFeedback = (() => {
     return Math.max(count(d.A, d.keepA), count(d.B, d.keepB));
   }
 
-  return { html, compare, changes };
+  return { html, compare, changes, issues };
 })();

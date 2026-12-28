@@ -16,6 +16,8 @@ const prompts = require("./prompts");
 const similarity = require("./similarity");
 const mistakes = require("./mistakes");
 const writing = require("./writing");
+const learner = require("./learner");
+const profile = (targets, job) => require("./learnerContext").build(db.getWordsByIds(targets.map((t) => t.wordId)), { job });
 
 const KEY = "use_tasks_v1";
 const WEEK_MS = 7 * 86400000;
@@ -127,7 +129,9 @@ function pickTargets(n, { needRecall = false } = {}) {
     const formKnown = recall && recall.stability >= 3;
     if (needRecall && !formKnown && rows.every((r) => r.stability < 3)) continue;
     const due = w.next_review_date && new Date(w.next_review_date).getTime() <= now;
-    cands.push({ w, info, score: (due ? 1000 : 0) + (formKnown ? 100 : 0) + (100 - (w.mastery_score || 0)) });
+    // What went wrong before comes first: using a word when writing, its meaning when reading.
+    const open = learner.ofWord(w.id).list.filter((t) => (needRecall ? ["use", "preposition", "collocation", "form", "register"] : ["meaning", "listening", "recall"]).includes(t.area));
+    cands.push({ w, info, score: (due ? 1000 : 0) + (formKnown ? 100 : 0) + 700 * Math.min(1, open.reduce((n, t) => n + t.weight, 0)) + (100 - (w.mastery_score || 0)) });
   }
   cands.sort((a, b) => b.score - a.score);
   const chosen = [];
@@ -206,7 +210,7 @@ async function generateReading() {
   const k = KINDS.reading;
   const targets = pickTargets(k.words);
   if (targets.length < k.min) return { error: `You need at least ${k.min} practised words with a study sheet for a reading passage.` };
-  const user = `Target words (use each once, in the sense given):\n${targetList(targets)}`;
+  const user = `${profile(targets, "use_reading")}\n\nTarget words (use each once, in the sense given):\n${targetList(targets)}`;
   let data = await ai.callJson({ feature: "tasks", system: prompts.getPrompt("use_reading"), user, schema: READING_SCHEMA, maxTokens: 4000 });
   let chk = checkReading(data, targets);
   if (chk.problems.length) {
@@ -239,7 +243,7 @@ async function generateTask(kind) {
   const k = KINDS[kind];
   let targets = pickTargets(k.words, { needRecall: true });
   if (targets.length < k.min) return { error: `You need at least ${k.min} words you can already recall for this task. Practise on Today for a few more days.` };
-  const user = `Target ideas (the learner must express each one with the word given — do NOT show the word):\n${targetList(targets)}`;
+  const user = `${profile(targets, "use_writing")}\n\nTarget ideas (the learner must express each one with the word given — do NOT show the word):\n${targetList(targets)}`;
   const system = prompts.getPrompt("use_writing");
   const leaks = (data) => {
     const bad = [];
@@ -291,17 +295,20 @@ function discard(kind) {
 
 // ------------------------------------------------------------ marking
 
-function log(wordId, kind, skill, rating, userAnswer, correctAnswer, explanation) {
+function log(wordId, kind, skill, rating, userAnswer, correctAnswer, explanation, errorType) {
   db.addWordEvent({
     wordId,
     examId: null,
     questionType: `${kind}:task`,
+    source: "weekly",
+    aspect: skill,
     difficulty: skill === "meaning" ? "recognition" : "production",
     prompt: `Weekly ${kind} task`,
     userAnswer: String(userAnswer || "").slice(0, 500),
     correct: rating >= 3,
     correctAnswer,
     explanation,
+    errorType,
     skill,
     rating,
   });
@@ -327,6 +334,8 @@ function submitReading(answers) {
     if (!tgt) return;
     byWord[tgt.wordId] = Math.min(byWord[tgt.wordId] || 3, m.correct ? 3 : 1);
   });
+  // Understanding the text itself, question by question.
+  t.questions.forEach((q, i) => db.addLog({ kind: "reading", source: "weekly", item: q.type, correct: marks[i].correct, answer: marks[i].given || "(I don't know)", right: q.answer, n: i + 1 }));
   Object.entries(byWord).forEach(([id, rating]) => {
     log(Number(id), "reading", "meaning", rating, "", "", "Reading passage question");
     memory.recomputeWord(Number(id));
@@ -385,7 +394,8 @@ async function submitTask(kind, text) {
       log(w.wordId, kind, "recall", 1, "", w.word, `Not used — the idea "${w.idea}" needed "${w.word}".`);
     } else {
       log(w.wordId, kind, "recall", 3, w.form, w.word, "Used in the task");
-      log(w.wordId, kind, "use", w.verdict === "correct" ? 3 : w.verdict === "partial" ? 2 : 1, w.form, "", w.note);
+      const own = check.edits.find((e) => e.word && e.word.toLowerCase() === w.word.toLowerCase());
+      log(w.wordId, kind, "use", w.verdict === "correct" ? 3 : w.verdict === "partial" ? 2 : 1, own ? own.wrong : w.form, own ? own.right : "", w.note, own ? own.aspect : null);
     }
     memory.recomputeWord(w.wordId);
   }

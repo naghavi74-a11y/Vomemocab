@@ -110,6 +110,7 @@ window.Tutorial = (() => {
         ["Make study sheet", "The AI explains the topic with examples and a small test."],
         e.mistakes && ["Practise this", "Starts a short exam. A topic is fixed after good results on 3 different days."],
         ["This isn't a mistake", "Press it when the AI was wrong."],
+        ["On Today", "One question a day is a sentence of yours: which version is right?"],
         e.mistakes && ["Analysis", "Describes your patterns and what to work on first."],
       ],
     }),
@@ -117,8 +118,10 @@ window.Tutorial = (() => {
     progress: () => ({
       lead: "This page shows what you really remember.",
       points: [
+        ["Focus now", "What helps you most at the moment, worked out from all your answers. Train it starts a round about exactly that."],
         ["Memory strength", "Five steps from New to Mastered. A word moves up when you remember it after a longer break."],
-        ["Skills", "Shows your weakest skill and how to train it."],
+        ["Skills", "How many answers are right in each part of knowing a word. An arrow shows what got better or worse."],
+        ["Your learning profile", "What the app has learned about you. The AI uses it to write sentences, questions and explanations that fit you."],
         ["Monthly retention check", "Up to 10 words you know well, without hints. It takes about 5 minutes."],
         ["How it's going", "Compares your results with the targets."],
         ["Words that keep slipping", "Words you forgot 3 times or more. Get a fresh explanation for them."],

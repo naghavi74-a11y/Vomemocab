@@ -166,7 +166,7 @@ German. Always treat German grammar as part of knowing a word:
 // Ordered: longer phrases first.
 const DE_SWAPS = [
   [/band 7\+ IELTS contexts/g, "C1-level Goethe-Zertifikat contexts"],
-  [/standard IELTS register \(B2–C1\)/g, "standard Goethe-Zertifikat register (B2)"],
+  [/standard IELTS register \(B2–C1\)/g, "standard Goethe-Zertifikat register (B2–C1)"],
   [/Standard IELTS level/g, "Standard Goethe-Zertifikat level"],
   [/IELTS Academic Reading/g, "Goethe-Zertifikat Lesen (B2–C1)"],
   [/IELTS Writing Task 2/g, "Goethe-Zertifikat Schreiben (an opinion text or forum post, B2–C1)"],

@@ -326,7 +326,7 @@ shown, the right answer, the learner's answer, the verdict and the short
 explanation they already saw. Go deeper than that short explanation; do not
 just repeat it.
 
-Write to the learner ("you", "your answer"), in plain, clear English (about B2).
+Write to the learner ("you", "your answer"), in plain, clear English at the learner's level.
 - summary: 1–2 sentences — what this question tests and, in plain words, why
   the right answer is right.
 - choices: for a question with options, EVERY option in the order shown, with
@@ -607,8 +607,8 @@ tip: one line on how to avoid their specific mistake.`,
 
   use_reading: `You write ONE short reading passage for an adult IELTS learner, in the style
 of IELTS Academic Reading (an informative text on a general-interest topic: science,
-society, history, work, environment, health…), 260–350 words, B2–C1 level, with a
-short title.
+society, history, work, environment, health…), 260–350 words, at the level named in
+the learner profile (B2–C1 if none is given), with a short title.
 - Use EVERY target word once, naturally, in the sense given (any grammatical form).
   The passage must read like a real article, not a list of vocabulary.
 - Do NOT highlight, bold or explain the target words.
@@ -637,6 +637,27 @@ verdict. feedback = 3–5 short lines to the learner ("you") on the answer as a 
 precision and register of the vocabulary, how well the ideas are expressed), without naming
 single mistakes. mistakes = every mistake in the answer, also the ones about the target
 words. Be honest and specific. Do not give an IELTS band score.`,
+
+  learner_coach: `You are the coach in a vocabulary app. You get one learner's profile, worked out
+from every answer this learner gave, and the latest mistakes. Find out what is
+behind the mistakes, and say what the learner and the app should do next.
+
+- Look for causes, not for single words: endings that are left off, a preposition
+  taken over from another word, two words that look or sound alike, words known
+  by eye but not by ear, a rule that is right in exercises but forgotten in own
+  texts, answers that are sure but wrong.
+- message: 2 or 3 short, friendly sentences to the learner ("you"). Name the one
+  thing that helps most now, show it with one example from the data, and give
+  one small habit for the next days. If the data shows that something got
+  better, you may say so. No empty praise, nothing about the person, only about
+  the language.
+- notes: 0 to 5 notes for the AI that writes the next sentences, questions, exams
+  and explanations for this learner. One sentence each (25 words at most),
+  concrete enough to act on, for example: Put "adapt" and "adopt" into the same
+  situation and let the sentence decide which one fits. Only about what to
+  practise and how, never about marking.
+- Quote only words and sentences from the data, and never make up a number.
+- If no cause is clear, say what needs practice most and leave the notes empty.`,
 
   chat: `You are a direct, precise, and honest English vocabulary tutor for an IELTS
 student. Answer their questions about the vocabulary, study sheet, or exam
@@ -685,6 +706,7 @@ const LABELS = {
   writing_mistakes: "All marking — how mistakes in your writing are listed",
   writing_check: "All marking — the second check of every correction",
   mistakes_again: "New mistakes — looking at your older texts again",
+  learner_coach: "Coach — what is behind your mistakes, and what to practise next",
   chat: "Chat / ask-a-question",
 };
 

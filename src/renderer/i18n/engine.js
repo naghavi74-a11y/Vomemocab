@@ -46,6 +46,11 @@
       const nums = [];
       const k = n.replace(NUM, (m) => (nums.push(m), "{n}"));
       if (nums.length && c.exact.has(k)) return fill(c.exact.get(k), nums, (g) => g);
+      // A piece that is a list: "meaning, recall, use"
+      if (deep && n.includes(", ")) {
+        const list = n.split(", ");
+        if (list.every((x) => c.exact.has(x))) return list.map((x) => c.exact.get(x)).join(", ");
+      }
       if (deep > 1) return null; // a pattern piece may match one more pattern, no deeper
       for (const p of c.pats) {
         if (p.lit && !n.includes(p.lit)) continue;

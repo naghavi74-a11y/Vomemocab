@@ -13,6 +13,9 @@
 // v39: only mistakes that passed the second check are saved (writing.js), and a
 // sentence is always used with its other mistakes corrected.
 //
+// v48: a sentence with a mistake that the learner writes again (error correction in
+// exams, Fix my mistakes) is a text too: what goes wrong in it is saved as well.
+//
 // Topics are practised in the "Fix my mistakes" exam (successive relearning):
 // a topic counts as FIXED after a good result on 3 different days; it reopens
 // if the mistake shows up again in the learner's writing.
@@ -23,6 +26,7 @@ const prompts = require("./prompts");
 const topics = require("./topics");
 const writing = require("./writing");
 const logger = require("./logger");
+const learner = () => require("./learner");
 
 const CATEGORIES = [
   ["articles", "Articles (a, an, the)"],
@@ -136,7 +140,7 @@ const clip = (s, n) => String(s == null ? "" : s).trim().slice(0, n);
 /** One entry as the pages show it. */
 function shown(e) {
   const t = topics.get(e.topic) || topics.get("other");
-  return { wrong: e.wrong, right: e.right, rule: e.rule || t.rule, category: t.category, categoryLabel: categoryLabel(t.category), topic: t.title, newWord: e.newWord || "" };
+  return { wrong: e.wrong, right: e.right, rule: e.rule || t.rule, category: t.category, categoryLabel: categoryLabel(t.category), key: t.id, topic: t.title, newWord: e.newWord || "" };
 }
 
 function ensureTopic(id) {
@@ -167,11 +171,12 @@ function record(p) {
   const d = h();
   const at = p.at || nowIso();
   const isWord = (e) => !!(e.word && p.word && e.word.toLowerCase() === p.word.toLowerCase());
-  const general = c.edits.filter((e) => !e.word);
-  const about = p.wordId ? c.edits.filter((e) => isWord(e) && !(p.focus || []).includes(e.aspect)) : [];
+  const own = c.edits.filter((e) => !e.given);
+  const general = own.filter((e) => !e.word);
+  const about = p.wordId ? own.filter((e) => isWord(e) && !(p.focus || []).includes(e.aspect)) : [];
   const wordIssues = about.map((e) => ({ aspect: e.aspect, aspectLabel: ASPECTS[e.aspect] || e.aspect, note: writing.line(e) }));
   // The same text again: its mistakes are saved already.
-  if (c.id && d.prepare(`SELECT 1 FROM found_mistakes WHERE text_id = ?`).get(c.id)) return { issues: general.map(shown), wordIssues };
+  if (c.id && d.prepare(`SELECT 1 FROM found_mistakes WHERE text_id = ?`).get(c.id)) return { issues: general.map(shown).map(often), wordIssues };
   const ins = d.prepare(
     `INSERT INTO found_mistakes (kind, category, topic_key, wrong_part, fix_part, rule, sentence, corrected, word_id, word, new_word, source, created_at, text_id, start)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
@@ -185,10 +190,38 @@ function record(p) {
     put("general", t.category, t.id, e, e.rule);
   }
   about.forEach((e, i) => put("word", e.aspect, null, e, wordIssues[i].note));
-  const words = countWords(c.text);
+  const words = p.rewritten ? 0 : countWords(c.text); // (a given sentence is not the learner's own text)
   if (words) d.prepare(`INSERT INTO writing_log (created_at, source, words, errors) VALUES (?, ?, ?, ?)`).run(at, p.source || "", words, general.length + about.length + (p.focusErrors || 0));
   if (general.length && !p.quiet) maybeAutoAnalyse();
-  return { issues: general.map(shown), wordIssues };
+  return { issues: general.map(shown).map(often), wordIssues };
+}
+
+/** How often this kind of mistake was found in the last 30 days, this time included. */
+function often(x) {
+  const since = new Date(Date.now() - 30 * 864e5).toISOString();
+  const n = x.key && x.key !== "other" ? h().prepare(`SELECT COUNT(*) AS n FROM found_mistakes WHERE kind = 'general' AND dismissed = 0 AND topic_key = ? AND created_at >= ?`).get(x.key, since).n : 0;
+  return { ...x, times: n };
+}
+
+/**
+ * v48: a sentence that had one mistake was written again. Other mistakes in it are
+ * the learner's own and are saved like those of every text. The one that stood
+ * there on purpose (given) is not one of them, also when it is still there.
+ */
+function recordRewritten({ source, check, given, wordId, word, aspect }) {
+  const none = { issues: [], wordIssues: [] };
+  if (!check || !check.ok || !check.edits.length) return none;
+  const at = writing.places(check.text, given.wrong);
+  const edits = check.edits.map((e) => (at.some(([a, b]) => e.start < b && a < e.end) ? { ...e, given: true } : e));
+  if (edits.every((e) => e.given)) return none;
+  if (at.length && !edits.some((e) => e.given)) {
+    if (at.length > 1) return none;
+    const [a, b] = at[0];
+    edits.push({ start: a, end: b, wrong: check.text.slice(a, b), right: given.right, rule: "", topic: "other", word: "", aspect: "", newWord: "", given: true });
+    edits.sort((x, y) => x.start - y.start);
+  }
+  const kept = writing.keep(check.text, edits, source);
+  return record({ source, text: check.text, check: { ...check, id: kept.id, edits }, wordId, word, focus: aspect ? [aspect] : [], rewritten: true });
 }
 
 /** A focused check on this aspect was right: the earlier note about it is done. */
@@ -217,15 +250,7 @@ function focusFor(word, info) {
     register: ["academic", "informal"].includes(word && word.register),
   };
   let second = openWordAspects(word.id).find((a) => a !== "meaning" && can[a]);
-  if (!second) {
-    const errs = [
-      ["preposition", word.err_preposition || 0],
-      ["collocation", word.err_collocation || 0],
-      ["form", word.err_form || 0],
-    ].filter(([a, n]) => n > 0 && can[a]);
-    errs.sort((a, b) => b[1] - a[1]);
-    if (errs.length) second = errs[0][0];
-  }
+  if (!second) second = learner().weakUse(word.id).find((a) => a !== "meaning" && can[a]);
   if (!second) {
     const pool = ["preposition", "collocation", "register", "form"].filter((a) => can[a]);
     const n = (word.times_tested || 0) + new Date().getDate();
@@ -463,6 +488,7 @@ async function analyse({ quiet = false } = {}) {
   try {
     const open = ov.topics.filter((t) => t.status === "open").slice(0, 12);
     const user =
+      `${require("./learnerContext").build([], { job: "analysis" })}\n\n` +
       `Mistakes saved: ${ov.totals.mistakes}. Errors per 100 words in the last 30 days: ${ov.totals.per100 ?? "n/a"} (30 days before: ${ov.totals.per100Before ?? "n/a"}).\n\n` +
       `By category (last 30 days / 30 days before / all time):\n${ov.categories.map((c) => `- ${c.label}: ${c.recent} / ${c.before} / ${c.total}`).join("\n")}\n\n` +
       `Open topics, weakest first:\n` +
@@ -541,6 +567,43 @@ function ownSentences(topicKey, limit) {
   return out;
 }
 
+/**
+ * v48: "Which one is right?", one question of the daily practice: the learner's own
+ * sentence, once with its mistake and once without. The topic that needs it
+ * most, and the sentence asked longest ago. only: another sentence of this
+ * topic; not: these are not asked now. Null when nothing is open.
+ */
+function ownQuestion({ only = null, not = [] } = {}) {
+  const lastTopic = new Map();
+  const lastTime = new Map();
+  const reported = new Set();
+  for (const r of db.handle().prepare(`SELECT topic, right_answer, created_at, voided FROM learner_log WHERE kind = 'topic' AND item = 'own' ORDER BY created_at, id`).all()) {
+    if (r.voided) reported.add(r.right_answer);
+    lastTopic.set(r.topic, r.created_at);
+    lastTime.set(r.right_answer, r.created_at);
+  }
+  // A topic asked yesterday can wait for the others.
+  const turn = (t) => t.weight * Math.min(1, lastTopic.has(t.key) ? (Date.now() - Date.parse(lastTopic.get(t.key))) / (3 * 864e5) : 1);
+  const list = learner()
+    .profile()
+    .grammar.filter((t) => (only ? t.key === only : !t.fixed && t.weight >= 0.5) && t.key !== "spelling")
+    .sort((a, b) => turn(b) - turn(a));
+  for (const t of list) {
+    const best = ownSentences(t.key, 20)
+      .filter((x) => x.right.length <= 160 && x.wrong.length <= 160 && x.right !== x.wrong && !reported.has(x.right) && !not.includes(x.right))
+      .sort((a, b) => String(lastTime.get(a.right) || "").localeCompare(String(lastTime.get(b.right) || "")))[0];
+    if (best) return { topic: t.key, title: t.title, rule: best.rule, wrong: best.wrong, right: best.right, fix: best.e.right || best.e.wrong };
+  }
+  return null;
+}
+
+/** The learner's level and needs, and what still went wrong in the last exercises on a topic. */
+const profile = () => require("./learnerContext").build([], { job: "mistakes" });
+function stillWrong(topicKey) {
+  const rows = db.handle().prepare(`SELECT answer, right_answer FROM learner_log WHERE kind = 'topic' AND topic = ? AND correct = 0 AND voided = 0 AND answer <> '(I don''t know)' ORDER BY id DESC LIMIT 4`).all(topicKey);
+  return rows.length ? `\nAnswers that were still wrong in the last exercises:\n${rows.map((r) => `- "${r.answer}" (right: "${r.right_answer}")`).join("\n")}` : "";
+}
+
 const mistakeLines = (list) => list.map((x) => `- "${x.e.wrong}" → "${x.e.right}" (${x.rule})`).join("\n");
 
 /** A question with one mistake, from the AI's { sentence, wrong, right }; null if it does not hold together. */
@@ -567,7 +630,7 @@ async function makeSheet(topicId) {
   const t = topicRows(true).find((x) => x.id === Number(topicId));
   if (!t) return { error: "That topic no longer exists." };
   const own = ownSentences(t.key, 6);
-  const user = `Topic: ${t.title}\nCategory: ${t.categoryLabel}\nRule: ${t.rule || "(see the mistakes)"}\n\nMistakes the learner made:\n${mistakeLines(own) || "(none)"}`;
+  const user = `${profile()}\n\nTopic: ${t.title}\nCategory: ${t.categoryLabel}\nRule: ${t.rule || "(see the mistakes)"}\n\nMistakes the learner made:\n${mistakeLines(own) || "(none)"}${stillWrong(t.key)}`;
   const data = await ai.callJson({ feature: "mistakes", system: prompts.getPrompt("mistake_sheet"), user, schema: SHEET_SCHEMA, maxTokens: 3000 });
   if (!data || !clip(data.rule, 10)) throw new Error("The AI returned an empty sheet. Try again, or choose a stronger model.");
   const examples = (data.examples || []).slice(0, 6).map((x) => clip(x, 300)).filter(Boolean);
@@ -699,11 +762,11 @@ function madeChoice(x) {
 }
 
 async function newQuestions(list) {
-  const blocks = list.map((t) => `TOPIC ${t.key}: ${t.title}\nRule: ${t.rule || "(see the mistakes)"}\nMistakes the learner made:\n${mistakeLines(ownSentences(t.key, 4)) || "(none)"}`);
+  const blocks = list.map((t) => `TOPIC ${t.key}: ${t.title}\nRule: ${t.rule || "(see the mistakes)"}\nMistakes the learner made:\n${mistakeLines(ownSentences(t.key, 4)) || "(none)"}${stillWrong(t.key)}`);
   const data = await ai.callJson({
     feature: "mistakes",
     system: prompts.getPrompt("mistake_fix_exam"),
-    user: `Write the questions for ${list.length === 1 ? "this topic" : `these ${list.length} topics`}.\n\n${blocks.join("\n\n")}`,
+    user: `${profile()}\n\nWrite the questions for ${list.length === 1 ? "this topic" : `these ${list.length} topics`}.\n\n${blocks.join("\n\n")}`,
     schema: FIX_SCHEMA,
     maxTokens: 6000,
   });
@@ -765,13 +828,14 @@ async function fixStart(topicIds) {
     id: Date.now().toString(36),
     v: 2,
     startedAt: nowIso(),
-    topics: chosen.map((t) => ({ id: t.id, title: t.title })),
+    topics: chosen.map((t) => ({ id: t.id, title: t.title, key: t.key })),
     items,
     queue: order,
     pos: 0,
     answeredPos: -1,
     lastFeedback: null,
     finished: false,
+    shownAt: Date.now(),
     model: ai.getConfig().modelId || "",
   };
   saveFix(s);
@@ -801,8 +865,8 @@ async function markFix(it, a, title) {
   const c = (await writing.check([{ text: a, mistakes: found, store: false }]))[0];
   const code = writing.isFixed(it, a);
   const fixed = code === null ? !!(m && m.fixed) || (c.ok && !c.edits.length) : code;
-  const explanation = [fixed ? "" : it.explanation, ...c.edits.map(writing.line)].filter(Boolean).join("\n");
-  return { correct: fixed && !c.edits.length, explanation: explanation || it.explanation };
+  const explanation = [fixed ? "" : it.explanation, ...c.edits.filter((e) => !e.given).map(writing.line)].filter(Boolean).join("\n");
+  return { correct: fixed && !c.edits.length, explanation: explanation || it.explanation, check: c };
 }
 
 async function fixAnswer({ itemId, answer }) {
@@ -815,6 +879,8 @@ async function fixAnswer({ itemId, answer }) {
   const topic = s.topics.find((t) => t.id === it.topicId) || {};
   let correct = false;
   let explanation = it.explanation;
+  let check = null;
+  const took = Date.now() - (s.shownAt || 0);
   if (!a) {
     correct = false;
   } else if (it.type === "choice") {
@@ -829,11 +895,20 @@ async function fixAnswer({ itemId, answer }) {
       const m = await markFix(it, a, topic.title);
       correct = m.correct;
       explanation = m.explanation;
+      check = m.check;
     } catch (e) {
       return { error: `Could not mark your answer: ${e.message}. Try again.`, session: publicFix(s) };
     }
   }
   it.attempts.push({ answer: a, correct, at: nowIso() });
+  const topicKey = topic.key || (h().prepare(`SELECT topic_key FROM mistake_topics WHERE id = ?`).get(it.topicId) || {}).topic_key;
+  it.logIds = [...(it.logIds || []), db.addLog({ kind: "topic", source: "fix", item: it.type, topic: topicKey, correct, answer: a || "(I don't know)", right: it.answer, ms: took > 0 && took < 240000 ? took : null, n: it.attempts.length })];
+  let others = [];
+  try {
+    others = recordRewritten({ source: "fix", check, given: { wrong: it.wrong, right: it.right } }).issues;
+  } catch (e) {
+    logger.warn("mistakes", `Could not save the mistakes of a sentence: ${e.message}`);
+  }
   // Successive relearning: a miss comes back at the end until it is right (up to 3 tries).
   let retry = false;
   if (!correct && it.attempts.length < 3) {
@@ -841,7 +916,7 @@ async function fixAnswer({ itemId, answer }) {
     retry = true;
   }
   s.answeredPos = s.pos;
-  s.lastFeedback = { correct, answer: it.answer, explanation, retry, yours: a };
+  s.lastFeedback = { correct, answer: it.answer, explanation, retry, yours: a, saved: others.length };
   saveFix(s);
   return { result: s.lastFeedback, session: publicFix(s) };
 }
@@ -862,6 +937,7 @@ function fixReport({ itemId }) {
     result: answered && s.lastFeedback ? `${s.lastFeedback.correct ? "correct" : "wrong"} | ${s.lastFeedback.explanation || ""}` : "not answered",
   };
   it.reported = true;
+  db.voidLog(it.logIds || []);
   s.queue = s.queue.filter((id, i) => i <= s.pos || id !== it.id);
   if (answered) {
     s.lastFeedback = { ...s.lastFeedback, retry: false };
@@ -925,6 +1001,7 @@ function fixNext() {
   if (s.answeredPos !== s.pos) return { session: publicFix(s) };
   s.pos++;
   s.lastFeedback = null;
+  s.shownAt = Date.now();
   if (s.pos >= s.queue.length) finishFix(s);
   saveFix(s);
   return { session: publicFix(s) };
@@ -948,6 +1025,8 @@ module.exports = {
   ASPECTS,
   handle: h,
   record,
+  recordRewritten,
+  ownQuestion,
   shown,
   resolveWordAspect,
   focusFor,

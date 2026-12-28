@@ -159,6 +159,8 @@ function renderHome(view, s) {
   }
 
   const notes = [];
+  if (s.focus && s.focus.length && s.state !== "empty")
+    notes.push(`Focus now: <button class="link-btn inline" id="btn-focus">${s.focus.map((f) => `<span>${ctx.esc(window.Needs.title(f))}</span>`).join(", ")}</button>`);
   if (s.newPreview && s.newPreview.length && s.state !== "done")
     notes.push(
       `New today: <span class="tp-words">${s.newPreview.map((w) => `<span data-i18n-skip>${ctx.esc(w)}</span>`).join("")}${s.newWords > s.newPreview.length ? `<span>+${s.newWords - s.newPreview.length}</span>` : ""}</span>`
@@ -315,6 +317,8 @@ function renderHome(view, s) {
   }
   const bc = container.querySelector("#btn-check");
   if (bc) bc.addEventListener("click", () => ctx.app.navigate("progress"));
+  const bf = container.querySelector("#btn-focus");
+  if (bf) bf.addEventListener("click", () => ctx.app.navigate("progress"));
   const bp = container.querySelector("#btn-progress");
   if (bp) bp.addEventListener("click", () => ctx.app.navigate("progress"));
   const sh = container.querySelector("#btn-sheets");
@@ -540,7 +544,7 @@ function renderDone(view, sess) {
     .map((m) => `<div class="miss-row"><span class="miss-word" data-i18n-skip>${ctx.esc(m.answer || m.word)}</span><span>${why(m)}</span></div>`)
     .join("");
   const words = extra && sess.parts[0].result ? sess.parts[0].result.words : [];
-  const more = sess.more && sess.more.size ? sess.more : null;
+  const more = sess.dayLeft ? { day: true } : sess.more && sess.more.size ? sess.more : null;
   const title = extra ? "Round done" : sess.full ? "Full day" : "Practice done";
 
   container.innerHTML = `
@@ -554,9 +558,9 @@ function renderDone(view, sess) {
       </ul>
     </header>
     <div class="btn-row done-go">
-      ${more ? `<button class="primary tp-start" id="btn-more">${extra ? "Another round" : "Keep going"}</button>` : ""}
+      ${more ? `<button class="primary tp-start" id="btn-more">${more.day ? "Go on with today's practice" : extra ? "Another round" : "Keep going"}</button>` : ""}
       <button class="${more ? "secondary" : "primary tp-start"}" id="btn-home">Back to Today${more ? "" : " <kbd>Enter</kbd>"}</button>
-      <span class="text-muted">${more ? moreText(more) : "Nothing useful is left for today: your words need some time now."}</span>
+      <span class="text-muted">${more ? (more.day ? "" : moreText(more)) : "Nothing useful is left for today: your words need some time now."}</span>
     </div>
     ${
       extra && !deeper.length
@@ -639,6 +643,7 @@ const LATER_NOTE = `<p class="sfb-saved">The corrections of your text are being 
 const TEXT_VERDICT = { correct: ["good", "Used correctly"], partial: ["warn", "Right meaning, with a mistake"], incorrect: ["bad", "Used wrongly"], missing: ["neutral", "Not used"] };
 function textResultHtml(r, ctx) {
   const n = (r.otherIssues || []).length;
+  const again = (r.otherIssues || []).filter((x, i, all) => x.times >= 3 && all.findIndex((y) => y.key === x.key) === i).slice(0, 2);
   return `
     <div class="use-words">${r.words
       .map((w) => {
@@ -649,7 +654,8 @@ function textResultHtml(r, ctx) {
     ${r.comment ? `<p class="fb-expl">${ctx.esc(r.comment)}</p>` : ""}
     ${window.SentenceFeedback.compare(r.original, r.corrected, { yours: "Your text" })}
     ${r.later ? LATER_NOTE : ""}
-    ${n ? `<p class="sfb-saved">${plural(n, "other mistake")} ${n === 1 ? "was" : "were"} saved to New mistakes. ${n === 1 ? "It does" : "They do"} not count here.</p>` : ""}`;
+    ${n ? `<p class="sfb-saved">${plural(n, "other mistake")} ${n === 1 ? "was" : "were"} saved to New mistakes. ${n === 1 ? "It does" : "They do"} not count here.</p>` : ""}
+    ${again.map((x) => `<p class="sfb-saved">Still needs practice: ${ctx.esc(x.topic)} (${x.times} times in 30 days).</p>`).join("")}`;
 }
 
 function checkIcon() {
@@ -675,10 +681,11 @@ const TYPE_LABEL = {
   listen_gap: "Listen and type the missing word",
   send: "Which would you send?",
   spot: "One word doesn't belong",
+  own: "Your own sentence",
   copy: "Look, then type it",
   write_text: "A short text",
 };
-const CHOICE_TYPES = ["choose_meaning", "choose_word", "listen_meaning", "send", "spot"];
+const CHOICE_TYPES = ["choose_meaning", "choose_word", "listen_meaning", "send", "spot", "own"];
 
 const SLOW_ICON =
   '<svg class="slow-ico" viewBox="0 0 12 9" width="18" height="14" aria-hidden="true" shape-rendering="crispEdges">' +
@@ -744,9 +751,9 @@ function progressHtml(sess) {
   const total = pl.planned;
   const now = pl.phase === "question" ? pl.n - 1 : -1;
   const count =
-    pl.phase === "card" ? `New word ${pl.n} of ${pl.of}` : pl.phase === "fix" ? `To fix: ${pl.n} of ${pl.of}` : `${pl.n} of ${total}`;
+    pl.phase === "card" ? (sess.focus ? `Word ${pl.n} of ${pl.of}` : `New word ${pl.n} of ${pl.of}`) : pl.phase === "fix" ? `To fix: ${pl.n} of ${pl.of}` : `${pl.n} of ${total}`;
   const fixes = pl.phase === "question" && pl.toFix ? `<span class="today-tofix">+${pl.toFix} to fix</span>` : "";
-  const label = extra ? "Extra round" : `Part ${sess.part + 1} of ${sess.parts.length}: ${PART[part.key].title}`;
+  const label = sess.focus ? window.Needs.title(sess.focus) : extra ? "Extra round" : `Part ${sess.part + 1} of ${sess.parts.length}: ${PART[part.key].title}`;
   return `
     <div class="today-bar">
       <button class="link-btn today-leave" id="btn-leave" data-sfx="pause"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M15 5 L8 12 L15 19" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg><span>End for now</span></button>
@@ -771,6 +778,7 @@ const SKILL_OF_TYPE = {
   copy: "recall",
   send: "use",
   spot: "use",
+  own: "use",
   write_text: "use",
   dictation: "listening",
   listen_meaning: "listening",
@@ -799,7 +807,7 @@ function itemHtml(it, ctx) {
   const skill = SKILL_OF_TYPE[it.type] || "meaning";
   const sk = window.Art.SK[skill];
   const head = `<div class="tq-band" style="background:${sk.soft}">
-      <span class="tq-band-label"><span class="skill-dot" style="background:${sk.solid}"></span>${sk.label} · ${(it.type === "send" ? SEND_Q[it.verb] || SEND_Q.send : TYPE_LABEL[it.type] || "").replace(/^./, (c) => c.toLowerCase())}</span>
+      <span class="tq-band-label"><span class="skill-dot" style="background:${sk.solid}"></span>${sk.label} · ${(it.type === "send" ? SEND_Q[it.verb] || SEND_Q.send : it.again ? "Look again" : TYPE_LABEL[it.type] || "").replace(/^./, (c) => c.toLowerCase())}</span>
       <span class="tq-band-note">${retry || BAND_NOTE[it.type] || ""}</span>
     </div>`;
   if (it.type === "intro") {
@@ -811,7 +819,8 @@ function itemHtml(it, ctx) {
       ${it.context ? `<p class="today-yours"><span class="today-yours-label">Your sentence${it.source ? ` — ${ctx.esc(it.source)}` : ""}</span>“${ctx.esc(it.context)}”</p>` : ""}
       ${it.example ? `<p class="today-example">“${ctx.esc(it.example)}”</p>` : ""}
       ${it.keyPhrase ? `<p class="today-note"><strong>${ctx.esc(it.keyPhrase.label)}:</strong> ${ctx.esc(it.keyPhrase.text)}</p>` : ""}
-      <p class="text-muted">Say it aloud once. You'll type it and hear it later today, in other sentences.</p>
+      ${it.hook ? `<p class="today-note"><strong>Memory hook:</strong> <span data-i18n-skip>${ctx.esc(it.hook)}</span></p>` : ""}
+      <p class="text-muted">${it.again ? "Say it aloud once. You'll type it in a moment." : "Say it aloud once. You'll type it and hear it later today, in other sentences."}</p>
       <div class="today-actions"><button class="primary" id="btn-got">Got it <kbd>Enter</kbd></button></div>`;
   }
   if (it.type === "choose_meaning") {
@@ -834,6 +843,15 @@ function itemHtml(it, ctx) {
       <p class="tq-situation">${ctx.esc(it.situation)}</p>
       <p class="tq-about">Your word: <strong data-i18n-skip>${ctx.esc(it.word)}</strong></p>
       <div class="tq-msgs" role="radiogroup" aria-label="${SEND_Q[it.verb] || SEND_Q.send}">${it.options
+        .map((o) => `<label class="option-label tq-msg"><input type="radio" name="tq" value="${ctx.esc(o)}" /><span data-i18n-skip>${ctx.esc(o)}</span></label>`)
+        .join("")}</div>
+      ${answerButtons(true)}`;
+  }
+  if (it.type === "own") {
+    return `
+      ${head}
+      <p class="tq-situation">You wrote this sentence. Which version is right?</p>
+      <div class="tq-msgs" role="radiogroup" aria-label="Which version is right?">${it.options
         .map((o) => `<label class="option-label tq-msg"><input type="radio" name="tq" value="${ctx.esc(o)}" /><span data-i18n-skip>${ctx.esc(o)}</span></label>`)
         .join("")}</div>
       ${answerButtons(true)}`;
@@ -1244,7 +1262,9 @@ function feedbackHtml(fb, it, ctx) {
   const showWord = fb.word && it.type !== "intro" && it.type !== "copy";
   const right = ctx.esc(fb.correctAnswer);
   const answerLine =
-    it.type === "send"
+    it.type === "own"
+      ? "" // (the right version is green above)
+      : it.type === "send"
       ? fb.status !== "correct"
         ? `<div class="fb-answer fb-msg" data-i18n-skip>${right}</div>`
         : ""
@@ -1256,9 +1276,14 @@ function feedbackHtml(fb, it, ctx) {
         : ""
       : `<div class="fb-answer"><span class="today-word small">${ctx.esc(fb.correctAnswer || fb.word)}</span></div>`;
   const notes = [];
+  const w = fb.before;
+  if (fb.mixed && fb.mixed.meaning) notes.push(`The meaning of “${ctx.esc(fb.mixed.word)}”: ${ctx.esc(fb.mixed.meaning)}`);
+  if (fb.mixed && w && w.mixed && w.mixed.toLowerCase() === fb.mixed.word.toLowerCase()) notes.push("You mixed up these two the last time too.");
+  else if (w && fb.status === "correct" && !it.reported)
+    notes.push(w.mixed ? `Last time you took it for “${ctx.esc(w.mixed)}”. This time it's right.` : w.typed ? `Last time you wrote “${ctx.esc(w.typed)}”. This time it's right.` : w.idk ? "Last time you didn't know it. This time you did." : "Last time it went wrong. This time it's right.");
   if (it.reported) notes.push("You reported this question. It doesn't count.");
   else if (fb.guessedRight) notes.push("You were guessing, so this counts as weaker evidence and the word comes back a little sooner.");
-  if (fb.sureWrong && !it.retry) notes.push("You were sure, so this one is worth a closer look.");
+  if (fb.sureWrong && !it.retry && !fb.mixed) notes.push("You were sure, so this one is worth a closer look.");
   if (fb.retry) notes.push(it.type === "copy" ? "Type it once more at the end of this part." : "It comes back at the end of this part, in another way and with more help.");
   else if (fb.back != null && !it.retry) notes.push(fb.back <= 1 ? "Next time: tomorrow." : `Next time: in ${fb.back} days.`);
   // v25e: what the voice said, with Replay and follow-along.

@@ -12,6 +12,12 @@ let quiet = false;
 function watchWrites(cb) {
   onWrite = cb;
 }
+// v48: moves whenever something changes that the learner profile (learner.js) is
+// worked out from, wherever the change comes from: an answer, a report, another
+// device, a deleted word.
+let stamp = 0;
+const PROFILE_TABLES = /\b(word_events|learner_log|found_mistakes|mistake_topics|mistake_patterns|writing_log|checked_texts|sheets)\b|\b(INSERT INTO|DELETE FROM) words\b/i;
+const changes = () => stamp;
 /** Values that every device works out for itself (scores that fall with time). */
 function quietly(fn) {
   const was = quiet;
@@ -23,6 +29,7 @@ function quietly(fn) {
   }
 }
 function noteWrite(sql) {
+  if (PROFILE_TABLES.test(sql) && !/^\s*(SELECT|PRAGMA|CREATE)\b/i.test(sql)) stamp++;
   if (onWrite && !quiet && !/^\s*(SELECT|PRAGMA|BEGIN|COMMIT|END|ROLLBACK|SAVEPOINT|RELEASE|VACUUM|CREATE)\b/i.test(sql)) {
     try {
       onWrite();
@@ -301,6 +308,14 @@ function init() {
     "ALTER TABLE words ADD COLUMN practice_json TEXT",
     // v42: which sentences use the meaning studied (senses.js).
     "ALTER TABLE words ADD COLUMN sense_json TEXT",
+    // v48: everything about an answer. source = where it was given (daily, extra,
+    // exam, check, weekly, sheet), aspect = what was asked for (meaning, recall,
+    // listening, spelling, form, preposition, collocation, register, use), ms =
+    // how long it took, mixed = the word this one was taken for.
+    "ALTER TABLE word_events ADD COLUMN source TEXT",
+    "ALTER TABLE word_events ADD COLUMN aspect TEXT",
+    "ALTER TABLE word_events ADD COLUMN ms INTEGER",
+    "ALTER TABLE word_events ADD COLUMN mixed TEXT",
   ]) {
     try {
       db.exec(sql);
@@ -308,6 +323,27 @@ function init() {
       /* column already exists */
     }
   }
+
+  // v48: what the learner does besides answering about one word: a question asked
+  // again (repeat), a grammar question (topic), a reading question (reading),
+  // another right word (synonym), help asked for (help), something left out (skip).
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS learner_log (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      created_at TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      source TEXT,
+      item TEXT,
+      word_id INTEGER,
+      topic TEXT,
+      correct INTEGER,
+      answer TEXT,
+      right_answer TEXT,
+      ms INTEGER,
+      n INTEGER,
+      voided INTEGER NOT NULL DEFAULT 0
+    );
+  `);
 
   require("./merge").track(db);
   return db;
@@ -536,8 +572,8 @@ function addWordEvent(evt) {
     `INSERT INTO word_events
       (word_id, exam_id, question_type, difficulty, prompt, user_answer, correct,
        correct_answer, explanation, error_type, model_used, created_at,
-       skill, rating, question_index, idk, confidence)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+       skill, rating, question_index, idk, confidence, source, aspect, ms, mixed)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   ).run(
     evt.wordId,
     evt.examId ?? null,
@@ -555,10 +591,27 @@ function addWordEvent(evt) {
     evt.rating ?? null,
     evt.questionIndex ?? null,
     evt.idk ? 1 : 0,
-    evt.confidence ?? null
+    evt.confidence ?? null,
+    evt.source ?? null,
+    evt.aspect ?? null,
+    evt.ms ?? null,
+    evt.mixed ?? null
   );
   return lastId(info);
 }
+
+/** v48: one line of the second log (see init). Returns its number. */
+function addLog(x) {
+  const clip = (v) => (v == null || v === "" ? null : String(v).replace(/\s+/g, " ").trim().slice(0, 160));
+  const info = db
+    .prepare(
+      `INSERT INTO learner_log (created_at, kind, source, item, word_id, topic, correct, answer, right_answer, ms, n)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    )
+    .run(x.at || nowIso(), x.kind, x.source ?? null, x.item ?? null, x.wordId ?? null, x.topic ?? null, x.correct == null ? null : x.correct ? 1 : 0, clip(x.answer), clip(x.right), x.ms ?? null, x.n ?? null);
+  return lastId(info);
+}
+const voidLog = (ids) => ids.forEach((id) => db.prepare(`UPDATE learner_log SET voided = 1 WHERE id = ?`).run(id));
 
 // Today screen: correct a logged answer after the "which word did you study?"
 // second chance (a right synonym, then the studied word).
@@ -622,6 +675,16 @@ function getWordEventsChrono(wordId) {
   return db.prepare(`SELECT * FROM word_events WHERE word_id = ? ORDER BY created_at ASC, id ASC`).all(wordId);
 }
 
+// The same for all words with one question to the database: word id -> its answers.
+function getEventsByWord() {
+  const out = new Map();
+  for (const e of db.prepare(`SELECT id, word_id, question_type, difficulty, correct, error_type, created_at, skill, rating, voided, idk, aspect FROM word_events ORDER BY created_at ASC, id ASC`).all()) {
+    if (!out.has(e.word_id)) out.set(e.word_id, []);
+    out.get(e.word_id).push(e);
+  }
+  return out;
+}
+
 function getAllSkills() {
   return db.prepare(`SELECT * FROM word_skills`).all();
 }
@@ -641,14 +704,14 @@ function replaceSkills(wordId, rows) {
   }
 }
 
-// A reported (voided) question no longer counts towards memory. Returns the
-// ids of the words whose memory must be rebuilt.
+// A reported (voided) question no longer counts. Returns the answers that were
+// taken out: their words need new counters and a new schedule.
 function voidEvents(examId, questionIndex) {
   const rows = db
-    .prepare(`SELECT DISTINCT word_id FROM word_events WHERE exam_id = ? AND question_index = ? AND voided = 0`)
+    .prepare(`SELECT id, word_id, correct, error_type FROM word_events WHERE exam_id = ? AND question_index = ? AND voided = 0`)
     .all(examId, questionIndex);
   db.prepare(`UPDATE word_events SET voided = 1 WHERE exam_id = ? AND question_index = ?`).run(examId, questionIndex);
-  return rows.map((r) => r.word_id);
+  return rows;
 }
 
 /** Single answers that no longer count (a question the learner reported). Returns them. */
@@ -677,7 +740,7 @@ function getEventsForWords(wordIds, limit = 40) {
     .prepare(
       `SELECT e.*, w.word FROM word_events e
        JOIN words w ON w.id = e.word_id
-       WHERE e.word_id IN (${placeholders})
+       WHERE e.word_id IN (${placeholders}) AND e.voided = 0
        ORDER BY e.created_at DESC LIMIT ?`
     )
     .all(...wordIds, limit);
@@ -722,6 +785,7 @@ function deleteAllData() {
   try {
     db.exec("DELETE FROM word_skills;");
     db.exec("DELETE FROM word_events;");
+    db.exec("DELETE FROM learner_log;");
     db.exec("DELETE FROM mistake_patterns;");
     db.exec("DELETE FROM question_feedback;");
     db.exec("DELETE FROM exams;");
@@ -729,6 +793,7 @@ function deleteAllData() {
     db.exec("DELETE FROM words;");
     db.exec("DELETE FROM sessions;");
     db.exec("DELETE FROM sqlite_sequence WHERE name IN ('word_events','mistake_patterns','exams','sheets','words','sessions');");
+    db.exec("UPDATE settings SET value = 'null' WHERE key IN ('learner_coach', 'pace_since', 'memory_pace');");
     db.exec("COMMIT");
   } catch (err) {
     db.exec("ROLLBACK");
@@ -840,6 +905,7 @@ function removeWordsToInbox(wordIds) {
     returned = wordsBackToInbox(rows);
     db.prepare(`DELETE FROM word_events WHERE word_id IN (${ph})`).run(...ids);
     db.prepare(`DELETE FROM word_skills WHERE word_id IN (${ph})`).run(...ids);
+    db.prepare(`DELETE FROM learner_log WHERE word_id IN (${ph})`).run(...ids);
     db.prepare(`DELETE FROM words WHERE id IN (${ph})`).run(...ids);
     // Take the words' entries out of their study sheets too.
     for (const sid of sessionIds) {
@@ -891,6 +957,7 @@ function deleteSessions(ids) {
       const wph = wordIds.map(() => "?").join(",");
       db.prepare(`DELETE FROM word_events WHERE word_id IN (${wph})`).run(...wordIds);
       db.prepare(`DELETE FROM word_skills WHERE word_id IN (${wph})`).run(...wordIds);
+      db.prepare(`DELETE FROM learner_log WHERE word_id IN (${wph})`).run(...wordIds);
     }
     db.prepare(`DELETE FROM chats WHERE context_type = 'sheet' AND context_id IN (${ph})`).run(...ids);
     db.prepare(`DELETE FROM sheets WHERE session_id IN (${ph})`).run(...ids);
@@ -1114,6 +1181,9 @@ function close() {
 module.exports = {
   init,
   watchWrites,
+  changes,
+  addLog,
+  voidLog,
   quietly,
   vacuumInto,
   close,
@@ -1139,6 +1209,7 @@ module.exports = {
   getExams,
   addWordEvent,
   getWordEventsChrono,
+  getEventsByWord,
   getAllSkills,
   getSkillsForWord,
   replaceSkills,

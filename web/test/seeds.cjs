@@ -52,6 +52,9 @@ const items = {
   listen_gap: mk("listen_gap", "reluctant"),
   send: send("reluctant"),
   spot: { ...mk("recall_free", "sufficient"), type: "spot", situation: "You write to your landlord about the heating in your flat.", text: "Dear Mr Hill, the heating in the living room does not work since Monday. A small heater is not sufficient for such a large room, and I would be happy if you could do a repairman this week.", correctOption: "do", better: "send", why: "You send a repairman to somebody. \"Do\" is not used with people." },
+  own: { id: "x", type: "own", wordId: null, word: "", retry: false, topic: "the_specific", title: "The", fix: "the maintenance of the engine", options: ["My brother is responsible for the maintenance of the engine on this ship, and he often tells me how loud and hot it is down there.", "My brother is responsible for maintenance of the engine on this ship, and he often tells me how loud and hot it is down there."], correctOption: "My brother is responsible for the maintenance of the engine on this ship, and he often tells me how loud and hot it is down there.", rule: "Use “the” when it is clear which one you mean, for example because an “of” phrase follows: the maintenance of a motor." },
+  // a word that keeps slipping, shown again with its memory hook
+  hard: { ...mk("intro", "deprive"), again: true, hook: "Think of a private room: if somebody takes your privacy away, you are deprived of it." },
   copy: mk("copy", "stubborn"),
   write_text: { ...mk("recall_free", "prudent"), wordId: null, type: "write_text", words: ["prudent", "sufficient", "alleviate"].map((n) => ({ id: word(n).id, word: n, meaning: info(n).meaning, pos: info(n).pos })), need: 2, situation: "Write a message to a friend who wants to buy an expensive car." },
 };
@@ -86,7 +89,7 @@ function seed(what) {
   if (what === "check") db.setSetting("retention_current", JSON.stringify({ startedAt: stamp(), fromMastered: 0, items: ["alleviate", "prudent", "verdict"].map((n) => mk("recall_free", n)) }));
   return backup.make();
 }
-const KINDS = ["intro", "choose_meaning", "choose_word", "listen_meaning", "send", "spot", "recall_cued", "recall_free", "dictation", "listen_gap", "copy", "write_text"];
-const seeds = { day: daySeed(KINDS), exam: seed("exam"), fixchoice: seed("fixchoice"), fixcorrect: seed("fixcorrect"), check: seed("check") };
+const KINDS = ["intro", "choose_meaning", "choose_word", "listen_meaning", "send", "spot", "recall_cued", "recall_free", "dictation", "listen_gap", "copy", "write_text", "own"];
+const seeds = { day: daySeed([...KINDS, "hard"]), exam: seed("exam"), fixchoice: seed("fixchoice"), fixcorrect: seed("fixcorrect"), check: seed("check") };
 
 module.exports = { seeds, KINDS, exam };

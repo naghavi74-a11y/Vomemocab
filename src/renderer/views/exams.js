@@ -106,6 +106,8 @@ window.Views.exams = {
     const job = await window.api.currentJob();
     const openFix = window.__openFix;
     window.__openFix = null;
+    const openExam = window.__openExam; // (Progress: "Train it")
+    window.__openExam = null;
     if (openFix || (job && job.type === "fix-generate")) {
       window.FixExam.render(view, openFix && openFix.topicIds);
     } else if (job && job.type === "exam-generate") {
@@ -118,7 +120,7 @@ window.Views.exams = {
         view.currentExam = draft;
         renderExamForm(view, draft);
       } else {
-        renderModeSelection(view);
+        renderModeSelection(view, openExam);
       }
     }
 
@@ -864,6 +866,7 @@ function correctionCard(q, i, c, userAnswer, ctx, numberLabel) {
   const pre = (t) => `<span style="white-space:pre-wrap;">${ctx.esc(t)}</span>`;
 
   let body = "";
+  let others = "";
   // v25: your own answer first, then the corrected one, with the changes marked.
   const SF = window.SentenceFeedback;
   let explanation = c.explanation || "";
@@ -878,6 +881,9 @@ function correctionCard(q, i, c, userAnswer, ctx, numberLabel) {
           : `<div class="text-muted" style="margin-bottom:4px;">Your version: <strong style="color:var(--text);">${ctx.esc(userAnswer) || "(no answer)"}</strong></div>
              ${verdict !== "correct" ? `<div class="text-muted" style="margin-bottom:4px;">Correct version: <strong style="color:var(--text);">${ctx.esc(c.correctAnswer)}</strong></div>` : ""}`
       }`;
+    others = SF ? SF.issues(c.otherIssues, "Other things to fix in your sentence", "not about this word", "Saved to New mistakes.") : "";
+    // (they are not said twice)
+    explanation = explanation.split("\n").filter((l) => !(c.otherIssues || []).some((x) => l.startsWith(`“${x.wrong}” → “${x.right}”`))).join("\n");
   } else if (q.section === "writing") {
     // Older exams kept the corrected text at the end of the explanation.
     let fixed = c.corrected || "";
@@ -894,10 +900,8 @@ function correctionCard(q, i, c, userAnswer, ctx, numberLabel) {
           : `<div class="text-muted" style="margin-bottom:4px;">Your text: <strong style="color:var(--text);">${pre(userAnswer || "(no answer)")}</strong></div>`
       }
       ${
-        (c.otherIssues || []).length && window.SentenceFeedback
-          ? `<div class="sfb"><div class="sfb-block sfb-other"><div class="sfb-h">Other things to fix in your text <span>· not counted for your words</span></div><ul>${c.otherIssues
-              .map((x) => `<li><span class="sfb-fix"><s>${ctx.esc(x.wrong)}</s> → <b>${ctx.esc(x.right)}</b></span> <span class="sfb-cat">${ctx.esc(x.categoryLabel || "")}</span>${x.rule ? `<div class="sfb-rule">${ctx.esc(x.rule)}</div>` : ""}</li>`)
-              .join("")}</ul><p class="sfb-saved">Saved to New mistakes.</p></div></div>`
+        (c.otherIssues || []).length && SF
+          ? `<div class="sfb">${SF.issues(c.otherIssues, "Other things to fix in your text", "not counted for your words", "Saved to New mistakes.")}</div>`
           : c.later
           ? `<p class="sfb-saved">The corrections of your text are being checked. You'll find them in New mistakes.</p>`
           : ""
@@ -916,6 +920,7 @@ function correctionCard(q, i, c, userAnswer, ctx, numberLabel) {
 </div>
       ${body}
       ${explanation ? `<div style="font-size:13.5px;">${pre(explanation)}</div>` : ""}
+      ${others ? `<div class="sfb">${others}</div>` : ""}
       ${
         q.section && !c.voided
           ? `<div class="more-row"><button type="button" class="secondary small more-btn" data-qi="${i}" aria-expanded="false">

@@ -277,7 +277,9 @@ db.saveSheet(s.id, JSON.stringify(Object.keys(W).map((word) => ({ word, partsOfS
   ok(`older corrections are checked again in ${steps} steps: wrong ones go, new ones come, words are repaired`);
 
   // ---- 10. “this isn't a mistake” ----
-  const tv = mistakes.overview().topics.find((t) => t.key === "past_or_perfect").examples.find((y) => y.right === "saw");
+  const saw = mistakes.overview().topics.find((t) => t.key === "past_or_perfect").examples.filter((y) => y.right === "saw");
+  assert.deepEqual(saw.map((y) => y.source).sort(), ["fix", "sheet"], "a new mistake made in Fix my mistakes counts too");
+  const tv = saw.find((y) => y.source === "sheet");
   mistakes.dismiss(tv.id);
   const left = mistakes.overview().topics.flatMap((t) => t.examples).filter((y) => y.sentence.includes("stubborn man"));
   assert.equal(writing.apply(S, writing.known(S).edits).includes("have seen"), true);

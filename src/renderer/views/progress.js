@@ -1,5 +1,6 @@
-// Progress — what you really keep (Phase 5 of the learning-science audit).
-// The measures from the audit, the monthly retention check, problem words.
+// Progress — what to train now and why, how each part of knowing a word goes, what the
+// app has learned about the learner (v48, main/learner.js), and what you really
+// keep: the monthly retention check, the measures of the audit, problem words.
 
 window.Views = window.Views || {};
 
@@ -10,15 +11,23 @@ window.Views.progress = {
     root.appendChild(container);
     const view = { container, ctx, alive: true };
     await renderProgress(view);
+    // The coach has looked at the newest answers: its message is new.
+    const off = window.api.onCoachReady(async () => {
+      if (!view.alive || container.querySelector(".check-items")) return;
+      const o = await window.api.learnerOverview();
+      const card = view.alive && container.querySelector(".fo-card");
+      if (card) (card.outerHTML = focusCard(o, ctx.esc)), bindFocus(view, o);
+    });
     return () => {
       view.alive = false;
+      if (off) off();
     };
   },
 };
 
 async function renderProgress(view) {
   const { container, ctx } = view;
-  const [m, check, problems] = await Promise.all([window.api.progressMetrics(), window.api.checkStatus(), window.api.problemWords()]);
+  const [m, check, problems, o] = await Promise.all([window.api.progressMetrics(), window.api.checkStatus(), window.api.problemWords(), window.api.learnerOverview()]);
   if (!view.alive) return;
   const e = ctx.esc;
   const last = check.last;
@@ -59,28 +68,6 @@ async function renderProgress(view) {
     : `${strongN} of your ${total} words ${strongN === 1 ? "is" : "are"} strong or mastered. ${
         counts[2] >= counts[1] ? "Most of the rest are connecting: a few more spaced reviews will make them strong." : "Many are still forming: practising on most days strengthens them."
       }`;
-
-  // The five skills, and one sentence on what to do about the weakest.
-  const SK = window.Art.SK;
-  const sk = m.skills || {};
-  const skRows = Object.keys(SK)
-    .map((k) => {
-      const v = sk[k] && sk[k].avg;
-      return `<span class="pg-sk-name"><span class="skill-dot" style="background:${SK[k].solid}"></span>${SK[k].label}</span><span class="pg-sk-track"><span style="width:${v || 0}%;background:${SK[k].solid}"></span></span><span class="pg-sk-val">${v == null ? "—" : v}</span>`;
-    })
-    .join("");
-  const ADVICE = {
-    meaning: "Read the core card of each new word carefully, and say it aloud once.",
-    recall: "Typing words from memory on Today is what builds it; try not to look at the hints.",
-    use: "This week's writing task, and writing your own sentences on study sheets, build it.",
-    spelling: "Type each word fully; the dictation items on Today help most.",
-    listening: "The listening items on Today will close the gap; setting the voice to \"Both\" in Settings adds British practice too.",
-  };
-  const measured = Object.keys(SK).filter((k) => sk[k] && sk[k].avg != null && sk[k].words >= 3);
-  const weakest = measured.sort((a, b) => sk[a].avg - sk[b].avg)[0];
-  const skLine = weakest
-    ? `<p class="pg-insight" style="background:${SK[weakest].soft}">${SK[weakest].label} is your weakest skill. ${e(ADVICE[weakest])}</p>`
-    : `<p class="text-muted">Each skill shows once a few words have been practised with it.</p>`;
 
   let checkHtml;
   if (check.current) {
@@ -140,6 +127,7 @@ async function renderProgress(view) {
       <h1>Progress</h1>
       <p class="pg-lead">${e(lead)}</p>
     </header>
+    ${focusCard(o, e)}
     <div class="pg-grid">
       <section class="card pg-depth" aria-labelledby="pg-depth-title">
         <h2 id="pg-depth-title">Memory strength</h2>
@@ -149,8 +137,8 @@ async function renderProgress(view) {
       <div class="pg-side">
         <section class="card" aria-labelledby="pg-sk-title">
           <h2 id="pg-sk-title">Skills</h2>
-          <div class="pg-skills">${skRows}</div>
-          ${skLine}
+          <p class="pg-sk-sub">How many answers are right. The newest count most.</p>
+          <div class="pg-skills">${skillRows(o.areas, e)}</div>
         </section>
         <section class="card" aria-labelledby="pg-days-title">
           <div class="card-title-row"><h2 id="pg-days-title">Days practised</h2>${daysPill}</div>
@@ -159,6 +147,7 @@ async function renderProgress(view) {
         </section>
       </div>
     </div>
+    ${profileCard(o, e)}
     <div class="card">
       <div class="card-title-row"><h2>Monthly retention check</h2></div>
       <div id="check-area">${checkHtml}</div>
@@ -174,6 +163,7 @@ async function renderProgress(view) {
     <p class="text-muted progress-note">When more new words are waiting than your daily limit allows, Today picks the most valuable first: common words, academic words and words that fit ${window.LANG.exam} topics.</p>
   `;
 
+  bindFocus(view, o);
   const start = container.querySelector("#check-start");
   if (start)
     start.addEventListener("click", async () => {
@@ -248,6 +238,95 @@ async function renderProgress(view) {
     view.valueAsked = true;
     window.api.fillValue().catch(() => {});
   }
+}
+
+// ---- what to train now ----
+
+function focusCard(o, e) {
+  const N = window.Needs;
+  const say = o.coach && o.coach.message;
+  const list = o.focus
+    .map(
+      (f, i) => `
+      <li class="fo-item">
+        <div class="fo-body">
+          <h3>${e(N.title(f))}</h3>
+          <p>${e(N.line(f))}</p>
+          ${N.examples(f) ? `<p class="fo-ex">${N.examples(f)}</p>` : ""}
+          <p class="fo-err" role="status"></p>
+        </div>
+        ${f.train ? `<button class="${i ? "secondary" : "primary"}" data-train="${i}">Train it</button>` : ""}
+      </li>`
+    )
+    .join("");
+  const none = o.answers < 40 ? "Practise for a few days. Then you see here what helps you most." : "Nothing stands out right now. When something goes wrong more often, you see it here.";
+  return `
+    <section class="card fo-card" aria-labelledby="fo-title">
+      <h2 id="fo-title">Focus now</h2>
+      ${say ? `<div class="fo-say"><span class="fo-face" aria-hidden="true">${window.Mascot.svg(window.Mascot.active(), "idle")}</span><p data-i18n-skip>${e(o.coach.message)}</p></div>` : ""}
+      ${list ? `<ol class="fo-list">${list}</ol>` : `<p class="text-muted">${none}</p>`}
+    </section>`;
+}
+
+function bindFocus(view, o) {
+  view.container.querySelectorAll("[data-train]").forEach((b) =>
+    b.addEventListener("click", async () => {
+      b.disabled = true;
+      const err = await window.Needs.train(o.focus[Number(b.dataset.train)], view.ctx.app);
+      if (!err || !view.alive) return;
+      b.disabled = false;
+      b.closest(".fo-item").querySelector(".fo-err").textContent = err;
+    })
+  );
+}
+
+// ---- how each part of knowing a word goes ----
+
+const ARROW = (up) =>
+  `<svg class="pg-arrow ${up ? "up" : "down"}" width="12" height="12" viewBox="0 0 6 6" shape-rendering="crispEdges" role="img" aria-label="${up ? "Better than before" : "Worse than before"}"><title>${up ? "Better than before" : "Worse than before"}</title>${(up
+    ? [[2, 1, 2], [1, 2, 4], [0, 3, 6]]
+    : [[0, 2, 6], [1, 3, 4], [2, 4, 2]]
+  )
+    .map(([x, y, w]) => `<rect x="${x}" y="${y}" width="${w}" height="1.05" fill="currentColor"/>`)
+    .join("")}</svg>`;
+
+function skillRows(areas, e) {
+  const SK = window.Art.SK;
+  return areas
+    .map((a) => {
+      const [name, skill] = window.Needs.AREA[a.id];
+      const c = SK[skill].solid;
+      return `<span class="pg-sk-name"><span class="skill-dot" style="background:${c}"></span>${e(name)}</span><span class="pg-sk-track"><span style="width:${a.known ? a.rate : 0}%;background:${c}"></span></span><span class="pg-sk-val"${a.known ? "" : ` title="Not enough answers yet"`}>${a.known ? `${a.trend === "same" ? "" : ARROW(a.trend === "up")}${a.rate}%` : "—"}</span>`;
+    })
+    .join("");
+}
+
+// ---- what the app has learned about the learner ----
+
+function profileCard(o, e) {
+  const N = window.Needs;
+  const more = (x) => (x ? ` <span class="me-ex">${N.pair(x)}</span>` : "");
+  const DAY = { morning: "in the morning", afternoon: "in the afternoon", evening: "in the evening" };
+  const rows = [
+    o.level && ["Level", `<p>Sentences and questions for you are written at about ${e(o.level)}.</p>`],
+    o.pace && ["Memory", `<p>${o.pace > 0 ? "Your words stay longer than usual, so they come back later." : "Your words fade a little faster than usual, so they come back earlier."}</p>`],
+    o.mixUps.length && ["Words you mix up", `<p>${N.chips(o.mixUps.map((m) => `${m.a} / ${m.b}`))}</p>`],
+    o.spelling.length && ["Spelling", o.spelling.map((k) => `<p><span>${e(k.title)}</span>${more(k.example)}</p>`).join("")],
+    o.grammar.length && ["Your own sentences", o.grammar.map((t) => `<p><span>${e(t.title)}</span>${more(t.example)}</p>`).join("")],
+    o.hours && ["Time of day", `<p>You do best ${DAY[o.hours.best.id]}: ${o.hours.best.rate}% right. ${DAY[o.hours.worst.id].replace(/^./, (c) => c.toUpperCase())} it is ${o.hours.worst.rate}%.</p>`],
+    (o.better.healed || o.better.topics.length) && [
+      "Getting better",
+      `${o.better.healed ? `<p>${o.better.healed === 1 ? "1 word that went wrong is right again:" : `${o.better.healed} words that went wrong are right again:`} ${N.chips(o.better.words)}</p>` : ""}${o.better.topics
+        .map((t) => `<p><span>${e(t.title)}</span>: <span>${t.fixed ? "fixed" : t.month ? `${t.month} times in the last 30 days, ${t.before} before` : "not once in the last 30 days"}</span></p>`)
+        .join("")}`,
+    ],
+  ].filter(Boolean);
+  if (!rows.length) return "";
+  return `
+    <section class="card" aria-labelledby="me-title">
+      <h2 id="me-title">Your learning profile</h2>
+      <dl class="me-list">${rows.map(([name, html]) => `<div><dt>${name}</dt><dd>${html}</dd></div>`).join("")}</dl>
+    </section>`;
 }
 
 function helpHtml(h, e) {
