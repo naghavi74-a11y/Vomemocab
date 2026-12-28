@@ -103,8 +103,20 @@ function needs(c, now) {
 
 /** How many places each part has today. New words need a place in Type and in Listen. */
 const LEAST = { choose: 5, type: MAX_NEW + 1 };
-function sizes(ctx) {
+function sizes(ctx, due, simple) {
   const size = Object.fromEntries(PARTS.map((p) => [p.key, p.size]));
+  // More words are due that can only be chosen or typed yet than those parts can take:
+  // up to four places move there that the other parts can't fill with due words.
+  const wait = simple - size.choose - size.type;
+  if (wait > 0) {
+    const empty = size.listen + size.use + (ctx.withText ? TEXT_WORDS : 0) - (due - simple);
+    const n = Math.max(0, Math.min(4, wait, empty));
+    size.listen -= Math.ceil(n / 2);
+    size.type += Math.ceil(n / 2);
+    size.use -= Math.floor(n / 2);
+    size.choose += Math.floor(n / 2);
+    return size;
+  }
   const l = ctx.lean;
   if (!l || (l.to === "listen" && ctx.voice === false)) return size;
   const n = Math.min(l.n, size[l.from] - LEAST[l.from]);
@@ -194,19 +206,23 @@ function olderWords(ctx, { few = false } = {}) {
  * lean: { from, to, n }, voice: boolean, own: the learner's own sentence with a mistake, or null }
  */
 function daily(ctx) {
-  const size = sizes(ctx);
+  const due = dueWords(ctx);
+  const simple = due.filter((c) => !formKnown(c.rows, c.w.step)).length; // (can only be chosen or typed yet)
+  const size = sizes(ctx, due.length, simple);
   // One place of the last part is for a sentence of the learner's own (mistakes.ownQuestion).
   const slots = { choose: size.choose, type: size.type, listen: size.listen, send: size.use - (ctx.own ? 1 : 0), text: ctx.withText ? TEXT_WORDS : 0 };
   const places = Object.values(slots).reduce((a, b) => a + b, 0);
-  const due = dueWords(ctx);
-  const room = Math.max(0, Math.min(MAX_NEW, ctx.maxNew || MAX_NEW, MAX_NEW_DAY - ctx.introducedToday, Math.floor((places - due.length) / 2)));
+  const room = Math.max(0, Math.min(MAX_NEW, ctx.maxNew || MAX_NEW, MAX_NEW_DAY - ctx.introducedToday, Math.floor((places - due.length) / 2), size.choose + size.type - simple));
   const { chosen, deferred } = pickNew(ctx, room);
   slots.type -= chosen.length;
   slots.listen -= chosen.length;
 
   const plan = { cards: chosen, newType: chosen, newListen: chosen, newChoose: [], choose: [], type: [], listen: [], send: [], text: [] };
   const free = () => Object.values(slots).reduce((a, b) => a + b, 0);
-  assign(due.slice(0, free()), slots, plan, ctx);
+  const urgent = free();
+  assign(due.slice(0, urgent), slots, plan, ctx);
+  // Many of them may need the same two parts. The other places go to the next words that are due.
+  if (free()) assign(due.slice(urgent), slots, plan, ctx);
   const reviews = plan.choose.length + plan.type.length + plan.listen.length + plan.send.length + plan.text.length;
   // Free places: older words, as long as there are any.
   if (free()) assign(olderWords(ctx, { few: chosen.length > 0 }).slice(0, free() * 2), slots, plan, ctx);

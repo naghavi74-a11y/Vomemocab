@@ -195,8 +195,42 @@ async function weeks(days) {
   ok(`${days} days: fixed numbers, repeats after them, varied sentences, no backlog (${Math.round(calls / days)} AI requests a day)`);
 }
 
+/** After a break, or with words that were only met in exams, many words are due at once. */
+function manyDue() {
+  const plan = require(path.join(SRC, "todayPlan.js"));
+  const ago = (days) => new Date(now - days * 86400000).toISOString();
+  const word = (id, typed, due) => ({
+    w: { id, word: `w${id}`, step: typed ? 4 : 1, state: "learning", plan_last: ago(9), plan_stability: 5 + (id % 7), next_review_date: due ? ago(1 + (id % 5)) : ago(-3) },
+    rows: [{ skill: "meaning", stability: 5, last_review: ago(9) }, ...(typed ? ["recall", "listening", "use"] : []).map((skill) => ({ skill, stability: 6, last_review: ago(9) }))],
+    info: {}, value: 0, needs: {}, lastType: "", hasSend: true,
+  });
+  const day = (list, more = {}) => {
+    const p = plan.daily({ now, day: "d", known: list, fresh: Array.from({ length: 9 }, (_, i) => ({ w: { id: 900 + i, word: `n${i}` }, rows: [], info: {}, value: 0 })), similar: new Map(), recent: new Set(), answeredToday: new Set(), introducedToday: 0, withText: true, voice: true, nameOf: String, maxNew: 5, ...more });
+    return { p, n: ["choose", "type", "listen", "send", "text"].map((k) => p[k].length) };
+  };
+  const ids = (from, n) => Array.from({ length: n }, (_, i) => from + i);
+  // most of them can only be chosen or typed yet
+  const only = ids(1, 60).map((i) => word(i, false, true));
+  const typed = ids(100, 20).map((i) => word(i, true, true));
+  const later = ids(200, 30).map((i) => word(i, true, false));
+  let { p, n } = day([...only, ...typed, ...later]);
+  assert.deepEqual(n, [8, 8, 6, 3, 3], `every place is used: ${n}`);
+  assert(p.reviews === 28 && !p.older && !p.newWords && p.remainingDue === 52, "a word that isn't due took a place from one that is");
+  // …and nothing else: more of them today, and still something to hear and to use
+  ({ p, n } = day([...only, ...later], { lean: { from: "choose", to: "use", n: 2 } }));
+  assert.deepEqual(n, [10, 10, 4, 1, 3], `the parts follow what is due: ${n}`);
+  assert(p.reviews === 20 && p.older === 8 && !p.newWords);
+  // new words only as long as the due ones have their places
+  ({ p } = day(only.slice(0, 13)));
+  assert(p.reviews === 13 && p.newWords === 3, `13 due words and ${p.newWords} new ones`);
+  ({ p } = day(only.slice(0, 5)));
+  assert(p.reviews === 5 && p.newWords === 5);
+  ok("many words are due: they get all the places, and the parts follow what they need");
+}
+
 (async () => {
   T.setAudioAvailable(true);
+  manyDue();
   // ---- special situations ----
   assert.equal(today.summary().state, "empty");
   assert(today.start().empty);
