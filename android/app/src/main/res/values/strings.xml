@@ -3,7 +3,7 @@
     <string name="app_name" translatable="false">Vomemocab</string>
     <string name="added">“%1$s” is in your Inbox</string>
     <string name="nothing">Copy a word or a sentence first</string>
-    <string name="tile">Add to Vomemocab</string>
+    <string name="tile_sub">Add a word</string>
     <string name="paste">Add copied text</string>
     <string name="paste_long">Add the copied text to the Inbox</string>
     <string name="offline">The first start needs the internet. Check your connection.</string>

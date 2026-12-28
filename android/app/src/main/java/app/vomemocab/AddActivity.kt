@@ -72,6 +72,7 @@ class AddTile : TileService() {
     override fun onStartListening() {
         qsTile?.apply {
             state = Tile.STATE_INACTIVE // a button, not a switch
+            if (Build.VERSION.SDK_INT >= 29) subtitle = getString(R.string.tile_sub)
             updateTile()
         }
     }

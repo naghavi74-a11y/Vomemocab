@@ -81,7 +81,7 @@ class Bridge(private val app: MainActivity) {
     private fun addTile(m: JSONObject) {
         if (Build.VERSION.SDK_INT < 33) return reply(m) { put("result", "by hand") }
         val bar = app.getSystemService<StatusBarManager>() ?: return reply(m) { put("result", "by hand") }
-        bar.requestAddTileService(ComponentName(app, AddTile::class.java), app.getString(R.string.tile), Icon.createWithResource(app, R.drawable.tile), app.mainExecutor) { code ->
+        bar.requestAddTileService(ComponentName(app, AddTile::class.java), app.getString(R.string.app_name), Icon.createWithResource(app, R.drawable.tile), app.mainExecutor) { code ->
             reply(m) {
                 put("result", when (code) {
                     StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ADDED, StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ALREADY_ADDED -> "added"

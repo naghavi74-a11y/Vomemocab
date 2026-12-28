@@ -100,7 +100,7 @@
     /** Save a file where the person chooses. Resolves to { ok } or { canceled } or { error }. */
     save: (name, text) => ask("save", { name, text }),
     voiceSettings: () => tell("voiceSettings"),
-    /** The button "Add to Vomemocab" in the Quick Settings (from version 2 of the app on). */
+    /** The button in the Quick Settings (from version 2 of the app on). */
     hasTile: Number((/VomemocabAndroid\/(\d+)/.exec(navigator.userAgent) || [])[1]) >= 2,
     addTile: async () => (await ask("addTile")).result, // "added", "no" or "by hand"
   };

@@ -417,7 +417,7 @@ ${
         <li><b>From the text</b><span>Hold a word until the menu with <em>Copy</em> opens, and choose <strong>Vomemocab</strong> (it may be behind <strong>⋮</strong>). The word goes to your Inbox, and you go on reading.</span></li>
         ${
           window.__vmAndroid.hasTile
-            ? `<li><b>Quick button</b><span>Copy a word or a sentence, swipe down from the top of the screen and tap <strong>Add to Vomemocab</strong>.</span><button class="secondary" id="btn-tile">Set up the quick button</button><span class="text-muted" id="tile-msg" role="status"></span></li>
+            ? `<li><b>Quick button</b><span>Copy a word or a sentence, swipe down from the top of the screen and tap <strong>Vomemocab</strong>.</span><button class="secondary" id="btn-tile">Set up the quick button</button><span class="text-muted" id="tile-msg" role="status"></span></li>
         <li><b>App icon</b><span>Hold the icon of Vomemocab and tap <strong>Add copied text</strong>.</span></li>`
             : `<li><b>Share</b><span>Tap <strong>Share</strong> in any app and choose <strong>Vomemocab</strong>.</span></li>`
         }
@@ -1010,7 +1010,7 @@ ${
         r === "added"
           ? "The quick button is ready. Swipe down twice from the top of the screen to see it."
           : r === "by hand"
-          ? "Swipe down twice from the top of the screen, tap the pencil, and drag \"Add to Vomemocab\" up to the other buttons."
+          ? "Swipe down twice from the top of the screen, tap the pencil, and drag Vomemocab up to the other buttons."
           : "";
     });
 
