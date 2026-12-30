@@ -2,9 +2,32 @@
 // in a link (?add=...), and the offline cache.
 (function () {
   "use strict";
-  const MAIN = ["today", "words", "inbox", "exams"];
+  const MAIN = ["inbox", "words", "today", "exams"]; // in this order, "More" is the last: Today is in the center
   const SHORT = { exams: "Exams" }; // labels that must fit the tab bar
   const t = (s) => (window.t ? window.t(s) : s);
+
+  // v49: was the app on the screen a moment ago? Then a page that loads now is not
+  // the user opening the app: an update, another language, or a phone that had
+  // taken the memory back. No title tune then (app.js).
+  const SEEN = "vmSeen";
+  let left = 0;
+  try {
+    left = Number(localStorage.getItem(SEEN)) || 0;
+  } catch (e) {
+    /* not kept on this device */
+  }
+  window.__vmJustHere = () => Date.now() - left < 30 * 60000;
+  const leaves = () => {
+    try {
+      if (shown) localStorage.setItem(SEEN, String(Date.now()));
+    } catch (e) {
+      /* not kept on this device */
+    }
+    shown = document.visibilityState === "visible";
+  };
+  let shown = document.visibilityState === "visible"; // (a page that was never on the screen doesn't count)
+  document.addEventListener("visibilitychange", leaves);
+  addEventListener("pagehide", leaves);
 
   function icon(id) {
     return `<svg viewBox="0 0 12 12" shape-rendering="crispEdges" aria-hidden="true">${(typeof TAB_ICONS !== "undefined" && TAB_ICONS[id]) || ""}</svg>`;
@@ -38,7 +61,7 @@
     if (typeof App === "undefined" || typeof TABS === "undefined") return;
     if (!bar) build();
     const cur = App.state.tab;
-    const tabs = TABS.filter((x) => MAIN.includes(x.id));
+    const tabs = MAIN.map((id) => TABS.find((x) => x.id === id)).filter(Boolean);
     const others = TABS.filter((x) => !MAIN.includes(x.id));
     const inMore = others.some((x) => x.id === cur);
     const badge = (id) =>

@@ -69,6 +69,7 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           script: >-
             node android/test/app.cjs web/dist out/probe.apk pics ${{ matrix.old }} 2>&1 | tee pics.txt;
+            ${{ matrix.old && 'true' || 'node android/test/quiet.cjs web/dist out/probe.apk 2>&1 | tee -a pics.txt' }};
             ${{ matrix.old && 'true' || 'node android/test/release.cjs out pics 2>&1 | tee -a pics.txt' }};
             mkdir -p pics; mv pics.txt pics/result.txt
       - if: always()

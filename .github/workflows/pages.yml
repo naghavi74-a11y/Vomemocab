@@ -59,6 +59,8 @@ jobs:
       # Updates and sounds, also in Safari's engine.
       - run: node test/update.cjs dist webkit
         working-directory: web
+      - run: node test/login.cjs dist
+      - run: node test/login.cjs dist webkit
       - run: node test/sound.cjs dist
         working-directory: web
       - run: node test/sound.cjs dist webkit
