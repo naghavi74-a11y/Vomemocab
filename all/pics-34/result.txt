@@ -1,0 +1,28 @@
+(node:2858) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+Android 14 API 34 | Current WebView package (name, version): (com.google.android.webview, 113.0.5672.136)
+FAIL without internet the first start says so ""
+FAIL there is a button to try again ""
+STOPPED androidDevice.webView: Timeout 60000ms exceeded while waiting for event "webview"
+    at attach (/home/runner/work/Vomemocab/Vomemocab/android/test/app.cjs:107:35)
+    at async /home/runner/work/Vomemocab/Vomemocab/android/test/app.cjs:119:11
+PASS a tune is heard while the app is open 
+PASS leaving the app ends it 
+PASS nothing begins in the background 
+PASS back in the app its sounds are there again 
+PASS (the page was taken away and loaded again in the background) 
+PASS and no title tune is heard 
+PASS coming back is silent too 
+Silent in the background.
+Generating 2048-bit RSA key pair and self-signed certificate (SHA384withRSA) with a validity of 2 days
+	for: CN=Test
+WARNING: A restricted method in java.lang.System has been called
+WARNING: java.lang.System::loadLibrary has been called by org.conscrypt.NativeLibraryUtil in an unnamed module (file:/home/runner/work/Vomemocab/Vomemocab/out/apksigner.jar)
+WARNING: Use --enable-native-access=ALL-UNNAMED to avoid a warning for callers in this module
+WARNING: Restricted methods will be blocked in a future release unless native access is enabled
+
+All files should be loaded. Notifying the device.
+PASS the app opens the live pages
+PASS it opens without internet too
+PASS no crash
+The app for people works.

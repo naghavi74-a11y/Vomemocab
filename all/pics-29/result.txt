@@ -1,0 +1,5 @@
+(node:3071) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+Android 10 API 29 | Current WebView package (name, version): (com.google.android.webview, 74.0.3729.185)
+PASS a phone with an old WebView says what to do 
+PASS the quick button runs there without opening the app 

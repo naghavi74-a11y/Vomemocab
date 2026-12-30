@@ -1,0 +1,135 @@
+(node:3136) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+Android 15 API 35 | Current WebView package (name, version): (com.google.android.webview, 124.0.6367.219)
+ERROR: null root node returned by UiTestAutomationBridge.
+PASS without internet the first start says so 
+PASS there is a button to try again 
+PASS the pages run in the app 
+PASS a new user is first asked for his languages 
+PASS back goes to the first question 
+PASS the pages fill the space between the phone's bars 
+PASS sounds need no touch before 
+     voices: en-GB en-US de-DE
+PASS the phone's voice reads a phrase 
+PASS and again 
+      start 1176, word, word, word, end | start 301, word, end
+PASS it stops when it should 
+PASS back leads to Today 
+PASS on Today, back leaves the app 
+PASS it comes back as it was 
+PASS a shared word goes to the Inbox while the app is open 
+PASS text from the menu of another app doesn't open Vomemocab 
+PASS but it waits in the Inbox 
+PASS Vomemocab is in the text menu and under Share 
+PASS copy and paste work 
+PASS Android offers to add the quick button 
+PASS the quick button doesn't open Vomemocab 
+PASS the copied word is in the Inbox 
+PASS the app's icon offers to add copied text 
+     the pages start at 128 px
+PASS after the pages were loaded again, the keyboard comes and works (10 times) 
+PASS intro: fits the screen, buttons under the thumb 
+PASS choose_meaning: fits the screen, buttons under the thumb 
+PASS choose_meaning answered: fits the screen, buttons under the thumb 
+PASS choose_word: fits the screen, buttons under the thumb 
+PASS choose_word answered: fits the screen, buttons under the thumb 
+PASS listen_meaning: fits the screen, buttons under the thumb 
+PASS listen_meaning answered: fits the screen, buttons under the thumb 
+PASS send: fits the screen, buttons under the thumb 
+PASS send answered: fits the screen, buttons under the thumb 
+PASS spot: fits the screen, buttons under the thumb 
+PASS spot answered: fits the screen, buttons under the thumb 
+PASS recall_cued: fits the screen, buttons under the thumb 
+PASS recall_cued with the keyboard: fits the screen, buttons under the thumb 
+PASS letters are typed one by one 
+PASS the delete key goes back letter by letter 
+PASS also with a keyboard that suggests words 
+PASS the whole word is there 
+PASS and it is right 
+PASS recall_cued answered: fits the screen, buttons under the thumb 
+PASS recall_free: fits the screen, buttons under the thumb 
+PASS the page makes room for the phone's own keyboard 
+PASS recall_free with the phone's own keyboard: fits the screen, buttons under the thumb 
+PASS recall_free with the keyboard: fits the screen, buttons under the thumb 
+PASS recall_free: a word is typed 
+PASS recall_free answered: fits the screen, buttons under the thumb 
+PASS dictation: fits the screen, buttons under the thumb 
+PASS dictation with the keyboard: fits the screen, buttons under the thumb 
+PASS dictation: a word is typed 
+PASS dictation answered: fits the screen, buttons under the thumb 
+PASS listen_gap: fits the screen, buttons under the thumb 
+PASS listen_gap with the keyboard: fits the screen, buttons under the thumb 
+PASS listen_gap: a word is typed 
+PASS listen_gap answered: fits the screen, buttons under the thumb 
+PASS copy: fits the screen, buttons under the thumb 
+PASS copy with the keyboard: fits the screen, buttons under the thumb 
+PASS copy: a word is typed 
+PASS copy answered: fits the screen, buttons under the thumb 
+PASS write_text: fits the screen, buttons under the thumb 
+PASS write_text with the keyboard: fits the screen, buttons under the thumb 
+PASS write_text answered: fits the screen, buttons under the thumb 
+PASS own: fits the screen, buttons under the thumb 
+PASS own answered: fits the screen, buttons under the thumb 
+PASS all 13 kinds of questions were shown 
+PASS back leaves the questions, not the app 
+PASS exam: fits the screen, buttons under the thumb 
+PASS back leaves the exam page; the exam is kept 
+PASS Android asks where to save the backup 
+PASS the backup is saved 
+PASS the file is there 
+PASS a backup file can be opened again 
+PASS back closes the question 
+PASS other websites open in the browser 
+PASS the pages know when the internet is gone 
+PASS and when it is back 
+PASS without internet the app opens with all its words 
+PASS a new version of the pages comes first when the app is opened 
+PASS large text and dark mode don't disturb it 
+PASS small phone, intro: fits the screen, buttons under the thumb 
+PASS small phone, choose_meaning: fits the screen, buttons under the thumb 
+PASS small phone, choose_meaning answered: fits the screen, buttons under the thumb 
+PASS small phone, choose_word: fits the screen, buttons under the thumb 
+PASS small phone, choose_word answered: fits the screen, buttons under the thumb 
+PASS small phone, listen_meaning: fits the screen, buttons under the thumb 
+PASS small phone, listen_meaning answered: fits the screen, buttons under the thumb 
+PASS small phone, send: fits the screen, buttons under the thumb 
+PASS small phone, send answered: fits the screen, buttons under the thumb 
+PASS small phone, spot: fits the screen, buttons under the thumb 
+PASS small phone, spot answered: fits the screen, buttons under the thumb 
+PASS small phone, recall_cued: fits the screen, buttons under the thumb 
+PASS small phone, recall_cued answered: fits the screen, buttons under the thumb 
+PASS small phone, recall_free: fits the screen, buttons under the thumb 
+PASS small phone, recall_free answered: fits the screen, buttons under the thumb 
+PASS small phone, dictation: fits the screen, buttons under the thumb 
+PASS small phone, dictation answered: fits the screen, buttons under the thumb 
+PASS small phone, listen_gap: fits the screen, buttons under the thumb 
+PASS small phone, listen_gap answered: fits the screen, buttons under the thumb 
+PASS small phone, copy: fits the screen, buttons under the thumb 
+PASS small phone, copy answered: fits the screen, buttons under the thumb 
+PASS small phone, write_text: fits the screen, buttons under the thumb 
+PASS small phone, write_text answered: fits the screen, buttons under the thumb 
+PASS small phone, own: fits the screen, buttons under the thumb 
+PASS small phone, own answered: fits the screen, buttons under the thumb 
+PASS small phone: all 13 kinds of questions 
+PASS Android notes no crash 
+The Android app works.
+PASS a tune is heard while the app is open 
+PASS leaving the app ends it 
+PASS nothing begins in the background 
+PASS back in the app its sounds are there again 
+PASS (the page was taken away and loaded again in the background) 
+PASS and no title tune is heard 
+PASS coming back is silent too 
+Silent in the background.
+Generating 2048-bit RSA key pair and self-signed certificate (SHA384withRSA) with a validity of 2 days
+	for: CN=Test
+WARNING: A restricted method in java.lang.System has been called
+WARNING: java.lang.System::loadLibrary has been called by org.conscrypt.NativeLibraryUtil in an unnamed module (file:/home/runner/work/Vomemocab/Vomemocab/out/apksigner.jar)
+WARNING: Use --enable-native-access=ALL-UNNAMED to avoid a warning for callers in this module
+WARNING: Restricted methods will be blocked in a future release unless native access is enabled
+
+All files should be loaded. Notifying the device.
+PASS the app opens the live pages
+PASS it opens without internet too
+PASS no crash
+The app for people works.
