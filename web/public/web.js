@@ -141,7 +141,7 @@
     fitSoon();
   };
   // Text size and spacing, from roomy to tight. The first that fits is used.
-  const SIZES = [[1.22, 1.9], [1.16, 1.5], [1.1, 1.3], [1.05, 1.15], [1, 1], [1, 0.75], [0.95, 0.65], [0.91, 0.55], [0.87, 0.45], [0.83, 0.35], [0.79, 0.25]];
+  const SIZES = [[1.22, 1.9], [1.16, 1.5], [1.1, 1.3], [1.05, 1.15], [1, 1], [1, 0.75], [0.95, 0.65], [0.91, 0.55], [0.87, 0.45], [0.83, 0.35], [0.79, 0.25], [0.75, 0.2]];
   const phone = matchMedia("(max-width: 760px)");
   function fit() {
     const page = document.querySelector("#today-card, [data-fit]");
