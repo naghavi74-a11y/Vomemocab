@@ -60,7 +60,9 @@ jobs:
       - run: node test/update.cjs dist webkit
         working-directory: web
       - run: node test/login.cjs dist
+        working-directory: web
       - run: node test/login.cjs dist webkit
+        working-directory: web
       - run: node test/sound.cjs dist
         working-directory: web
       - run: node test/sound.cjs dist webkit
