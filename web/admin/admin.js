@@ -1,4 +1,4 @@
-// The owner's panel: log in (the same password as in the app), then four pages.
+// The owner's panel: sign in with an email code, then four pages.
 //   Users:    everyone with an account. Each one opens his own dashboard: Free or
 //             Pro, what he may use, his daily limits, a key only for him, how much
 //             he uses, and the activity log of his app.
@@ -20,7 +20,7 @@
   const esc = (s) =>
     String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
-  // ---------------- sign-in (password, or a code by email) ----------------
+  // ---------------- sign-in (email code) ----------------
   let session = null;
   try {
     session = JSON.parse(localStorage.getItem(SESSION) || "null");
@@ -44,7 +44,7 @@
       body: JSON.stringify(body),
     });
     const j = await r.json().catch(() => ({}));
-    if (!r.ok) throw Object.assign(new Error(j.msg || j.error_description || j.message || `HTTP ${r.status}`), { status: r.status });
+    if (!r.ok) throw new Error(j.msg || j.error_description || j.message || `HTTP ${r.status}`);
     return j;
   }
   const keep = (j) => saveSession({ access: j.access_token, refresh: j.refresh_token, expires: Date.now() + (j.expires_in || 3600) * 1000, email: j.user && j.user.email });
@@ -89,7 +89,7 @@
     if (out)
       out.addEventListener("click", async () => {
         try {
-          await fetch(`${CFG.url}/auth/v1/logout?scope=local`, { method: "POST", headers: { apikey: CFG.anonKey, Authorization: `Bearer ${session.access}` } });
+          await fetch(`${CFG.url}/auth/v1/logout`, { method: "POST", headers: { apikey: CFG.anonKey, Authorization: `Bearer ${session.access}` } });
         } catch (e) {
           /* signed out here anyway */
         }
@@ -112,15 +112,9 @@
                  <input id="code" type="text" class="adm-code" inputmode="numeric" autocomplete="one-time-code" maxlength="10" /></div>
                <div class="btn-row"><button class="primary" id="btn-verify">Log in</button>
                  <button class="secondary" id="btn-back">Use another email</button></div>`
-            : `<form id="login">
-                 <div class="field"><label for="email">Email</label>
-                   <input id="email" type="text" inputmode="email" autocomplete="username" autocapitalize="off" spellcheck="false" value="${esc(email || "")}" /></div>
-                 <div class="field"><label for="password">Password</label>
-                   <input id="password" type="password" autocomplete="current-password" maxlength="72" /></div>
-                 <div class="btn-row"><button type="submit" class="primary" id="btn-login">Log in</button></div>
-               </form>
-               <p class="muted" style="margin:18px 0 10px;">It is the same password as in the app. You choose or change it there: Settings → Account.</p>
-               <div class="btn-row"><button class="secondary" id="btn-send">Send me a code</button></div>`
+            : `<div class="field"><label for="email">Email</label>
+                 <input id="email" type="text" inputmode="email" autocomplete="email" autocapitalize="off" spellcheck="false" value="${esc(email || "")}" /></div>
+               <div class="btn-row"><button class="primary" id="btn-send">Send me a code</button></div>`
         }
         <div id="msg" style="margin-top:12px;">${msg ? `<div class="banner error">${esc(msg)}</div>` : ""}</div>
       </div>`;
@@ -140,27 +134,7 @@
         }
       };
       document.getElementById("btn-send").addEventListener("click", send);
-      document.getElementById("login").addEventListener("submit", async (ev) => {
-        ev.preventDefault();
-        const e = box.value.trim().toLowerCase();
-        const pw = document.getElementById("password");
-        if (!/^\S+@\S+\.\S+$/.test(e)) return say("error", "Enter your email address.");
-        if (!pw.value) {
-          say("error", "Enter your password.");
-          return pw.focus();
-        }
-        const btn = document.getElementById("btn-login");
-        if (btn.disabled) return;
-        btn.disabled = true;
-        say("info", "Checking…");
-        try {
-          keep(await auth("token?grant_type=password", { email: e, password: pw.value }));
-          load();
-        } catch (err) {
-          btn.disabled = false;
-          say("error", err.status === 400 ? "The email or the password is wrong. If you have no password yet, get a code by email." : err.status === 429 ? "Too many tries. Wait a few minutes and try again." : err.message);
-        }
-      });
+      box.addEventListener("keydown", (ev) => ev.key === "Enter" && send());
     } else {
       const box = document.getElementById("code");
       box.focus();

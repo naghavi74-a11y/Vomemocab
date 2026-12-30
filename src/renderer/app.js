@@ -91,9 +91,8 @@ const App = {
     }
     // v47: a new user first chooses the languages.
     if (window.FirstStart) await window.FirstStart.run();
-    // v25: a short title tune when the app opens. Not when the phone app only
-    // loads its page again (an update, or the phone had taken the memory back).
-    if (window.Sfx && !(window.__vmJustHere && window.__vmJustHere())) window.Sfx.music("intro") || window.Sfx.play("done");
+    // v25: a short title tune when the app opens.
+    if (window.Sfx) window.Sfx.music("intro") || window.Sfx.play("done");
     // v24: stat numbers count to their value when they appear.
     if (window.Motion) window.Motion.watchCounts(document.getElementById("view-root"), () => this.state.tab);
     if (window.api.accountStatus) setPages(await window.api.accountStatus());
@@ -326,10 +325,6 @@ const App = {
     // v36: the account was logged in or out, or the owner changed its pages.
     if (window.api.onAccountStatus)
       window.api.onAccountStatus((st) => {
-        // v49: a new password logs out the other devices.
-        if (st.ended && !this._ended && window.Motion)
-          window.Motion.toast("You were logged out on this device. Log in again.", { action: "Log in", ms: 15000, onAction: () => this.navigate("settings") });
-        this._ended = !!st.ended;
         if (!setPages(st)) return;
         if (hasPage(this.state.tab)) this.renderTabs();
         else this.navigate("today");

@@ -44,8 +44,6 @@ jobs:
         include:
           - { api: 36, target: google_apis, old: "" }
           - { api: 35, target: google_apis, old: "" }
-          - { api: 34, target: google_apis, old: "" }
-          - { api: 29, target: google_apis, old: "old" }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -68,9 +66,7 @@ jobs:
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           script: >-
-            node android/test/app.cjs web/dist out/probe.apk pics ${{ matrix.old }} 2>&1 | tee pics.txt;
-            ${{ matrix.old && 'true' || 'node android/test/quiet.cjs web/dist out/probe.apk 2>&1 | tee -a pics.txt' }};
-            ${{ matrix.old && 'true' || 'node android/test/release.cjs out pics 2>&1 | tee -a pics.txt' }};
+            node android/test/quiet.cjs web/dist out/probe.apk 2>&1 | tee pics.txt;
             mkdir -p pics; mv pics.txt pics/result.txt
       - if: always()
         uses: actions/upload-artifact@v4

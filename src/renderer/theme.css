@@ -1201,12 +1201,6 @@ button.ex-go { width: 100%; justify-content: center; text-align: center; padding
 
 /* v34: Free or Pro account, and today's AI */
 #acc-plan:not(:empty) { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 14px; margin-top: 12px; }
-.acc-field { max-width: 360px; }
-.acc-pw { display: flex; align-items: stretch; gap: 8px; }
-.acc-pw input { flex: 1; min-width: 0; margin: 0; }
-.acc-show { flex: none; min-width: 92px; }
-.acc-code-way { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-top: 18px; }
-.acc-code-way p { margin: 0; color: var(--text-muted); }
 .acc-tag { font-size: 13px; font-weight: 600; padding: 3px 11px; background: #E6EDF3; color: var(--ink); }
 .acc-tag.pro { background: var(--ink); color: var(--sun); }
 .acc-use { display: flex; align-items: center; gap: 10px; flex: 1 1 220px; }

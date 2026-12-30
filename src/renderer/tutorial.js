@@ -131,7 +131,7 @@ window.Tutorial = (() => {
     settings: (e) => ({
       lead: "Set up the app here, and start with your account.",
       points: [
-        ["Account", "Log in with your email. The first time you get a code, then you choose a password. Every device then shows the same words and progress by itself, and AI is included."],
+        ["Account", "Log in with your email and a code. Every device then shows the same words and progress by itself, and AI is included."],
         ["Language", "Choose the language you learn, and the language of the menus."],
         ["AI model", e.ownKey ? "Use the AI of your account, or your own API key. The green light shows that it works." : "The AI comes with your account. The green light shows that it works."],
         e.web ? ["Sounds", "Choose the sound effects, the music and the volume."] : ["Word capture", "Choose the keys that send a word to the Inbox. The daily reminder, voices and sounds are here too."],
