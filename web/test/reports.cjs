@@ -116,6 +116,7 @@ function answer(sys, user) {
     await p.click("#btn-acc-send");
     await p.fill("#acc-code", "123456");
     await p.click("#btn-acc-verify");
+    await p.click("#btn-acc-pw-later");
     await p.waitForSelector("#btn-acc-out");
     await p.waitForTimeout(700);
     await p.evaluate((x) => window.api.backupOpen({ text: x }), backup);

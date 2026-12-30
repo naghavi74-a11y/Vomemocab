@@ -87,7 +87,7 @@ h2 { font-weight: 600; letter-spacing: 0; }
 
 /* ---- inner boxes: soft outline; selected = ink outline on a sun tint ---- */
 .tp-part, .source-card, .size-btn, .wd-ses, .ex-toggle, .depth-check, .today-exam, .wd-sessions .wd-ses, .ex-stats div,
-input[type="text"], input[type="number"], input[type="search"], select, textarea, .ex-plan-empty {
+input[type="text"], input[type="password"], input[type="number"], input[type="search"], select, textarea, .ex-plan-empty {
   --pb: var(--px-soft);
   border: 0 !important; border-radius: 0 !important;
   box-shadow: var(--px-line) !important;

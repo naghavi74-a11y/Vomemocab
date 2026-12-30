@@ -25,7 +25,7 @@ window.Views.setup = {
       pron,
       voices,
       account,
-      login: { email: account.email || "", sent: false, msg: null },
+      login: { email: account.email || "", sent: false, msg: account.ended ? { kind: "info", text: ENDED } : null },
       today: todaySet || {},
       listenAccent: (todaySet && todaySet.listenAccent) || "en_US",
       selectedProviderId: cfg.providerId || (account.signedIn ? "vomemocab" : providers.find((x) => !x.noKey).id),
@@ -87,10 +87,32 @@ function planHtml(ctx, a) {
     </div>`;
 }
 
+// v49: after a login with a code the user chooses a password; from then on he
+// logs in with it.
+const ENDED = "You were logged out on this device. Log in again.";
+const passwordField = (id, label, kind) => `<div class="field acc-field"><label for="${id}">${label}</label>
+    <div class="acc-pw"><input id="${id}" type="password" autocomplete="${kind}" autocapitalize="off" spellcheck="false" maxlength="72" />
+      <button type="button" class="secondary acc-show" data-show="${id}" aria-pressed="false">Show</button></div></div>`;
+
 function accountCardHtml(ctx, state) {
   const a = state.account || {};
   if (!a.available) return "";
+  const L = state.login;
+  const msg = `<div id="acc-msg" style="margin-top:10px;">${L.msg ? `<div class="banner ${L.msg.kind}">${ctx.esc(L.msg.text)}</div>` : ""}</div>`;
   if (a.signedIn) {
+    const first = !a.hasPassword;
+    if (a.askPassword || L.newPassword)
+      return `<div class="card acc-card">
+      <div class="card-title-row"><h2>${first ? "Choose a password" : "New password"}</h2></div>
+      <p class="muted" style="margin-bottom:12px;">From now on you log in with your email and this password. Your other devices may ask for it once.</p>
+      <form id="acc-pw-form">
+        <input type="text" autocomplete="username" value="${ctx.esc(a.email || "")}" hidden />
+        ${passwordField("acc-new", "Password (at least 8 characters)", "new-password")}
+        <div class="btn-row"><button type="submit" class="primary" id="btn-acc-pw-save">Save password</button>
+          <button type="button" class="secondary" id="btn-acc-pw-later">${first ? "Later" : "Cancel"}</button></div>
+      </form>
+      ${msg}
+    </div>`;
     return `<div class="card acc-card">
       <div class="card-title-row"><h2>Account</h2></div>
       <p>Logged in as <strong data-i18n-skip>${ctx.esc(a.email || "")}</strong></p>
@@ -98,14 +120,15 @@ function accountCardHtml(ctx, state) {
       <div id="acc-plan">${planHtml(ctx, a)}</div>
       <div class="btn-row" style="margin-top:12px;">
         <button class="secondary" id="btn-acc-sync">Sync now</button>
+        <button class="secondary" id="btn-acc-pw">${first ? "Choose a password" : "Change password"}</button>
         <button class="secondary" id="btn-acc-out">Log out</button>
       </div>
+      ${msg}
     </div>`;
   }
-  const L = state.login;
   return `<div class="card acc-card">
     <div class="card-title-row"><h2>Account</h2></div>
-    <p class="muted" style="margin-bottom:12px;">Log in to keep your words, exams and progress in your account and use them on every device. There is no password: we email you a code.</p>
+    <p class="muted" style="margin-bottom:12px;">Log in to keep your words, exams and progress in your account and use them on every device.</p>
     ${
       L.sent
         ? `<p style="margin-bottom:10px;">We sent a code to <strong data-i18n-skip>${ctx.esc(L.email)}</strong>.</p>
@@ -114,11 +137,16 @@ function accountCardHtml(ctx, state) {
            <div class="btn-row"><button class="primary" id="btn-acc-verify">Log in</button>
              <button class="secondary" id="btn-acc-back">Use another email</button></div>
            <p class="field-hint">While you are logged in, the app's activity log is sent to us, so we can find out why something failed.</p>`
-        : `<div class="field" style="max-width:360px;"><label for="acc-email">Email</label>
-             <input id="acc-email" type="text" inputmode="email" autocomplete="email" autocapitalize="off" spellcheck="false" value="${ctx.esc(L.email || "")}" /></div>
-           <div class="btn-row"><button class="primary" id="btn-acc-send">Send me a code</button></div>`
+        : `<form id="acc-form">
+             <div class="field acc-field"><label for="acc-email">Email</label>
+               <input id="acc-email" type="text" inputmode="email" autocomplete="username" autocapitalize="off" spellcheck="false" value="${ctx.esc(L.email || "")}" /></div>
+             ${passwordField("acc-password", "Password", "current-password")}
+             <div class="btn-row"><button type="submit" class="primary" id="btn-acc-login">Log in</button></div>
+           </form>
+           <div class="acc-code-way"><p>First time here, or password forgotten?</p>
+             <button class="secondary" id="btn-acc-send">Send me a code</button></div>`
     }
-    <div id="acc-msg" style="margin-top:10px;">${L.msg ? `<div class="banner ${L.msg.kind}">${ctx.esc(L.msg.text)}</div>` : ""}</div>
+    ${msg}
   </div>`;
 }
 
@@ -652,6 +680,75 @@ ${
     const box = container.querySelector("#acc-msg");
     if (box) box.innerHTML = text ? `<div class="banner ${kind}">${ctx.esc(text)}</div>` : "";
   };
+  const accIn = async () => {
+    state.account = await window.api.accountStatus();
+    state.cfg = await window.api.aiConfig();
+    state.login = { email: state.account.email, sent: false, msg: null };
+    if (state.cfg.providerId === "vomemocab") state.selectedProviderId = "vomemocab";
+    ctx.app.state.configured = state.cfg.configured;
+  };
+  container.querySelectorAll("[data-show]").forEach((b) =>
+    b.addEventListener("click", () => {
+      const box = container.querySelector(`#${b.dataset.show}`);
+      const on = box.type === "password";
+      box.type = on ? "text" : "password";
+      b.textContent = on ? "Hide" : "Show";
+      b.setAttribute("aria-pressed", String(on));
+    })
+  );
+  const accForm = container.querySelector("#acc-form");
+  if (accForm)
+    accForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const btn = container.querySelector("#btn-acc-login");
+      if (btn.disabled) return;
+      btn.disabled = true;
+      accMsg("info", "Checking…");
+      const r = await window.api.accountLogIn({ email: container.querySelector("#acc-email").value, password: container.querySelector("#acc-password").value });
+      btn.disabled = false;
+      if (r && r.ok) {
+        await accIn();
+        render(container, ctx, state);
+      } else {
+        accMsg("error", (r && r.error) || "Could not log in.");
+        const pw = container.querySelector("#acc-password");
+        if (!pw.value) pw.focus();
+      }
+    });
+  const pwForm = container.querySelector("#acc-pw-form");
+  if (pwForm) {
+    const back = (msg) => {
+      state.login = { email: state.account.email, sent: false, msg: msg || null };
+      render(container, ctx, state);
+    };
+    pwForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const btn = container.querySelector("#btn-acc-pw-save");
+      if (btn.disabled) return;
+      btn.disabled = true;
+      accMsg("info", "Saving…");
+      const r = await window.api.accountSetPassword(container.querySelector("#acc-new").value);
+      btn.disabled = false;
+      if (r && r.ok) {
+        state.account = await window.api.accountStatus();
+        back({ kind: "success", text: "Your password is saved." });
+      } else accMsg("error", (r && r.error) || "The password could not be saved.");
+    });
+    container.querySelector("#btn-acc-pw-later").addEventListener("click", async () => {
+      if (state.account.askPassword) {
+        await window.api.accountPasswordLater();
+        state.account = await window.api.accountStatus();
+      }
+      back();
+    });
+  }
+  const accPw = container.querySelector("#btn-acc-pw");
+  if (accPw)
+    accPw.addEventListener("click", () => {
+      state.login = { email: state.account.email, sent: false, msg: null, newPassword: true };
+      render(container, ctx, state);
+      container.querySelector("#acc-new").focus();
+    });
   const accSend = container.querySelector("#btn-acc-send");
   if (accSend) {
     const box = container.querySelector("#acc-email");
@@ -669,7 +766,6 @@ ${
       } else accMsg("error", (r && r.error) || "The code could not be sent.");
     };
     accSend.addEventListener("click", send);
-    box.addEventListener("keydown", (e) => e.key === "Enter" && send());
   }
   const accVerify = container.querySelector("#btn-acc-verify");
   if (accVerify) {
@@ -680,12 +776,11 @@ ${
       const r = await window.api.accountVerify({ email: state.login.email, code: box.value });
       accVerify.disabled = false;
       if (r && r.ok) {
-        state.account = await window.api.accountStatus();
-        state.cfg = await window.api.aiConfig();
-        state.login = { email: state.account.email, sent: false, msg: null };
-        if (state.cfg.providerId === "vomemocab") state.selectedProviderId = "vomemocab";
-        ctx.app.state.configured = state.cfg.configured;
+        await accIn();
+        state.login.newPassword = true; // the first one, or a new one for the one that was forgotten
         render(container, ctx, state);
+        const n = container.querySelector("#acc-new");
+        if (n) n.focus();
       } else accMsg("error", (r && r.error) || "That code did not work.");
     };
     accVerify.addEventListener("click", verify);

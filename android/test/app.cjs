@@ -307,7 +307,7 @@ const srv = http.createServer((q, r) => {
   };
   const seen = {};
   let own = false;
-  for (let i = 0; i < 12; i++) {
+  for (let i = 0; i < 14; i++) {
     await p.waitForSelector("#today-card");
     await wait(700);
     const kind = await p.evaluate(() => (/\bt-(\w+)/.exec(document.querySelector("#today-card").className) || [])[1]);
@@ -388,7 +388,7 @@ const srv = http.createServer((q, r) => {
     pic(`answer-${kind}`);
     await tapOn("#btn-next");
   }
-  say(Object.keys(seen).length === 12, "all 12 kinds of questions were shown", Object.keys(seen));
+  say(Object.keys(seen).length === 13, "all 13 kinds of questions were shown", Object.keys(seen));
   // With the keyboard open, "back" closes the keyboard first, as everywhere on Android.
   await wait(2500);
   const keys = () => p.evaluate(() => document.documentElement.classList.contains("kb-up"));
@@ -506,7 +506,7 @@ const srv = http.createServer((q, r) => {
   pic("small-today");
   if (!(await p.locator("#today-card").count())) await p.evaluate(() => document.querySelector(".tp-start").click());
   const again = {};
-  for (let i = 0; i < 12; i++) {
+  for (let i = 0; i < 14; i++) {
     await p.waitForSelector("#today-card");
     await wait(900);
     const kind = await p.evaluate(() => (/\bt-(\w+)/.exec(document.querySelector("#today-card").className) || [])[1]);
@@ -534,7 +534,7 @@ const srv = http.createServer((q, r) => {
     await fits(`small phone, ${kind} answered`);
     await p.evaluate(() => document.querySelector("#btn-next").click());
   }
-  say(Object.keys(again).length === 12, "small phone: all 12 kinds of questions", Object.keys(again));
+  say(Object.keys(again).length === 13, "small phone: all 13 kinds of questions", Object.keys(again));
   sh("wm size reset");
   sh("wm density reset");
 

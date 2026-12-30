@@ -147,6 +147,9 @@ window.Pron = {
     return buf;
   },
 
+  // The phone app says nothing while it is not on the screen (sfx.js, v49).
+  _away: () => !!(window.api && window.api.isWeb) && document.visibilityState !== "visible",
+
   // Stop whatever is playing (speaker buttons and Today's listening items).
   stop() {
     this._playId = (this._playId || 0) + 1;
@@ -174,6 +177,7 @@ window.Pron = {
   // (but not when a newer sound interrupted it).
   async playSrc(src, btn) {
     this.stop();
+    if (this._away()) return;
     const id = this._playId;
     this._playingBtn = btn || null;
     if (btn) btn.classList.add("playing");
@@ -312,6 +316,7 @@ window.Pron = {
 
   /** Play `src` and follow along in `el` (its .lf-w spans light up word by word). */
   async playFollow(src, el, btn) {
+    if (this._away()) return this.stop();
     if (this._isTts(src)) return this._speakFollow(src, el, btn);
     const ctx = this._context();
     const words = el ? Array.from(el.querySelectorAll(".lf-w")) : [];

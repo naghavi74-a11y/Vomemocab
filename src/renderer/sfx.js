@@ -28,6 +28,12 @@ window.Sfx = (() => {
     }
   };
 
+  // v49: a phone (and a browser page) makes no sound while it is not on the
+  // screen. On the PC, sounds from the tray stay: a word sent to the Inbox, an
+  // exam that is ready.
+  const web = !!(window.api && window.api.isWeb);
+  const away = () => web && document.visibilityState !== "visible";
+
   let ctx = null;
   let master = null;
   let waves = {};
@@ -39,17 +45,21 @@ window.Sfx = (() => {
       ctx = new AC();
       waves = {};
       noiseBuf = null;
-      master = ctx.createGain();
-      master.gain.value = prefs.volume;
-      // A soft low-pass takes the harsh edge off, like a TV speaker.
-      const lp = ctx.createBiquadFilter();
-      lp.type = "lowpass";
-      lp.frequency.value = 7000;
-      master.connect(lp);
-      lp.connect(ctx.destination);
+      connect();
     }
     if (ctx.state !== "running") ctx.resume().catch(() => {}); // "suspended", or "interrupted" on the iPhone
     return ctx;
+  }
+
+  function connect() {
+    master = ctx.createGain();
+    master.gain.value = prefs.volume;
+    // A soft low-pass takes the harsh edge off, like a TV speaker.
+    const lp = ctx.createBiquadFilter();
+    lp.type = "lowpass";
+    lp.frequency.value = 7000;
+    master.connect(lp);
+    lp.connect(ctx.destination);
   }
 
   // v44: a sound belongs to its moment. A phone lets no sound out before the
@@ -58,7 +68,7 @@ window.Sfx = (() => {
   // the first letter typed). Now it plays if the output is ready within `late`
   // seconds, and otherwise not at all.
   function inTime(late, fn) {
-    if (!ac()) return false;
+    if (away() || !ac()) return false;
     if (ctx.state === "running") {
       fn();
       return true;
@@ -67,7 +77,7 @@ window.Sfx = (() => {
     const asked = performance.now();
     ctx
       .resume()
-      .then(() => ctx === mine && ctx.state === "running" && performance.now() - asked < late * 1000 && fn())
+      .then(() => ctx === mine && !away() && ctx.state === "running" && performance.now() - asked < late * 1000 && fn())
       .catch(() => {});
     return true;
   }
@@ -91,8 +101,19 @@ window.Sfx = (() => {
   }
   for (const ev of ["pointerdown", "touchend", "pointerup", "click", "keydown"]) window.addEventListener(ev, awake, { capture: true, passive: true });
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible" && ctx) awake();
+    if (away()) hush();
+    else if (document.visibilityState === "visible" && ctx) awake();
   });
+  // Everything that is playing or about to play ends here, a spoken word too.
+  function hush() {
+    if (window.Pron && window.Pron.stop) window.Pron.stop();
+    if (!ctx) return;
+    master.disconnect();
+    connect();
+    bus = null;
+    musicUntil = 0;
+    ctx.suspend().catch(() => {});
+  }
 
   // Pulse waves with the classic duty cycles.
   function pulse(duty) {
@@ -429,7 +450,7 @@ window.Sfx = (() => {
   let waitStep = 0;
   let waitStart = 0;
   function waitTick() {
-    if (!ctx || ctx.state !== "running" || musicPlaying() || pronPlaying()) return;
+    if (away() || !ctx || ctx.state !== "running" || musicPlaying() || pronPlaying()) return;
     const quiet = performance.now() - waitStart > 20000 ? 0.5 : 1;
     const t0 = ctx.currentTime + 0.01;
     const i = waitStep++ % WAIT_LEAD.length;

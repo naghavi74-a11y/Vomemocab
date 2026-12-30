@@ -8,7 +8,10 @@
 //      sound of a key follows at once;
 //   3. after the background the output works again, also when its clock stopped;
 //   4. a question that speaks by itself speaks at the first touch, not later,
-//      and shows no error meanwhile.
+//      and shows no error meanwhile;
+//   5. in the background there is no sound at all: what plays ends, nothing new
+//      begins, also when the phone loads the page again there; and the title
+//      tune is only for a user who opens the app.
 const http = require("http");
 const fs = require("fs");
 const path = require("path");
@@ -138,6 +141,97 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   await wait(150);
   const outs = await p.evaluate(() => window.__outs.length);
   say(outs === 2 && (await notes()).some((n) => n.open), "an output whose clock stopped is replaced", `${outs} outputs`);
+
+  // ---- in the background (v49) ----
+  // This phone lets sounds out without a touch, as the Android app does.
+  const loose = await playwright[engine].launch(engine === "chromium" ? { args: ["--autoplay-policy=no-user-gesture-required"] } : {});
+  const free = await loose.newContext(dev);
+  await free.addInitScript(() => {
+    localStorage.setItem("vmTutorial", "1");
+    window.__notes = [];
+    window.__outs = [];
+    const AC = window.AudioContext || window.webkitAudioContext;
+    const start = OscillatorNode.prototype.start;
+    OscillatorNode.prototype.start = function (t) {
+      window.__notes.push({ hidden: document.visibilityState !== "visible" });
+      return start.call(this, t);
+    };
+    window.AudioContext = window.webkitAudioContext = class extends AC {
+      constructor(...a) {
+        super(...a);
+        window.__outs.push(this);
+      }
+    };
+    window.__said = [];
+    window.__cut = 0;
+    window.SpeechSynthesisUtterance = class {
+      constructor(text) {
+        this.text = text;
+      }
+    };
+    const synth = { speaking: false, pending: false, free: true, getVoices: () => [{ name: "Daniel", lang: "en-GB", localService: true, default: true }], cancel: () => window.__cut++, addEventListener() {}, removeEventListener() {}, speak(u) { window.__said.push(u.text); setTimeout(() => u.onstart && u.onstart(), 10); } };
+    Object.defineProperty(window, "speechSynthesis", { configurable: true, get: () => synth });
+    let where = sessionStorage.getItem("where") || "visible";
+    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => where });
+    Object.defineProperty(document, "hidden", { configurable: true, get: () => where !== "visible" });
+    window.__put = (w) => {
+      where = w;
+      sessionStorage.setItem("where", w);
+      document.dispatchEvent(new Event("visibilitychange"));
+    };
+  });
+  const q = await free.newPage();
+  q.on("pageerror", (e) => say(false, "no error in the page", String(e)));
+  const ready = async () => {
+    await q.waitForFunction(() => typeof App !== "undefined" && document.querySelector(".m-tabs [data-tab]") && document.querySelector("#view-root > *"), null, { polling: 100 });
+    await wait(1200);
+  };
+  const took = () => q.evaluate(() => window.__notes.splice(0).length);
+  await q.goto(`http://127.0.0.1:${srv.address().port}/index.html`);
+  await ready();
+  say(engine !== "chromium" || (await took()) > 0, "the title tune plays when the user opens the app");
+  if (engine !== "chromium") await q.tap("#view-root");
+  await q.evaluate(() => {
+    window.Sfx.music("fanfare");
+    window.Sfx.waiting(true);
+    window.Pron.playSrc("tts:" + encodeURIComponent(JSON.stringify({ t: "a prudent decision", l: "en_GB", r: 1 }))).catch(() => {});
+  });
+  await wait(500);
+  await took();
+  const cut = await q.evaluate(() => window.__cut);
+  await q.evaluate(() => window.__put("hidden"));
+  await wait(400);
+  const quiet = await q.evaluate(() => ({ out: window.__outs.map((o) => o.state), cut: window.__cut, tune: window.Sfx.musicPlaying() }));
+  say(!quiet.out.slice(0, 1).includes("running") && quiet.cut > cut && !quiet.tune, "leaving the app ends tune, sounds and voice", JSON.stringify(quiet));
+  await q.evaluate(() => {
+    window.Sfx.play("done");
+    window.Sfx.music("ready");
+    window.__said = [];
+    window.Pron.playSrc("tts:" + encodeURIComponent(JSON.stringify({ t: "dwell", l: "en_GB", r: 1 }))).catch(() => {});
+  });
+  await wait(1500);
+  say(!(await took()) && !(await q.evaluate(() => window.__said.length)), "in the background nothing begins, not even at the end of AI work");
+  await q.reload();
+  await ready();
+  say(!(await took()), "a page that is loaded again in the background is silent");
+  await q.evaluate(() => window.__put("visible"));
+  await wait(900);
+  say(!(await took()), "nothing is made up for when the app comes back");
+  await q.tap('.m-tabs [data-tab="words"]');
+  await wait(400);
+  say((await took()) > 0, "then the sounds are there again");
+  await q.reload();
+  await ready();
+  say(!(await took()), "no title tune when only the page is loaded again");
+  const later = await free.newPage();
+  await q.close();
+  await later.addInitScript(() => localStorage.setItem("vmSeen", String(Date.now() - 2 * 3600000)));
+  await later.goto(`http://127.0.0.1:${srv.address().port}/index.html`);
+  await later.waitForFunction(() => typeof App !== "undefined" && document.querySelector("#view-root > *"), null, { polling: 100 });
+  await wait(1200);
+  say(engine !== "chromium" || (await later.evaluate(() => window.__notes.length)) > 0, "two hours later the title tune plays again");
+
+  await loose.close();
   await br.close();
   srv.close();
   console.log(bad ? `${bad} problems` : "Sounds come at their moment.");

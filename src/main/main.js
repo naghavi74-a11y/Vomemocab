@@ -778,13 +778,14 @@ function registerIpcHandlers() {
     return { ok: true };
   });
 
-  // ---- v32: Vomemocab account (login with an email code; learning data kept in the account) ----
+  // ---- v32: Vomemocab account (learning data kept in the account) ----
   const account = require("./account");
   const cloudSync = require("./cloudSync");
   const logShare = require("./logShare");
   ipcMain.handle("account:status", () => account.status());
   // v34: Free or Pro, and what was used today (asked again each time Settings opens).
   account.setHooks({
+    onEnded: () => broadcast("account:status", account.status()),
     onPlanChange: () => {
       if (ai.followAccount()) pollConnection(true).then((st) => st.connected && startConnectionPolling());
       broadcast("account:status", account.status());
@@ -801,11 +802,11 @@ function registerIpcHandlers() {
       return { ok: false, error: e.message };
     }
   });
-  ipcMain.handle("account:verify", async (_evt, { email, code }) => {
+  const logIn = async (how) => {
     try {
-      const r = await account.verifyCode(email, code);
+      const r = await how();
       // The AI that comes with the account, unless the user already chose one.
-      if (!ai.isConfigured()) {
+      if (!ai.isConfigured() || ai.getConfig().providerId === "vomemocab") {
         ai.setConfig({ providerId: "vomemocab", modelId: "server" });
         pollConnection(true).then((st) => st.connected && startConnectionPolling());
       } else account.aiConfig(true).catch(() => {});
@@ -816,7 +817,19 @@ function registerIpcHandlers() {
     } catch (e) {
       return { ok: false, error: e.message };
     }
+  };
+  ipcMain.handle("account:verify", (_evt, { email, code }) => logIn(() => account.verifyCode(email, code)));
+  ipcMain.handle("account:logIn", (_evt, { email, password }) => logIn(() => account.logIn(email, password)));
+  ipcMain.handle("account:setPassword", async (_evt, password) => {
+    try {
+      const r = await account.setPassword(password);
+      broadcast("account:status", account.status());
+      return r;
+    } catch (e) {
+      return { ok: false, error: e.message };
+    }
   });
+  ipcMain.handle("account:passwordLater", () => account.passwordLater());
   ipcMain.handle("account:signOut", async () => {
     await cloudSync.flush();
     await logShare.flush();
