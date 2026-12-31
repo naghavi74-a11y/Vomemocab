@@ -841,7 +841,47 @@ th { color: var(--text-muted); }
 
 /* ---- Study sheets ---- */
 .sheets-layout { display: grid; grid-template-columns: 270px 1fr; gap: 20px; align-items: start; }
-@media (max-width: 980px) { .sheets-layout { grid-template-columns: 1fr; } }
+.st-top, .st-nav, .st-chev { display: none; }
+.sheets-layout .list-item { cursor: pointer; }
+.sheets-layout .list-item.sel { background: var(--surface-2); box-shadow: inset 4px 0 0 var(--ink, var(--accent)); }
+.st-state { display: flex; align-items: center; gap: 8px; }
+@media (max-width: 980px) {
+  .sheets-layout { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .sheets-layout:not(.open) .st-open, .sheets-layout.open .st-list, .view.st-reading > :not(.sheets-layout) { display: none; }
+  #view-root:has(.sheets-layout.open) { padding-top: 0; padding-bottom: 0; }
+  .view.st-reading { padding-top: 0; }
+  .st-chev { display: block; width: 18px; height: 18px; flex: none; }
+  .st-ready { display: none; }
+  .sheets-layout .list-item { min-height: 56px; }
+
+  .st-top { display: block; position: sticky; top: 0; z-index: 5; background: var(--bg, #F3F6FA); margin: 0 -16px; padding: 8px 16px 10px; }
+  .st-bar { display: flex; align-items: center; gap: 8px; min-height: 40px; }
+  .st-back { flex: none; width: 40px; height: 40px; padding: 8px; margin-left: -8px; border: 0; background: none; color: var(--text); }
+  .st-back svg { width: 24px; height: 24px; display: block; }
+  .st-name { flex: 1; min-width: 0; font-size: 16px; line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .st-all { flex: none; }
+  .st-words { display: flex; gap: 8px; overflow-x: auto; margin: 8px -16px 0; padding: 2px 16px; scrollbar-width: none; position: relative; }
+  .st-words::-webkit-scrollbar { display: none; }
+  .st-words:empty { display: none; }
+  .st-words button { flex: none; min-height: 38px; padding: 6px 13px; border: 0; background: #fff; color: var(--text); font: 600 15px/1.2 var(--sans); box-shadow: inset 0 0 0 2px var(--border); }
+  .st-words button.on { background: var(--ink, #17213A); color: #fff; box-shadow: none; }
+
+  .has-pages #sheet-detail { display: flex; flex-direction: column; }
+  .has-pages #sheet-detail > * { flex: none; }
+  .has-pages :is(.sheet-entry, .st-notes):not(.cur) { display: none; }
+  .sheet-entry.cur { border: 0; padding: 0; margin: 0; }
+  .st-title h2, .sheet-howto { display: none; }
+  .has-pages:not(.st-last) :is(.st-title, .sheet-tools) { display: none; }
+  .has-pages .st-notes > .card-title-row:first-child { margin-top: 0 !important; }
+  .has-pages .sheet-tools { order: 2; margin: 18px 0 10px; }
+  .has-pages .st-title { order: 3; margin: 0; }
+
+  .st-nav { position: sticky; bottom: 0; z-index: 5; align-items: center; gap: 12px; margin: 0 -16px; padding: 10px 16px; background: var(--bg, #F3F6FA); }
+  .has-pages .st-nav { display: flex; }
+  .st-nav button { flex: 1 1 0; min-height: 46px; }
+  .st-last .st-next { visibility: hidden; }
+  .st-count { min-width: 52px; text-align: center; color: var(--text-muted); font-size: 14px; }
+}
 .sheet-word { font-family: var(--serif); font-size: 26px; font-weight: 600; margin-bottom: 0; }
 .sheet-word-row { margin-bottom: 10px; gap: 12px; }
 .memory-hook {
@@ -849,7 +889,7 @@ th { color: var(--text-muted); }
   background: none; border: none; border-left: 3px solid var(--accent);
   border-radius: 0; padding: 4px 0 4px 14px; margin: 4px 0 16px; color: var(--text);
 }
-.sheet-sections { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px 32px; align-items: start; }
+.sheet-sections { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); gap: 16px 32px; align-items: start; }
 .sheet-section { margin: 0; padding-left: 12px; border-left: 3px solid var(--sec, var(--border-strong)); }
 .sheet-section-title { font-size: 13px; font-weight: 600; text-transform: none; letter-spacing: 0; color: var(--sec, var(--text-muted)); margin-bottom: 4px; }
 .sheet-line-main { font-family: var(--serif); font-size: 15px; line-height: 1.45; }

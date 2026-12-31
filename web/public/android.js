@@ -178,7 +178,7 @@
       escape();
       return true;
     }
-    if (press("#btn-leave, .m-pages > .mp-top .mp-leave, #fx-quit, #use-back, #err-back, #btn-back, #btn-close-add")) return true;
+    if (press("#btn-leave, .m-pages > .mp-top .mp-leave, #fx-quit, #use-back, #err-back, #btn-back, .sheets-layout.open #sheet-back, #btn-close-add")) return true;
     if (App.state.tab !== "today") {
       App.navigate("today");
       return true;

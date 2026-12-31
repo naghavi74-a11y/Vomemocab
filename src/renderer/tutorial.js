@@ -72,6 +72,7 @@ window.Tutorial = (() => {
     sheets: (e) => ({
       lead: "The AI writes a study sheet for every session: meanings, typical phrases, prepositions, word family and common mistakes.",
       points: [
+        ["Words above the card", "On a phone, one word is shown at a time. Tap another word, or press Next. Your notes come last."],
         ["Core card", "A new word shows only the most important facts. Its full sheet opens when you remember it on a later day."],
         ["Show", "Answer in your head first, then press Show. That helps more than reading."],
         ["Check my sentence", "Write a sentence with the word, and the AI corrects it."],

@@ -167,6 +167,11 @@ const App = {
     }
     // v24: one highlight slides from the old menu item to the new one.
     if (window.Motion) window.Motion.indicator(nav, nav.querySelector(".tab-btn.active"), "rail");
+    if (!this.railWatched && window.Motion) {
+      // (in a narrow window the menu shows only icons, at other places)
+      this.railWatched = true;
+      window.addEventListener("resize", () => window.Motion.indicator(nav, nav.querySelector(".tab-btn.active"), "rail"));
+    }
   },
 
   async renderView() {

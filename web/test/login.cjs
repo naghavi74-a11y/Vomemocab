@@ -137,6 +137,20 @@ function answer(method, u, body, token) {
   await pc.tap("#btn-acc-login");
   await pc.waitForSelector("#btn-acc-out");
 
+  // Several parts of the app need the login at the same moment: it is made fresh once.
+  const n0 = asked.filter((x) => /refresh_token/.test(x)).length;
+  await pc.evaluate(async () => {
+    const real = Date.now;
+    Date.now = () => real() + 2 * 3600000;
+    try {
+      await Promise.all([1, 2, 3].map(() => window.api.accountSetPassword("blue-river-7").catch(() => {})).concat(window.api.accountSyncNow()));
+    } finally {
+      Date.now = real;
+    }
+  });
+  const n1 = asked.filter((x) => /refresh_token/.test(x)).length - n0;
+  say(n1 === 1, "the login is made fresh once, not once for every part of the app", n1);
+
   // ---- forgotten: a code, then a new one; the other device asks for it ----
   await phone.tap("#btn-acc-out");
   await phone.tap(".app-dialog-wrap .primary, .app-dialog .primary");
@@ -154,7 +168,7 @@ function answer(method, u, body, token) {
   // The other device's hour is over: first the server has trouble, then it says no.
   const late = () => pc.evaluate(async () => {
     const real = Date.now;
-    Date.now = () => real() + 2 * 3600000;
+    Date.now = () => real() + 5 * 3600000;
     try {
       await window.api.accountSyncNow();
     } finally {

@@ -1,5 +1,10 @@
 window.Views = window.Views || {};
 
+// v50: on a phone the list and the sheet take turns. A sheet opens in the place
+// of the list and shows one word at a time; the words are in a row above it.
+// The last page has the notes, the questions to the AI and the sheet's own data.
+const SHEETS_NARROW = window.matchMedia("(max-width: 980px)");
+
 window.Views.sheets = {
   async mount(root, ctx) {
     const container = document.createElement("div");
@@ -9,12 +14,27 @@ window.Views.sheets = {
     container.innerHTML = `
       <h1>Study sheets</h1>
       <div class="sheets-layout">
-        <div class="card">
+        <div class="card st-list">
           <div class="card-title-row"><h2>Sessions</h2></div>
           <div id="session-list"></div>
         </div>
-        <div class="card" id="sheet-detail">
-          <div class="empty-state">Select a session to view its study sheet.</div>
+        <div class="st-open">
+          <div class="st-top">
+            <div class="st-bar">
+              <button type="button" class="st-back" id="sheet-back" aria-label="Back to the sessions"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M15 5 L8 12 L15 19" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+              <strong class="st-name"></strong>
+              <button type="button" class="secondary small st-all" aria-pressed="false">Show all</button>
+            </div>
+            <div class="st-words"></div>
+          </div>
+          <div class="card" id="sheet-detail">
+            <div class="empty-state">Select a session to view its study sheet.</div>
+          </div>
+          <div class="st-nav">
+            <button type="button" class="secondary st-prev">Previous</button>
+            <span class="st-count"></span>
+            <button type="button" class="primary st-next">Next</button>
+          </div>
         </div>
       </div>
     `;
@@ -22,6 +42,78 @@ window.Views.sheets = {
     const sessionListEl = container.querySelector("#session-list");
     const detail = container.querySelector("#sheet-detail");
     let selectedSessionId = null;
+    const layout = container.querySelector(".sheets-layout");
+    const $ = (sel) => layout.querySelector(sel);
+    const scroller = document.getElementById("view-root");
+
+    // ---- the open sheet on a phone: which word is shown ----
+    let at = 0;
+    let listAt = 0; // where the list was
+    const pages = () => [...detail.querySelectorAll(".sheet-entry"), ...detail.querySelectorAll(".st-notes")];
+    function open(session) {
+      if (SHEETS_NARROW.matches && !layout.classList.contains("open")) listAt = scroller.scrollTop;
+      container.classList.add("st-reading");
+      layout.classList.add("open");
+      $(".st-name").textContent = session.name || "";
+      sessionListEl.querySelectorAll(".list-item").forEach((x) => x.classList.toggle("sel", Number(x.dataset.id) === session.id));
+      if (SHEETS_NARROW.matches) scroller.scrollTop = 0;
+    }
+    function close() {
+      container.classList.remove("st-reading");
+      layout.classList.remove("open");
+      selectedSessionId = null;
+      ctx.app.state.sheetAt = null;
+      window.Pron.stop();
+      sessionListEl.querySelectorAll(".sel").forEach((x) => x.classList.remove("sel"));
+      detail.innerHTML = `<div class="empty-state">Select a session to view its study sheet.</div>`;
+      scroller.scrollTop = listAt;
+    }
+    function page(i) {
+      const all = pages();
+      layout.classList.toggle("has-pages", all.length > 0);
+      at = Math.max(0, Math.min(all.length - 1, i));
+      if (!all.length) return;
+      const last = at === all.length - 1;
+      all.forEach((x, k) => x.classList.toggle("cur", k === at));
+      layout.classList.toggle("st-last", last);
+      const row = $(".st-words");
+      row.querySelectorAll("button").forEach((b, k) => {
+        b.classList.toggle("on", k === at);
+        if (k === at) b.setAttribute("aria-current", "true");
+        else b.removeAttribute("aria-current");
+      });
+      const chip = row.children[at];
+      if (chip) row.scrollLeft = chip.offsetLeft - (row.clientWidth - chip.offsetWidth) / 2;
+      $(".st-prev").disabled = at === 0;
+      $(".st-next").disabled = last;
+      $(".st-count").textContent = last ? "" : `${at + 1} / ${all.length - 1}`;
+      allButton();
+      ctx.app.state.sheetAt = { id: selectedSessionId, at };
+      if (SHEETS_NARROW.matches) scroller.scrollTop = 0;
+    }
+    function allButton() {
+      const b = $(".st-all");
+      const now = pages()[at];
+      const on = detail.classList.contains("reveal-all");
+      b.hidden = !now || !now.matches(".is-full") || !now.querySelector(".qa");
+      b.textContent = on ? "Hide" : "Show all";
+      b.setAttribute("aria-pressed", String(on));
+    }
+    function revealAll(on) {
+      detail.classList.toggle("reveal-all", on);
+      const box = detail.querySelector("#reveal-all");
+      if (box) box.checked = on;
+      allButton();
+    }
+    $("#sheet-back").addEventListener("click", close);
+    $(".st-prev").addEventListener("click", () => page(at - 1));
+    $(".st-next").addEventListener("click", () => page(at + 1));
+    $(".st-words").addEventListener("click", (e) => {
+      const b = e.target.closest("button");
+      if (b) page([...b.parentElement.children].indexOf(b));
+    });
+    $(".st-all").addEventListener("click", () => revealAll(!detail.classList.contains("reveal-all")));
+    detail.addEventListener("click", () => setTimeout(allButton, 0)); // (a core card can become a full one)
 
     async function loadSessions() {
       const sessions = await window.api.listSessions();
@@ -32,38 +124,55 @@ window.Views.sheets = {
       }
       for (const s of sessions) {
         const item = document.createElement("div");
-        item.className = "list-item";
+        item.className = `list-item${s.id === selectedSessionId ? " sel" : ""}`;
+        item.dataset.id = s.id;
+        item.tabIndex = 0;
+        item.setAttribute("role", "button");
         item.innerHTML = `
           <div>
             <div style="font-weight:500;">${ctx.esc(s.name)}</div>
             <div class="text-muted">${s.word_count} word${s.word_count === 1 ? "" : "s"}</div>
           </div>
-          <div class="text-muted">${s.has_sheet ? "Ready" : "Pending"}</div>
+          <div class="text-muted st-state">${s.has_sheet ? `<span class="st-ready">Ready</span>` : `<span>Pending</span>`}<svg class="st-chev" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M9 5 L16 12 L9 19" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
         `;
         item.addEventListener("click", () => showSheet(s));
+        item.addEventListener("keydown", (e) => {
+          if (e.key !== "Enter" && e.key !== " ") return;
+          e.preventDefault();
+          showSheet(s);
+        });
         sessionListEl.appendChild(item);
       }
     }
 
-    async function showSheet(session) {
+    async function showSheet(session, first = 0) {
       selectedSessionId = session.id;
+      detail.classList.remove("reveal-all");
       detail.innerHTML = `<div class="empty-state"><span class="spinner"></span> Loading…</div>`;
+      page(0);
+      open(session);
       const sheet = await window.api.sheetBySession(session.id);
+      if (selectedSessionId !== session.id) return; // another one was opened meanwhile, or the list
       renderDetail(session, sheet);
+      page(first);
     }
 
     function renderDetail(session, sheet) {
+      $(".st-words").innerHTML = sheet
+        ? sheet.entries.map((x) => `<button type="button" data-i18n-skip>${ctx.esc(x.word)}</button>`).join("") + `<button type="button">Notes</button>`
+        : "";
       if (!sheet) {
         detail.innerHTML = `
-          <div class="card-title-row"><h2>${ctx.esc(session.name)}</h2></div>
+          <div class="card-title-row st-title"><h2>${ctx.esc(session.name)}</h2></div>
           <div class="empty-state">
-            No sheet yet — Claude may still be generating it, or it failed.
+            No sheet yet. The AI may still be writing it, or it failed.
           </div>
           <div class="btn-row" style="margin-top:10px; justify-content:center;">
             <button class="secondary" id="btn-regen">Generate now</button>
           </div>
         `;
         detail.querySelector("#btn-regen").addEventListener("click", () => regenerate(session));
+        page(0);
         return;
       }
 
@@ -72,7 +181,7 @@ window.Views.sheets = {
         .map((entry) => renderEntry(entry, ctx, { stage: stages[String(entry.word || "").toLowerCase().trim()], allowSentence: true }))
         .join("");
       detail.innerHTML = `
-        <div class="card-title-row">
+        <div class="card-title-row st-title">
           <h2>${ctx.esc(session.name)}</h2>
           <span style="display:flex;gap:8px;">
             <button class="secondary" id="btn-popout" title="Open this sheet in its own wide window" ${window.api.isWeb ? "hidden" : ""}>Open in separate window</button>
@@ -85,18 +194,20 @@ window.Views.sheets = {
         </div>
         <p class="text-muted sheet-howto">Think of the answer to each question first, then press Show. Trying to remember before you look makes the word stick better than reading.</p>
         ${entriesHtml}
+        <div class="st-notes">
         <div class="card-title-row" style="margin-top:20px;">
           <h2 style="font-size:15px;">My notes</h2>
           <span id="notes-status" class="text-muted" style="font-size:12px;"></span>
         </div>
         <textarea id="sheet-notes" rows="4" placeholder="Your own notes on these words."></textarea>
         <div class="btn-row" style="margin-top:8px;">
-          <button class="secondary" id="btn-save-notes">Save notes</button>
+          <button class="secondary" id="btn-save-notes">Save my notes</button>
         </div>
         <div id="sheet-chat" style="margin-top:18px;"></div>
+        </div>
       `;
       window.SheetActive.bind(detail, ctx);
-      detail.querySelector("#reveal-all").addEventListener("change", (ev) => detail.classList.toggle("reveal-all", ev.target.checked));
+      detail.querySelector("#reveal-all").addEventListener("change", (ev) => revealAll(ev.target.checked));
       detail.querySelector("#btn-regen").addEventListener("click", () => regenerate(session));
       detail.querySelector("#btn-popout").addEventListener("click", () => window.api.openSheetWindow(session.id));
       mountNotes(detail, session.id);
@@ -106,12 +217,15 @@ window.Views.sheets = {
         contextId: session.id,
         heading: "Ask the AI about these words",
       });
+      page(0);
     }
 
     async function regenerate(session) {
       // Generation runs in the main process and continues across tab switches;
       // the result arrives via the app:sheet-ready / app:sheet-error events.
       const res = await window.api.regenerateSheet(session.id);
+      $(".st-words").innerHTML = "";
+      setTimeout(() => page(0), 0);
       if (res && res.busy) {
         detail.innerHTML = `<div class="banner error">Another process is still running (${ctx.esc(res.job.label)}). Wait for it to finish, then try again.</div>`;
         return;
@@ -137,6 +251,8 @@ window.Views.sheets = {
         detail.innerHTML = `<div class="banner error">Sheet generation failed: ${ctx.esc(e.detail.error)}${typeof hasPage === "function" && hasPage("log") ? `<div class="text-muted" style="margin-top:6px;">Full details are in the Activity log.</div>` : ""}</div>
           <div class="btn-row" style="margin-top:12px;"><button class="primary" id="btn-regen">Try again</button></div>`;
         detail.querySelector("#btn-regen").addEventListener("click", () => regenerate({ id: e.detail.sessionId }));
+        $(".st-words").innerHTML = "";
+        page(0);
       }
       loadSessions();
     };
@@ -145,15 +261,14 @@ window.Views.sheets = {
 
     await loadSessions();
 
-    // Opened from a session on the Words page.
+    // Opened from a session on the Words page, or the one that was open before.
     const wanted = ctx.app.state.openSheet;
+    const before = ctx.app.state.sheetAt;
     ctx.app.state.openSheet = null;
-    if (wanted) {
-      const s = (await window.api.listSessions()).find((x) => x.id === wanted);
-      if (s) {
-        await showSheet(s);
-        if (detail.getBoundingClientRect().top > window.innerHeight * 0.4) detail.scrollIntoView({ block: "start" });
-      }
+    if (wanted || before) {
+      const s = (await window.api.listSessions()).find((x) => x.id === (wanted || before.id));
+      if (s) await showSheet(s, wanted ? 0 : before.at);
+      else ctx.app.state.sheetAt = null;
     }
 
     return () => {
@@ -222,11 +337,19 @@ function sheetLine(main, sub, warn) {
   return `<div class="sheet-line"><div class="sheet-line-main">${main}</div>${sub ? `<div class="sheet-line-sub">${sub}</div>` : ""}${warn ? `<div class="mistake-warn">${warn}</div>` : ""}</div>`;
 }
 
+// A sentence of the app with the learning word in the place of X. The sentence is
+// translated here, so that the word itself never is.
+function withWord(text, word) {
+  const T = window.I18N;
+  const quoted = T && T.code === "de" ? `„${word}“` : `“${word}”`;
+  return (T ? T.t(text) : text).replace("X", () => quoted);
+}
+
 function qaBlock(cls, title, question, answerHtml) {
   return `
     <div class="sheet-section ${cls} qa">
       <div class="sheet-section-title">${title}</div>
-      <p class="qa-q">${question}</p>
+      <p class="qa-q" data-i18n-skip>${question}</p>
       <button class="secondary small qa-show" data-act="reveal">Show</button>
       <div class="qa-a">${answerHtml}</div>
     </div>`;
@@ -316,7 +439,7 @@ function renderEntry(entry, ctx, opts = {}) {
     .join("");
   const prepositions = prepositionRows.map((p) => sheetLine(e(p.correctForm), `“${e(p.example)}”`, e(p.commonMistake))).join("");
   const links = connections.map((c) => `<div class="sheet-line"><div class="sheet-line-sub">${e(c)}</div></div>`).join("");
-  const q = (t) => t.replace("X", `“${e(word)}”`);
+  const q = (t) => withWord(t, e(word));
   const full = `
     <div class="entry-full">
       ${head}
@@ -334,7 +457,7 @@ function renderEntry(entry, ctx, opts = {}) {
       ${
         opts.allowSentence && stage && stage.wordId
           ? `<div class="own-sentence" data-word-id="${stage.wordId}" data-word="${e(word)}">
-               <label>Your own sentence with “${e(word)}”</label>
+               <label data-i18n-skip>${withWord("Your own sentence with X", e(word))}</label>
                <textarea rows="2" class="own-text" placeholder="Write one natural sentence about anything you like"></textarea>
                <div class="btn-row"><button class="secondary small" data-act="check-sentence">Check my sentence</button></div>
                <div class="own-result"></div>

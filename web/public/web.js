@@ -256,11 +256,20 @@
   // minutes. Coming back, it changes to the new version at once. In the middle
   // of use it asks, and changes by itself at the next page or the next return.
   // Text that is not saved yet, an open window or a working AI is never cut off.
+  // v50: without an answer from the server it keeps asking, and in the middle of
+  // use the files are fetched first: "ready" means that it takes a second.
   function updates(U) {
-    let found = false; // a new version that is not in use yet
+    let found = false; // a new version whose files are here, but which is not in use yet
     let working = false;
+    let looking = false;
     let looked = Date.now();
     let later = false; // "Later": not asked again before the app comes back to the front
+    let used = U.failed; // something was touched since the app was opened or came back
+    let silent = 0; // questions without an answer
+    let again = null;
+    let returned = false; // came back while a question was still open
+    const touch = () => (used = true);
+    for (const e of ["pointerdown", "touchstart", "keydown"]) addEventListener(e, touch, { capture: true, passive: true });
 
     const seen = (e) => e.getClientRects().length > 0;
     const busy = () =>
@@ -281,7 +290,9 @@
         // (the internet is gone; what has come so far is kept for the next time)
         U.uncover();
         working = false;
-        return;
+        found = false;
+        used = true;
+        return soon(60000);
       }
       try {
         await adding;
@@ -290,6 +301,7 @@
       } catch (e) {
         /* the new version starts anyway */
       }
+      U.changed();
       location.reload();
     }
     function ask() {
@@ -305,21 +317,79 @@
       });
       document.body.appendChild(box);
     }
-    async function look(back) {
-      if (working || document.visibilityState !== "visible") return;
-      looked = Date.now();
-      if (back) later = false;
-      found = found || !!(await U.newest()) || (await U.isHere().catch(() => false));
-      if (!found) return;
-      if (back && !busy()) change();
-      else if (!later) ask();
+    /** "ready": its files are here. "newer": the server has one. "": none. null: no answer. */
+    async function state(first) {
+      if ((await U.isHere()) || (await U.isReady())) return "ready";
+      const n = await (first || U.newest());
+      return n ? "newer" : n;
     }
+    const soon = (ms) => {
+      clearTimeout(again);
+      again = setTimeout(() => look(false), ms);
+    };
+    async function look(back, first) {
+      if (back) {
+        later = false;
+        used = false;
+        silent = 0;
+      }
+      if (back && looking && !working) {
+        // A question from before the break may never get its answer.
+        returned = true;
+        U.stop();
+      }
+      if (working || looking || document.visibilityState !== "visible") return "";
+      looking = true;
+      const begun = Date.now();
+      let s = null;
+      try {
+        s = await state(first);
+        looked = Date.now();
+        if (s === null) {
+          if (returned) return void setTimeout(() => look(true));
+          if (navigator.onLine !== false) soon([2, 5, 10, 20, 40, 60][Math.min(silent++, 5)] * 1000);
+          return s;
+        }
+        silent = 0;
+        if (!s) return s;
+        const free = () => !used && !busy();
+        if (free() && (s === "ready" || (back && Date.now() - begun < 4000))) {
+          change();
+          return s;
+        }
+        // Already in use, or a late answer: the files come quietly first.
+        if (s === "newer" && !(await U.fetchNew(() => {}, "files").catch(() => false))) {
+          soon(60000);
+          return null;
+        }
+        found = true;
+        if (free()) {
+          change();
+          return s;
+        }
+      } catch (e) {
+        soon(60000);
+        return null;
+      } finally {
+        looking = returned = false;
+      }
+      if (!later) ask();
+      return s;
+    }
+    // The button in Settings.
+    U.look = async () => {
+      while (looking) await new Promise((r) => setTimeout(r, 200));
+      later = false;
+      return working ? "newer" : look(false);
+    };
     document.addEventListener("visibilitychange", () => look(true));
     addEventListener("pageshow", (e) => e.persisted && look(true));
     addEventListener("online", () => look(false));
     setInterval(() => Date.now() - looked > 5 * 60000 && look(false), 30000);
     // Another window of the app has brought the new version.
     U.sw.addEventListener("controllerchange", () => look(false));
+    // The question from the start of the app may still get its answer.
+    if (U.asked || U.failed) look(false, U.asked);
 
     // At the next page it is a good moment.
     const go = App.navigate;

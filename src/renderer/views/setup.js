@@ -599,7 +599,21 @@ ${
   if (window.api.appVersion)
     window.api.appVersion().then((v) => {
       const p = container.querySelector("#app-version");
-      if (p) p.textContent = `Version ${v}`;
+      if (!p) return;
+      p.innerHTML = `<span>Version ${ctx.esc(v)}</span>`;
+      // v50: the phone app can be told to look for a new version.
+      const U = window.__vmUpdate;
+      if (!U || !U.look) return;
+      p.insertAdjacentHTML("beforeend", ` <button type="button" class="link-btn inline" id="btn-look">Check for updates</button><span id="look-msg" role="status"></span>`);
+      const btn = p.querySelector("#btn-look");
+      const msg = p.querySelector("#look-msg");
+      btn.addEventListener("click", async () => {
+        btn.disabled = true;
+        msg.textContent = "Looking for a new version…";
+        const r = await U.look();
+        btn.disabled = false;
+        msg.textContent = r === "" ? "You have the newest version." : r === null ? "No answer from the server. The app keeps trying." : "";
+      });
     });
 
   // ---- stats

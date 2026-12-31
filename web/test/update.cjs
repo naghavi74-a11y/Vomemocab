@@ -6,7 +6,12 @@
 //      and nothing typed is lost;
 //   4. only what changed is fetched; a broken download is finished the next time;
 //   5. without internet, or with a server that does not answer, the app still opens;
-//   6. files of two versions never mix.
+//   6. files of two versions never mix;
+//   7. internet that needs long to wake up (version 50): the app opens, keeps
+//      asking, fetches the files meanwhile and changes or asks; a version that
+//      is complete on the phone is used at the next start without internet;
+//   8. pages from before version 50, which don't do that, are changed by the
+//      service worker, and they ask.
 const http = require("http");
 const fs = require("fs");
 const os = require("os");
@@ -27,7 +32,7 @@ module.exports = async function checkUpdates(distDir, pass, fail, engine = "chro
   };
   const print = (text) => crypto.createHash("sha256").update(text).digest("hex").slice(0, 16);
   const build = /const VERSION = "([^"]+)"/.exec(first.sw)[1];
-  const stamp = (n) => `2099-01-01T00:00:0${n}.000Z`;
+  const stamp = (n) => (n < 0 ? "2026-12-30T10:13:58.455Z" : `2099-01-01T00:00:${String(n).padStart(2, "0")}.000Z`);
   // Before version 48 a page asked for the change while it was still loading.
   const older = first.start.replace(/^.*readyState !== "complete".*$/m, "").replace(", loaded: true", "");
   // A release: another time, and a page that shows its number.
@@ -48,6 +53,8 @@ module.exports = async function checkUpdates(distDir, pass, fail, engine = "chro
   };
   let mode = "ok"; // "broken": some files fail; "silent": version.json gets no answer; "mixed": an old file comes for a new one
   let asked = [];
+  let slow = 0; // the answers that tell of a new version need so long
+  let dead = false; // they don't come at all
   const srv = http.createServer((req, res) => {
     let p = decodeURIComponent(new URL(req.url, "http://x").pathname);
     if (p.endsWith("/")) p += "index.html";
@@ -55,6 +62,9 @@ module.exports = async function checkUpdates(distDir, pass, fail, engine = "chro
     const f = path.join(dir, p);
     if (!f.startsWith(dir) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) return res.writeHead(404).end();
     if (mode === "silent" && p === "/version.json") return; // no answer at all
+    const news = p === "/version.json" || p === "/sw.js";
+    if (news && dead) return req.socket.destroy();
+    if (news && slow && !req.late) return (req.late = true), setTimeout(() => srv.emit("request", req, res), slow);
     if (mode === "broken" && p === "/start.js") return res.writeHead(503).end();
     if (mode === "mixed" && p === "/start.js") return res.writeHead(200, { "content-type": "text/javascript" }).end(first.start);
     // Files may be kept 10 minutes by the browser, as on GitHub Pages.
@@ -178,7 +188,90 @@ module.exports = async function checkUpdates(distDir, pass, fail, engine = "chro
       say((await has(pg, 6)) && Date.now() - t < 5000, "it opens without internet", `it took ${Date.now() - t} ms`);
       await ctx.setOffline(false);
     }
+
+    // 7. an answer that comes long after the app has opened
+    const covered = () => pg.evaluate(() => !!document.querySelector(".vm-start"));
+    await pg.close();
+    release(7);
+    slow = 7000;
+    pg = await open();
+    say((await has(pg, 6, 6500)) && (await has(pg, 7)), "a late answer: the app opens, then changes by itself while nothing was touched");
+    await pg.close();
+    release(8);
+    pg = await open();
+    await has(pg, 7);
+    await pg.tap('.m-tabs [data-tab="words"]');
+    await pg.waitForTimeout(400);
+    const hid = [];
+    const asks = async (ms) => {
+      for (const end = Date.now() + ms; Date.now() < end; await wait(100)) {
+        hid.push(await covered());
+        if (await pg.locator(".m-update").count()) return true;
+      }
+      return false;
+    };
+    say((await asks(20000)) && !hid.includes(true), "a late answer while the app is in use: the files come quietly, then it asks");
+    asked = [];
+    await pg.tap(".m-update [data-now]");
+    t = Date.now();
+    say((await has(pg, 8, 8000)) && !asked.some((f) => /\.(css|wasm|woff2)$|core\.js/.test(f)), '"Update" then only takes a moment', `it took ${Date.now() - t} ms; fetched: ${asked.join(" ")}`);
+
+    // no answer at all, several times
+    await pg.close();
+    slow = 0;
+    dead = true;
+    release(9);
+    pg = await open();
+    await has(pg, 8, 15000);
+    await wait(4000);
+    dead = false;
+    say(await has(pg, 9, 30000), "without an answer it asks again by itself");
+
+    // the app is paused while a question is open, and that question never gets an answer
+    mode = "silent";
+    await pg.evaluate(() => void window.__vmUpdate.look());
+    await wait(500);
+    mode = "ok";
+    release(10);
+    t = Date.now();
+    await back(pg);
+    say(await has(pg, 10, 12000), "back in the app it asks again at once, not after the old question", `not there after ${Date.now() - t} ms`);
+
+    // the files are here, the user says "Later", and the next start has no answer
+    release(11);
+    await pg.tap('.m-tabs [data-tab="words"]');
+    await pg.evaluate(() => void window.__vmUpdate.look());
+    await pg.waitForSelector(".m-update", { timeout: 15000 });
+    await pg.tap(".m-update [data-later]");
+    await pg.close();
+    mode = "silent";
+    t = Date.now();
+    pg = await open();
+    say((await has(pg, 11, 9000)) && Date.now() - t < 9000, "a version that is complete on the phone is used without any answer", `it took ${Date.now() - t} ms`);
+
+    // the button in Settings
+    mode = "ok";
+    await pg.evaluate(() => App.navigate("settings"));
+    await pg.locator("#btn-look").tap();
+    say(await pg.waitForFunction(() => /newest version/.test(document.querySelector("#look-msg")?.textContent), null, { timeout: 35000 }).then(() => true, () => false), "the button in Settings says that this is the newest version");
+    release(12);
+    await pg.locator("#btn-look").tap();
+    say(await pg.waitForSelector(".m-update", { timeout: 15000 }).then(() => true, () => false), "and finds a newer one");
     await ctx.close();
+
+    // 8. a page that never notices a waiting version, as before version 50
+    const deaf = first.start.replace("async function newest() {", "async function newest() {\n    return null;").replace("async function isReady() {", "async function isReady() {\n    return false;");
+    release(-1, deaf);
+    const ctx2 = await browser.newContext(dev);
+    await ctx2.addInitScript(() => localStorage.setItem("vmTutorial", "1"));
+    const pg2 = await ctx2.newPage();
+    await pg2.goto(url);
+    await ready(pg2);
+    await pg2.waitForFunction(() => !!navigator.serviceWorker.controller, null, { timeout: 25000 });
+    release(13);
+    await pg2.reload();
+    say((await has(pg2, -1)) && (await has(pg2, 13, 30000)), "an app from before version 50 is changed although it doesn't notice");
+    await ctx2.close();
   } finally {
     await browser.close();
     srv.close();

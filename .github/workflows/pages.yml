@@ -56,6 +56,11 @@ jobs:
       # The first start, the box in the Inbox, and the Words page.
       - run: node test/library.cjs dist
         working-directory: web
+      # A tapped study sheet shows its first card at once.
+      - run: node test/sheets.cjs dist
+        working-directory: web
+      - run: node test/sheets.cjs dist webkit
+        working-directory: web
       # Updates and sounds, also in Safari's engine.
       - run: node test/update.cjs dist webkit
         working-directory: web

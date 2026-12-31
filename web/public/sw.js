@@ -63,7 +63,19 @@ async function fill() {
   await box.put(LIST, new Response(JSON.stringify(FILES), { headers: { "content-type": "application/json" } }));
 }
 
-self.addEventListener("install", (e) => e.waitUntil(fill()));
+// Pages from before version 50 don't notice a version that waits, when their
+// question to the server got no answer. For them it takes over by itself, and
+// they ask the user (they hear "controllerchange").
+const NOTICED_FROM = "2026-12-31T15";
+const oldPages = async () => (await others()).some((k) => k.slice(10) < NOTICED_FROM);
+
+async function install() {
+  await fill();
+  if (!(await oldPages())) return;
+  await new Promise((r) => setTimeout(r, 1500)); // (they may still be loading)
+  self.skipWaiting();
+}
+self.addEventListener("install", (e) => e.waitUntil(install()));
 // The page says when: it must not be fetching files from the old worker any more.
 // Pages from before version 48 ask while they are still loading, so they get a moment.
 self.addEventListener("message", (e) => {

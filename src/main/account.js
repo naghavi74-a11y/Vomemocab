@@ -161,10 +161,15 @@ function passwordLater() {
 }
 
 /** A login token that is still valid (refreshed when needed). */
+let refreshing = null; // everybody waits for the same new login
 async function accessToken() {
   const s = load();
   if (!s.refresh) throw new Error("Log in to your Vomemocab account first (Settings → Account).");
   if (s.access && Date.now() < (s.expires || 0) - 60000) return s.access;
+  refreshing = refreshing || refresh(s).finally(() => (refreshing = null));
+  return refreshing;
+}
+async function refresh(s) {
   try {
     keep(await authCall("token?grant_type=refresh_token", { refresh_token: s.refresh }));
   } catch (e) {
